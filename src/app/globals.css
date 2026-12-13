@@ -1,0 +1,37 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    font-size: 16px;
+  }
+  body {
+    @apply bg-[#D6D6D6] text-[#242424] antialiased dark:bg-[#262626] dark:text-[#E5E5E5] text-[15px] leading-relaxed;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+}
+
+/* Praezise Photoshop-Style Scrollbars */
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+::-webkit-scrollbar-track {
+  background: #CFCFCF;
+}
+.dark ::-webkit-scrollbar-track {
+  background: #2B2B2B;
+}
+::-webkit-scrollbar-thumb {
+  background: #A3A3A3;
+  border-radius: 4px;
+  border: 2px solid #CFCFCF;
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: #555555;
+  border-color: #2B2B2B;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #888888;
+}

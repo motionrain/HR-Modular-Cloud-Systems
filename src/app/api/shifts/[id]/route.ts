@@ -1,0 +1,158 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+import { getCurrentUser } from '@/lib/auth';
+import { getCollections } from '@/lib/db';
+import { canManageShifts } from '@/lib/roles';
+import { recordActivity } from '@/lib/activity';
+import { computeDurationMinutes, normalizeHexColor } from '@/lib/shifts';
+
+export const dynamic = 'force-dynamic';
+
+const patchShiftSchema = z.object({
+  title: z.string().min(1).max(140).optional(),
+  shiftType: z.enum(['frueh', 'spaet', 'nacht', 'ganztag', 'event', 'bereitschaft', 'custom']).optional(),
+  categoryId: z.string().nullable().optional(),
+  categoryName: z.string().max(80).nullable().optional(),
+  colorHex: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
+  description: z.string().max(3000).optional(),
+  location: z.string().max(160).optional(),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  startTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+  endTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+  columnSlot: z.union([z.literal(0), z.literal(1)]).optional(),
+  assigneeIds: z.array(z.string()).optional(),
+  color: z.enum(['blue', 'emerald', 'amber', 'rose', 'violet', 'slate']).optional(),
+  scope: z.enum(['single', 'series']).optional().default('single'),
+});
+
+export async function PATCH(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
+    if (!canManageShifts(user.role)) {
+      return NextResponse.json(
+        { error: 'Nur Admin, Manager oder Verwaltung duerfen Schichten aendern.' },
+        { status: 403 }
+      );
+    }
+
+    const { id } = await context.params;
+    const { shifts, shiftCategories } = await getCollections();
+    const existing = await shifts.findOne({ _id: id });
+    if (!existing) return NextResponse.json({ error: 'Schicht nicht gefunden' }, { status: 404 });
+
+    const body = await req.json();
+    const parsed = patchShiftSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || 'Ungueltige Aenderung' },
+        { status: 400 }
+      );
+    }
+
+    const d = parsed.data;
+    const nextStart = d.startTime ?? existing.startTime;
+    const nextEnd = d.endTime ?? existing.endTime;
+    const updates: Record<string, unknown> = {
+      updatedAt: new Date().toISOString(),
+      durationMinutes: computeDurationMinutes(nextStart, nextEnd),
+    };
+
+    if (d.title !== undefined) updates.title = d.title.trim();
+    if (d.shiftType !== undefined) updates.shiftType = d.shiftType;
+    if (d.description !== undefined) updates.description = d.description.trim();
+    if (d.location !== undefined) updates.location = d.location.trim();
+    if (d.startTime !== undefined) updates.startTime = d.startTime;
+    if (d.endTime !== undefined) updates.endTime = d.endTime;
+    if (d.columnSlot !== undefined) updates.columnSlot = d.columnSlot;
+    if (d.assigneeIds !== undefined) updates.assigneeIds = Array.from(new Set(d.assigneeIds));
+    if (d.color !== undefined) updates.color = d.color;
+
+    if (d.categoryId !== undefined) {
+      updates.categoryId = d.categoryId;
+      if (d.categoryId) {
+        const cat = await shiftCategories.findOne({ _id: d.categoryId });
+        if (cat) {
+          updates.categoryName = cat.name;
+          updates.colorHex = cat.colorHex;
+        }
+      } else if (d.categoryName !== undefined) {
+        updates.categoryName = d.categoryName;
+      }
+    }
+    if (d.colorHex !== undefined && d.colorHex !== null) {
+      updates.colorHex = normalizeHexColor(d.colorHex, d.color || existing.color);
+    }
+
+    if (d.scope === 'series' && existing.seriesId) {
+      await shifts.updateMany({ seriesId: existing.seriesId }, { $set: updates });
+      await recordActivity({
+        action: 'shift_updated',
+        actor: user,
+        details: `Schichtserie „${(updates.title as string) || existing.title}“ aktualisiert.`,
+      });
+    } else {
+      if (d.date !== undefined) updates.date = d.date;
+      await shifts.updateOne({ _id: existing._id }, { $set: updates });
+      await recordActivity({
+        action: 'shift_updated',
+        actor: user,
+        details: `Schicht „${(updates.title as string) || existing.title}“ (${(updates.date as string) || existing.date}) aktualisiert.`,
+      });
+    }
+
+    const updated = await shifts.findOne({ _id: existing._id });
+    return NextResponse.json({ shift: updated }, { headers: { 'Cache-Control': 'no-store' } });
+  } catch (err) {
+    console.error('PATCH /api/shifts/[id] error:', err);
+    return NextResponse.json({ error: 'Schicht konnte nicht aktualisiert werden.' }, { status: 500 });
+  }
+}
+
+export async function DELETE(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
+    if (!canManageShifts(user.role)) {
+      return NextResponse.json(
+        { error: 'Nur Admin, Manager oder Verwaltung duerfen Schichten loeschen.' },
+        { status: 403 }
+      );
+    }
+
+    const { id } = await context.params;
+    const { searchParams } = new URL(req.url);
+    const scope = searchParams.get('scope') === 'series' ? 'series' : 'single';
+
+    const { shifts } = await getCollections();
+    const existing = await shifts.findOne({ _id: id });
+    if (!existing) return NextResponse.json({ error: 'Schicht nicht gefunden' }, { status: 404 });
+
+    if (scope === 'series' && existing.seriesId) {
+      const res = await shifts.deleteMany({ seriesId: existing.seriesId });
+      await recordActivity({
+        action: 'shift_deleted',
+        actor: user,
+        details: `Schichtserie „${existing.title}“ (${res.deletedCount} Termine) geloescht.`,
+      });
+      return NextResponse.json({ ok: true, deletedCount: res.deletedCount });
+    }
+
+    await shifts.deleteOne({ _id: existing._id });
+    await recordActivity({
+      action: 'shift_deleted',
+      actor: user,
+      details: `Schicht „${existing.title}“ am ${existing.date} geloescht.`,
+    });
+    return NextResponse.json({ ok: true, deletedCount: 1 });
+  } catch (err) {
+    console.error('DELETE /api/shifts/[id] error:', err);
+    return NextResponse.json({ error: 'Schicht konnte nicht geloescht werden.' }, { status: 500 });
+  }
+}

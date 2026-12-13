@@ -1,0 +1,224 @@
+import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'crypto';
+import { z } from 'zod';
+import { getCurrentUser } from '@/lib/auth';
+import { getCollections } from '@/lib/db';
+import { getNodeAccess } from '@/lib/access';
+import { isGlobalNode } from '@/lib/global-folder';
+import { ChatMessage, ChatReplySnapshot } from '@/types';
+
+const sendMessageSchema = z.object({
+  content: z.string().max(4000).optional().default(''),
+  attachedNodeId: z.string().nullable().optional(),
+  autoShareFile: z.boolean().optional().default(true),
+  replyToMessageId: z.string().nullable().optional(),
+});
+
+export async function GET(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
+    if (user.role !== 'admin' && !user.permissions.canUseChat) {
+      return NextResponse.json({ error: 'Keine Chat-Berechtigung' }, { status: 403 });
+    }
+
+    const { id } = await context.params;
+    const { channels, messages, users, nodes } = await getCollections();
+    const channel = await channels.findOne({ _id: id });
+    if (!channel) {
+      return NextResponse.json({ error: 'Kanal nicht gefunden' }, { status: 404 });
+    }
+
+    const canAccess = channel.isPublic || channel.members.includes(user._id);
+    if (!canAccess) {
+      return NextResponse.json({ error: 'Kein Zugriff auf diesen Kanal' }, { status: 403 });
+    }
+
+    const { searchParams } = new URL(req.url);
+    const limit = Math.min(200, Math.max(20, Number(searchParams.get('limit') || 100)));
+
+    const [list, pinnedRaw] = await Promise.all([
+      messages.find({ channelId: channel._id }).sort({ createdAt: -1 }).limit(limit).toArray(),
+      messages.find({ channelId: channel._id, pinned: true }).sort({ pinnedAt: -1, createdAt: -1 }).limit(50).toArray(),
+    ]);
+
+    list.reverse();
+
+    const allCombined = [...list, ...pinnedRaw];
+    const senderIds = Array.from(new Set(allCombined.map((m) => m.senderId)));
+    const attachedIds = Array.from(
+      new Set(allCombined.map((m) => m.attachedNodeId).filter((v): v is string => Boolean(v)))
+    );
+
+    const [senderDocs, nodeDocs] = await Promise.all([
+      senderIds.length > 0 ? users.find({ _id: { $in: senderIds } }).toArray() : Promise.resolve([]),
+      attachedIds.length > 0 ? nodes.find({ _id: { $in: attachedIds } }).toArray() : Promise.resolve([]),
+    ]);
+
+    const senderMap = new Map(senderDocs.map((u) => [u._id, u]));
+    const nodeMap = new Map(nodeDocs.map((n) => [n._id, n]));
+
+    const enrich = (m: ChatMessage): ChatMessage => {
+      const u = senderMap.get(m.senderId);
+      const n = m.attachedNodeId ? nodeMap.get(m.attachedNodeId) : undefined;
+      return {
+        ...m,
+        senderDisplayName: u ? u.profile.displayName || u.username : m.senderDisplayName,
+        senderAvatarUrl: u ? u.profile.avatarUrl || null : m.senderAvatarUrl,
+        attachedNodeName: n ? n.name : m.attachedNodeName,
+        attachedNodeMimeType: n ? n.mimeType : m.attachedNodeMimeType || null,
+        attachedNodeSize: n ? n.size : m.attachedNodeSize ?? null,
+        attachedNodeVersion: n ? n.version : m.attachedNodeVersion ?? 1,
+        reactions: m.reactions || [],
+        pinned: Boolean(m.pinned),
+      };
+    };
+
+    return NextResponse.json({
+      messages: list.map(enrich),
+      pinnedMessages: pinnedRaw.map(enrich),
+    });
+  } catch (err) {
+    console.error('GET /api/chat/channels/[id]/messages error:', err);
+    return NextResponse.json({ error: 'Nachrichten konnten nicht geladen werden' }, { status: 500 });
+  }
+}
+
+export async function POST(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
+    if (user.role !== 'admin' && !user.permissions.canUseChat) {
+      return NextResponse.json({ error: 'Keine Chat-Berechtigung' }, { status: 403 });
+    }
+
+    const { id } = await context.params;
+    const { channels, messages, shares, users } = await getCollections();
+    const channel = await channels.findOne({ _id: id });
+    if (!channel) {
+      return NextResponse.json({ error: 'Kanal nicht gefunden' }, { status: 404 });
+    }
+
+    const canAccess = channel.isPublic || channel.members.includes(user._id);
+    if (!canAccess) {
+      return NextResponse.json({ error: 'Kein Zugriff auf diesen Kanal' }, { status: 403 });
+    }
+
+    const body = await req.json();
+    const parsed = sendMessageSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ error: 'Ungueltige Nachricht' }, { status: 400 });
+    }
+
+    const content = parsed.data.content.trim();
+    const attachedNodeId = parsed.data.attachedNodeId || null;
+    const replyToMessageId = parsed.data.replyToMessageId || null;
+
+    if (!content && !attachedNodeId) {
+      return NextResponse.json({ error: 'Nachricht darf nicht leer sein' }, { status: 400 });
+    }
+
+    let attachedNodeName: string | null = null;
+    let attachedNodeMimeType: string | null = null;
+    let attachedNodeSize: number | null = null;
+    let attachedNodeVersion: number | null = null;
+    let replyTo: ChatReplySnapshot | null = null;
+    const now = new Date().toISOString();
+
+    if (replyToMessageId) {
+      const orig = await messages.findOne({ _id: replyToMessageId, channelId: channel._id });
+      if (orig) {
+        replyTo = {
+          messageId: orig._id,
+          senderDisplayName: orig.senderDisplayName || orig.senderUsername,
+          contentPreview: (orig.content || '').slice(0, 140),
+          attachedNodeName: orig.attachedNodeName || null,
+        };
+      }
+    }
+
+    if (attachedNodeId) {
+      const { node, permission } = await getNodeAccess(user._id, user.role, attachedNodeId);
+      if (!node || !permission) {
+        return NextResponse.json({ error: 'Angehaengte Cloud-Datei nicht gefunden oder kein Zugriff' }, { status: 404 });
+      }
+
+      attachedNodeName = node.name;
+      attachedNodeMimeType = node.mimeType || 'application/octet-stream';
+      attachedNodeSize = node.size || 0;
+      attachedNodeVersion = node.version || 1;
+
+      const isOwnerOrAdmin = node.ownerId === user._id || user.role === 'admin';
+      const canShare = user.role === 'admin' || user.permissions.canShareInternal;
+      if (parsed.data.autoShareFile && !isGlobalNode(node) && isOwnerOrAdmin && canShare) {
+        const recipients = channel.isDirect
+          ? await users
+              .find({
+                _id: { $in: channel.members.filter((m) => m !== node.ownerId) },
+                active: true,
+              })
+              .toArray()
+          : await users
+              .find({ _id: { $ne: node.ownerId }, active: true })
+              .toArray();
+
+        for (const rec of recipients) {
+          const exists = await shares.findOne({
+            nodeId: node._id,
+            type: 'internal',
+            targetUserId: rec._id,
+          });
+          if (!exists) {
+            await shares.insertOne({
+              _id: crypto.randomUUID(),
+              nodeId: node._id,
+              nodeName: node.name,
+              nodeType: node.type,
+              ownerId: node.ownerId,
+              ownerUsername: user.username,
+              type: 'internal',
+              targetUserId: rec._id,
+              targetUsername: rec.profile.displayName
+                ? `${rec.profile.displayName} (@${rec.username})`
+                : rec.username,
+              permission: 'download',
+              expiresAt: null,
+              createdAt: now,
+            });
+          }
+        }
+      }
+    }
+
+    const msg: ChatMessage = {
+      _id: crypto.randomUUID(),
+      channelId: channel._id,
+      senderId: user._id,
+      senderUsername: user.username,
+      senderDisplayName: user.profile.displayName || user.username,
+      senderAvatarUrl: user.profile.avatarUrl || null,
+      content,
+      attachedNodeId,
+      attachedNodeName,
+      attachedNodeMimeType,
+      attachedNodeSize,
+      attachedNodeVersion,
+      replyTo,
+      reactions: [],
+      pinned: false,
+      createdAt: now,
+    };
+
+    await messages.insertOne(msg);
+    return NextResponse.json({ message: msg }, { status: 201 });
+  } catch (err) {
+    console.error('POST /api/chat/channels/[id]/messages error:', err);
+    return NextResponse.json({ error: 'Nachricht konnte nicht gesendet werden' }, { status: 500 });
+  }
+}
