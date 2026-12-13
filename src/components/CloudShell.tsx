@@ -30,6 +30,7 @@ import { AdminModule } from '@/components/modules/AdminModule';
 import { PluginsModule } from '@/components/modules/PluginsModule';
 import { ManualModule } from '@/components/modules/ManualModule';
 import { UserAbsenceModal } from '@/components/pony/UserAbsenceModal';
+import { ParentApprovalBanner } from '@/components/pony/ParentApprovalBanner';
 import {
   HRBrandLogo,
   IconDashboard,
@@ -419,7 +420,8 @@ export function CloudShell({
           </aside>
         )}
 
-        <main className="flex-1 min-w-0 min-h-0 p-3 sm:p-4 overflow-y-auto flex flex-col">
+        <main className="flex-1 min-w-0 min-h-0 p-3 sm:p-4 overflow-y-auto flex flex-col gap-3">
+          <ParentApprovalBanner currentUser={user} />
           {(activeModule === 'pony' || activeModule === 'dashboard') && (
             <div className="w-full space-y-3">
               {/* Startseiten-Tab-Umschalter: Pony-Einteilungsplan (Standard) | Dashboard */}

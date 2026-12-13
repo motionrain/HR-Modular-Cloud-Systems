@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ChevronLeft, ChevronRight, Plus, Calendar as CalIcon, BarChart3, Clock,
   Repeat, Trash2, X, RefreshCw, Download, FileSpreadsheet, Lock,
-  Palette, CheckCircle2, AlertCircle, Columns2, Award, Handshake, Flame, XCircle,
+  Palette, CheckCircle2, AlertCircle, Columns2, Award, Handshake, Flame, XCircle, Ghost, UserPlus, UserMinus, Check, HandHeart,
 } from 'lucide-react';
 import {
   PublicUser, ShiftCategoryRecord, ShiftRecord, ShiftRecurrence, ShiftType, UserAbsenceRecord,
@@ -135,6 +135,9 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
   const [categories, setCategories] = useState<ShiftCategoryRecord[]>([]);
   const [members, setMembers] = useState<MemberItem[]>([]);
   const [userAbsences, setUserAbsences] = useState<UserAbsenceRecord[]>([]);
+  const [myChildIds, setMyChildIds] = useState<string[]>([]);
+  const [joiningShift, setJoiningShift] = useState<boolean>(false);
+  const [parentMoveShiftId, setParentMoveShiftId] = useState<string>('');
   const [stats, setStats] = useState<ShiftStatsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -235,7 +238,10 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
       if (statsRange.from) params.set('statsFrom', statsRange.from);
       if (statsRange.to) params.set('statsTo', statsRange.to);
 
-      const res = await fetch(`/api/shifts?${params.toString()}`, { cache: 'no-store' });
+      const [res, pRes] = await Promise.all([
+        fetch(`/api/shifts?${params.toString()}`, { cache: 'no-store' }),
+        fetch('/api/parent-approvals', { cache: 'no-store' }),
+      ]);
       const json = await res.json();
       if (!res.ok) {
         setError(json.error || 'Schichtplan konnte nicht geladen werden.');
@@ -246,6 +252,10 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
       setMembers(json.members || []);
       setUserAbsences(json.userAbsences || []);
       setStats(json.stats || null);
+      if (pRes.ok) {
+        const pJson = await pRes.json();
+        setMyChildIds((pJson.myChildren || []).map((c: { _id: string }) => c._id));
+      }
     } catch {
       setError('Server nicht erreichbar.');
     } finally {
@@ -255,6 +265,9 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
 
   useEffect(() => {
     void loadShifts();
+    const handler = () => void loadShifts(true);
+    window.addEventListener('hr-parent-approvals-changed', handler);
+    return () => window.removeEventListener('hr-parent-approvals-changed', handler);
   }, [loadShifts]);
 
   const memberMap = useMemo(() => new Map(members.map((m) => [m._id, m])), [members]);
@@ -382,7 +395,44 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
     setModalOpen(true);
   };
 
+  const handleJoinOrLeaveShift = async (targetShift: ShiftRecord, action: 'join' | 'leave') => {
+    setJoiningShift(true);
+    try {
+      const res = await fetch(`/api/shifts/${encodeURIComponent(targetShift._id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        showToast('err', json.error || 'Aktion fehlgeschlagen.');
+        return;
+      }
+      if (json.shift) {
+        setShifts((prev) => prev.map((x) => (x._id === json.shift._id ? json.shift : x)));
+        if (editing && editing._id === json.shift._id) {
+          setEditing(json.shift);
+          setAssigneeIds(json.shift.assigneeIds || []);
+        }
+      }
+      showToast(
+        'ok',
+        action === 'join'
+          ? json.pendingParent
+            ? `Als Geistereintrag bei „${targetShift.title}“ eingetragen — wartet auf Bestaetigung deiner Eltern!`
+            : `Du bist der Schicht „${targetShift.title}“ beigetreten!`
+          : `Du hast dich aus „${targetShift.title}“ ausgetragen.`
+      );
+      window.dispatchEvent(new CustomEvent('hr-parent-approvals-changed'));
+      void loadShifts(true);
+    } finally {
+      setJoiningShift(false);
+    }
+  };
+
   const openShift = (s: ShiftRecord) => {
+    const altShift = shifts.find((x) => x._id !== s._id);
+    setParentMoveShiftId(altShift?._id || '');
     const vis = resolveShiftVisual(s);
     setEditing(s);
     setEditScope('single');
@@ -770,7 +820,7 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
           </div>
 
           <span className="text-[11px] text-[#5A5A5A] dark:text-[#A3A3A3]">
-            {filteredShifts.length} Schicht(en) • {canManage ? 'Ziehen & Kanten ziehen rastet im 30-Min-Raster ein' : 'Leseansicht'}
+            {filteredShifts.length} Schicht(en) • {canManage ? 'Ziehen & Kanten ziehen rastet im 30-Min-Raster ein' : 'Klicke auf eine Schicht, um beizutreten'}
           </span>
         </div>
       )}
@@ -797,6 +847,7 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
           onClickShift={openShift}
           onCreateAt={(dYmd, sTime, sSlot) => openCreate(dYmd, sTime, sSlot)}
           onCommitChange={commitTimelineChange}
+          onQuickJoinShift={(s) => void handleJoinOrLeaveShift(s, 'join')}
         />
       )}
 
@@ -1559,6 +1610,195 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
                       </div>
                     </div>
                   )}
+                </div>
+              )}
+
+              {/* SELBST-BEITRITT FUER BENUTZER & ELTERN-STEUERUNG FUER KINDER */}
+              {editing && (
+                <div className="rounded-xl bg-[#E3E3E3] dark:bg-[#282828] border border-[#C0C0C0] dark:border-[#444444] p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs">
+                      <span className="font-bold">Meine Teilnahme: </span>
+                      {(editing.assigneeIds || []).includes(user._id) ? (
+                        (editing.pendingAssigneeIds || []).includes(user._id) ? (
+                          <span className="inline-flex items-center gap-1 font-extrabold text-amber-600 dark:text-amber-300">
+                            <Ghost className="h-3.5 w-3.5" /> Geistereintrag (wartet auf Eltern-Bestaetigung)
+                          </span>
+                        ) : (
+                          <span className="font-extrabold text-emerald-600 dark:text-emerald-400">
+                            Eingeteilt (Bestaetigt)
+                          </span>
+                        )
+                      ) : (
+                        <span className="opacity-75">Noch nicht beigetreten</span>
+                      )}
+                    </div>
+
+                    {(editing.assigneeIds || []).includes(user._id) ? (
+                      <button
+                        type="button"
+                        disabled={joiningShift}
+                        onClick={() => void handleJoinOrLeaveShift(editing, 'leave')}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/50 text-rose-600 dark:text-rose-300 hover:bg-rose-600 hover:text-white px-3 py-1.5 font-bold transition"
+                      >
+                        <UserMinus className="h-3.5 w-3.5" /> Aus Schicht austragen
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={joiningShift}
+                        onClick={() => void handleJoinOrLeaveShift(editing, 'join')}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-1.5 font-bold shadow-sm transition"
+                      >
+                        <UserPlus className="h-3.5 w-3.5" /> Dieser Schicht beitreten
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Eltern-Steuerung, falls eines der eigenen Kinder in dieser Schicht eingetragen ist */}
+                  {(editing.assigneeIds || [])
+                    .filter((aid) => myChildIds.includes(aid))
+                    .map((childId) => {
+                      const childMeta = memberMap.get(childId);
+                      const childName = childMeta?.displayName || 'Kind';
+                      const isPending = (editing.pendingAssigneeIds || []).includes(childId);
+                      return (
+                        <div
+                          key={childId}
+                          className="pt-2.5 border-t border-dashed border-amber-500/50 space-y-2"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 font-extrabold text-amber-700 dark:text-amber-300">
+                              <Ghost className="h-4 w-4 text-amber-500" />
+                              Kind: {childName} {isPending ? '(Geistereintrag — wartet auf Bestaetigung)' : '(Bestaetigt)'}
+                            </span>
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {isPending && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const res = await fetch('/api/parent-approvals', {
+                                      method: 'POST',
+                                      headers: { 'Content-Type': 'application/json' },
+                                      body: JSON.stringify({
+                                        kind: 'shift',
+                                        itemId: editing._id,
+                                        childUserId: childId,
+                                        action: 'approve',
+                                      }),
+                                    });
+                                    if (res.ok) {
+                                      setModalOpen(false);
+                                      showToast('ok', `Schicht von ${childName} bestaetigt!`);
+                                      await loadShifts(true);
+                                      window.dispatchEvent(new CustomEvent('hr-parent-approvals-changed'));
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 font-bold"
+                                >
+                                  <Check className="h-3.5 w-3.5" /> Bestaetigen
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const res = await fetch('/api/parent-approvals', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({
+                                      kind: 'shift',
+                                      itemId: editing._id,
+                                      childUserId: childId,
+                                      action: 'takeover',
+                                    }),
+                                  });
+                                  if (res.ok) {
+                                    setModalOpen(false);
+                                    showToast('ok', `Schicht von ${childName} selbst uebernommen!`);
+                                    await loadShifts(true);
+                                    window.dispatchEvent(new CustomEvent('hr-parent-approvals-changed'));
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg bg-[#1473e6] hover:bg-[#0d66d0] text-white px-2.5 py-1 font-bold"
+                              >
+                                <HandHeart className="h-3.5 w-3.5" /> Uebernehmen
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const res = await fetch('/api/parent-approvals', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({
+                                      kind: 'shift',
+                                      itemId: editing._id,
+                                      childUserId: childId,
+                                      action: 'delete',
+                                    }),
+                                  });
+                                  if (res.ok) {
+                                    setModalOpen(false);
+                                    showToast('ok', `${childName} aus der Schicht entfernt.`);
+                                    await loadShifts(true);
+                                    window.dispatchEvent(new CustomEvent('hr-parent-approvals-changed'));
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg text-rose-600 border border-rose-500/40 hover:bg-rose-600 hover:text-white px-2.5 py-1 font-bold"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" /> Loeschen
+                              </button>
+                            </div>
+                          </div>
+
+                          {shifts.filter((x) => x._id !== editing._id).length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                              <select
+                                value={parentMoveShiftId}
+                                onChange={(e) => setParentMoveShiftId(e.target.value)}
+                                className="flex-1 min-w-[200px] rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#1E1E1E] px-2.5 py-1"
+                              >
+                                {shifts
+                                  .filter((x) => x._id !== editing._id)
+                                  .map((x) => (
+                                    <option key={x._id} value={x._id}>
+                                      {parseYmd(x.date).toLocaleDateString('de-DE')} • {x.startTime}–{x.endTime} • {x.title}
+                                    </option>
+                                  ))}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={!parentMoveShiftId}
+                                onClick={async () => {
+                                  const res = await fetch('/api/parent-approvals', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({
+                                      kind: 'shift',
+                                      itemId: editing._id,
+                                      childUserId: childId,
+                                      action: 'move_shift',
+                                      targetShiftId: parentMoveShiftId,
+                                    }),
+                                  });
+                                  if (res.ok) {
+                                    setModalOpen(false);
+                                    showToast('ok', `Schicht von ${childName} geaendert & bestaetigt!`);
+                                    await loadShifts(true);
+                                    window.dispatchEvent(new CustomEvent('hr-parent-approvals-changed'));
+                                  }
+                                }}
+                                className="rounded-lg bg-[#2E3238] hover:bg-[#1E2228] text-white px-3 py-1 font-bold"
+                              >
+                                Auf diese Schicht aendern
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                 </div>
               )}
 

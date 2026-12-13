@@ -17,6 +17,7 @@ const updateUserSchema = z.object({
   unlimited: z.boolean().optional(),
   quotaGb: z.number().min(0.1).max(100000).optional(),
   newPassword: z.string().min(6, 'Passwort muss mindestens 6 Zeichen lang sein').max(128).optional().or(z.literal('')),
+  parentUserIds: z.array(z.string()).optional(),
   permissions: z
     .object({
       canUpload: z.boolean(),
@@ -73,6 +74,7 @@ export async function PATCH(
         data.unlimited !== undefined ||
         data.quotaGb !== undefined ||
         (data.newPassword !== undefined && data.newPassword !== '') ||
+        data.parentUserIds !== undefined ||
         data.permissions !== undefined;
 
       if (hasForbiddenField || data.active === undefined) {
@@ -172,6 +174,12 @@ export async function PATCH(
 
     if (data.newPassword && data.newPassword.length >= 6) {
       updateFields.passwordHash = await bcrypt.hash(data.newPassword, 12);
+    }
+
+    if (data.parentUserIds !== undefined) {
+      updateFields.parentUserIds = Array.from(
+        new Set(data.parentUserIds.filter((pid) => pid && pid !== target._id))
+      );
     }
 
     await users.updateOne({ _id: target._id }, { $set: updateFields });

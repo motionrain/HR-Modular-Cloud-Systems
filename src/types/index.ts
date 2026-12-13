@@ -53,6 +53,8 @@ export interface UserRecord {
   quotaBytes: number;
   usedBytes: number;
   permissions: UserPermissions;
+  /** Zugewiesene Eltern-IDs (wenn gesetzt, erzeugen Buchungen des Kindes einen Geistereintrag zur Eltern-Bestaetigung) */
+  parentUserIds?: string[];
   profile: UserProfile;
   lastSeenAt?: string | null;
   lastLoginAt?: string | null;
@@ -293,7 +295,11 @@ export type ActivityAction =
   | 'pony_absence'
   | 'pony_takeover'
   | 'absence_created'
-  | 'absence_deleted';
+  | 'absence_deleted'
+  | 'shift_joined'
+  | 'shift_left'
+  | 'parent_approved'
+  | 'parent_rejected';
 
 export interface ActivityLogRecord {
   _id: string;
@@ -351,6 +357,8 @@ export interface ShiftRecord {
   durationMinutes: number;
   columnSlot?: 0 | 1;
   assigneeIds: string[];
+  /** Benutzer-IDs aus assigneeIds, die als Kinder-Geistereintrag noch auf Eltern-Bestaetigung warten */
+  pendingAssigneeIds?: string[];
   color: CalendarColor;
   recurrence: ShiftRecurrence;
   recurrenceEndDate?: string | null;
@@ -563,6 +571,11 @@ export interface PonyAssignmentRecord {
   taskKind: PonyTaskKind;
   note: string;
   recurrence: PonyRecurrenceMode;
+  /** 'pending_parent' = Geistereintrag des Kindes, wartet auf Bestaetigung der Eltern */
+  approvalStatus?: 'approved' | 'pending_parent';
+  approvedBy?: string | null;
+  approvedByName?: string | null;
+  approvedAt?: string | null;
   // Abwesenheits- & Vertretungs-Workflow
   isAbsent: boolean;
   absenceReason?: PonyAbsenceReason | null;

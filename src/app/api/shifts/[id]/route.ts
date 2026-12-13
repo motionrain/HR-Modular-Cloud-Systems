@@ -5,10 +5,13 @@ import { getCollections } from '@/lib/db';
 import { canManageShifts } from '@/lib/roles';
 import { recordActivity } from '@/lib/activity';
 import { computeDurationMinutes, normalizeHexColor } from '@/lib/shifts';
+import { formatYmdShortDe, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
+import { notifyParentsDirectChat } from '@/lib/parent-notify';
 
 export const dynamic = 'force-dynamic';
 
 const patchShiftSchema = z.object({
+  action: z.enum(['update', 'join', 'leave']).optional().default('update'),
   title: z.string().min(1).max(140).optional(),
   shiftType: z.enum(['frueh', 'spaet', 'nacht', 'ganztag', 'event', 'bereitschaft', 'custom']).optional(),
   categoryId: z.string().nullable().optional(),
@@ -21,6 +24,7 @@ const patchShiftSchema = z.object({
   endTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
   columnSlot: z.union([z.literal(0), z.literal(1)]).optional(),
   assigneeIds: z.array(z.string()).optional(),
+  pendingAssigneeIds: z.array(z.string()).optional(),
   color: z.enum(['blue', 'emerald', 'amber', 'rose', 'violet', 'slate']).optional(),
   scope: z.enum(['single', 'series']).optional().default('single'),
 });
@@ -32,15 +36,9 @@ export async function PATCH(
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (!canManageShifts(user.role)) {
-      return NextResponse.json(
-        { error: 'Nur Admin, Manager oder Verwaltung duerfen Schichten aendern.' },
-        { status: 403 }
-      );
-    }
 
     const { id } = await context.params;
-    const { shifts, shiftCategories } = await getCollections();
+    const { shifts, shiftCategories, userAbsences } = await getCollections();
     const existing = await shifts.findOne({ _id: id });
     if (!existing) return NextResponse.json({ error: 'Schicht nicht gefunden' }, { status: 404 });
 
@@ -54,10 +52,102 @@ export async function PATCH(
     }
 
     const d = parsed.data;
+    const now = new Date().toISOString();
+
+    // 1. SELBST-BEITRITT EINES BENUTZERS IN EINE SCHICHT (fuer alle Benutzer erlaubt!)
+    if (d.action === 'join') {
+      const absOnDay = await userAbsences.findOne({
+        userId: user._id,
+        startDate: { $lte: existing.date },
+        endDate: { $gte: existing.date },
+      });
+      if (absOnDay) {
+        return NextResponse.json(
+          {
+            error: `Du bist vom ${formatYmdShortDe(absOnDay.startDate)} bis ${formatYmdShortDe(absOnDay.endDate)} (${USER_ABSENCE_REASON_LABELS[absOnDay.reason]}) abwesend gemeldet und kannst keiner Schicht beitreten.`,
+          },
+          { status: 409 }
+        );
+      }
+
+      const isChild = (user.parentUserIds || []).length > 0 && !canManageShifts(user.role);
+      const nextAssignees = Array.from(new Set([...(existing.assigneeIds || []), user._id]));
+      const nextPending = isChild
+        ? Array.from(new Set([...(existing.pendingAssigneeIds || []), user._id]))
+        : (existing.pendingAssigneeIds || []).filter((uid) => uid !== user._id);
+
+      await shifts.updateOne(
+        { _id: existing._id },
+        {
+          $set: {
+            assigneeIds: nextAssignees,
+            pendingAssigneeIds: nextPending,
+            updatedAt: now,
+          },
+        }
+      );
+
+      await recordActivity({
+        action: 'shift_joined',
+        actor: user,
+        details: isChild
+          ? `${user.profile.displayName || user.username} ist der Schicht „${existing.title}“ (${existing.date}) als Geistereintrag beigetreten (wartet auf Eltern-Bestaetigung).`
+          : `${user.profile.displayName || user.username} ist der Schicht „${existing.title}“ (${existing.date}, ${existing.startTime}–${existing.endTime}) beigetreten.`,
+      });
+
+      if (isChild) {
+        await notifyParentsDirectChat({
+          child: user,
+          text:
+            `👻 Eltern-Bestaetigung im Schichtplan erforderlich: **${user.profile.displayName || user.username}** moechte am ${formatYmdShortDe(existing.date)} (${existing.startTime}–${existing.endTime} Uhr) der Schicht **„${existing.title}“** beitreten. Bitte oben in der Cloud bestaetigen, aendern, uebernehmen oder loeschen.`,
+        });
+      }
+
+      const updated = await shifts.findOne({ _id: existing._id });
+      return NextResponse.json(
+        { shift: updated, pendingParent: isChild },
+        { headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+
+    // 2. SELBST-AUSTRAGEN AUS EINER SCHICHT
+    if (d.action === 'leave') {
+      const nextAssignees = (existing.assigneeIds || []).filter((uid) => uid !== user._id);
+      const nextPending = (existing.pendingAssigneeIds || []).filter((uid) => uid !== user._id);
+
+      await shifts.updateOne(
+        { _id: existing._id },
+        {
+          $set: {
+            assigneeIds: nextAssignees,
+            pendingAssigneeIds: nextPending,
+            updatedAt: now,
+          },
+        }
+      );
+
+      await recordActivity({
+        action: 'shift_left',
+        actor: user,
+        details: `${user.profile.displayName || user.username} hat sich aus der Schicht „${existing.title}“ (${existing.date}) ausgetragen.`,
+      });
+
+      const updated = await shifts.findOne({ _id: existing._id });
+      return NextResponse.json({ shift: updated }, { headers: { 'Cache-Control': 'no-store' } });
+    }
+
+    // 3. STRUKTURELLE BEARBEITUNG (nur Admin, Manager, Verwaltung)
+    if (!canManageShifts(user.role)) {
+      return NextResponse.json(
+        { error: 'Nur Admin, Manager oder Verwaltung duerfen Schichten bearbeiten.' },
+        { status: 403 }
+      );
+    }
+
     const nextStart = d.startTime ?? existing.startTime;
     const nextEnd = d.endTime ?? existing.endTime;
     const updates: Record<string, unknown> = {
-      updatedAt: new Date().toISOString(),
+      updatedAt: now,
       durationMinutes: computeDurationMinutes(nextStart, nextEnd),
     };
 
@@ -68,7 +158,17 @@ export async function PATCH(
     if (d.startTime !== undefined) updates.startTime = d.startTime;
     if (d.endTime !== undefined) updates.endTime = d.endTime;
     if (d.columnSlot !== undefined) updates.columnSlot = d.columnSlot;
-    if (d.assigneeIds !== undefined) updates.assigneeIds = Array.from(new Set(d.assigneeIds));
+    if (d.assigneeIds !== undefined) {
+      const uniqueIds = Array.from(new Set(d.assigneeIds));
+      updates.assigneeIds = uniqueIds;
+      // Admin-Direktzuweisung bestaetigt auch etwaige Geistereintraege dieser Personen
+      updates.pendingAssigneeIds = (existing.pendingAssigneeIds || []).filter(
+        (pid) => uniqueIds.includes(pid) && !(d.assigneeIds || []).includes(pid)
+      );
+    }
+    if (d.pendingAssigneeIds !== undefined) {
+      updates.pendingAssigneeIds = Array.from(new Set(d.pendingAssigneeIds));
+    }
     if (d.color !== undefined) updates.color = d.color;
 
     if (d.categoryId !== undefined) {

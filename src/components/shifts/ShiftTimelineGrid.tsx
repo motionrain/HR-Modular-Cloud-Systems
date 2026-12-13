@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Repeat, MapPin, GripHorizontal } from 'lucide-react';
+import { Plus, Repeat, MapPin, GripHorizontal, Ghost, UserPlus, Check } from 'lucide-react';
 import { ShiftRecord } from '@/types';
 import {
   formatDateYmd,
@@ -100,6 +100,7 @@ export function ShiftTimelineGrid({
   onClickShift,
   onCreateAt,
   onCommitChange,
+  onQuickJoinShift,
 }: {
   weeks: Date[][];
   shiftsByDate: Map<string, ShiftRecord[]>;
@@ -115,6 +116,7 @@ export function ShiftTimelineGrid({
     shiftId: string,
     patch: { date: string; startTime: string; endTime: string; columnSlot: 0 | 1 }
   ) => Promise<void>;
+  onQuickJoinShift?: (s: ShiftRecord) => void;
 }) {
   // Grosszuegige Zeilenhoehe fuer beste Lesbarkeit (auch bei 2/4/6 Wochen!)
   const slotHeightPx = compact ? 25 : 30; // 50px/h bzw. 60px/h
@@ -571,9 +573,12 @@ export function ShiftTimelineGrid({
                                   slotHeightPx - 2,
                                   ((rng.visEnd - rng.visStart) / TIMELINE_STEP_MIN) * slotHeightPx - 2
                                 );
+                                const pendingSet = new Set(shift.pendingAssigneeIds || []);
                                 const assigned = (shift.assigneeIds || [])
                                   .map((id) => memberMap.get(id))
                                   .filter((m): m is TimelineMember => Boolean(m));
+                                const isSelfJoined = (shift.assigneeIds || []).includes(currentUserId);
+                                const isSelfPending = pendingSet.has(currentUserId);
                                 const showCategoryBadge = heightPx >= 64;
                                 const showLocation = heightPx >= 92 && Boolean(shift.location);
                                 const showAssignees = heightPx >= 42 && assigned.length > 0;
@@ -643,25 +648,73 @@ export function ShiftTimelineGrid({
                                         </div>
                                       )}
 
-                                      {/* Gut lesbare, vergroesserte Benutzer-Tags mit hohem Kontrast */}
+                                      {/* Gut lesbare Benutzer-Tags (inkl. Geistereintrag-Kennzeichnung fuer Kinder) */}
                                       {showAssignees && (
                                         <div className="flex flex-wrap gap-1 mt-auto pt-1">
-                                          {assigned.slice(0, 4).map((m) => (
-                                            <span
-                                              key={m._id}
-                                              className={`inline-flex items-center text-[11px] sm:text-xs font-extrabold px-2 py-0.5 rounded-md shadow-sm truncate max-w-full leading-tight ${
-                                                m._id === currentUserId
-                                                  ? 'bg-[#1473e6] text-white ring-1 ring-white/40'
-                                                  : 'bg-[#1E2228]/90 text-white dark:bg-white/90 dark:text-[#1A1D21]'
-                                              }`}
-                                            >
-                                              {m.displayName}
-                                            </span>
-                                          ))}
+                                          {assigned.slice(0, 4).map((m) => {
+                                            const isGhost = pendingSet.has(m._id);
+                                            return (
+                                              <span
+                                                key={m._id}
+                                                title={
+                                                  isGhost
+                                                    ? `${m.displayName} (Geistereintrag — wartet auf Bestaetigung der Eltern)`
+                                                    : m.displayName
+                                                }
+                                                className={`inline-flex items-center gap-1 text-[11px] sm:text-xs font-extrabold px-2 py-0.5 rounded-md shadow-sm truncate max-w-full leading-tight ${
+                                                  isGhost
+                                                    ? 'border border-dashed border-amber-400 bg-amber-500/25 text-amber-950 dark:text-amber-200'
+                                                    : m._id === currentUserId
+                                                    ? 'bg-[#1473e6] text-white ring-1 ring-white/40'
+                                                    : 'bg-[#1E2228]/90 text-white dark:bg-white/90 dark:text-[#1A1D21]'
+                                                }`}
+                                              >
+                                                {isGhost && <Ghost className="h-3 w-3 text-amber-400 shrink-0" />}
+                                                <span className="truncate">{m.displayName}</span>
+                                              </span>
+                                            );
+                                          })}
                                           {assigned.length > 4 && (
                                             <span className="text-[11px] font-extrabold px-1.5 py-0.5 rounded-md bg-black/30 text-white">
                                               +{assigned.length - 4}
                                             </span>
+                                          )}
+                                        </div>
+                                      )}
+
+                                      {/* 1-Klick Selbst-Beitritt für Benutzer direkt auf der Schicht-Kachel */}
+                                      {!canManage && onQuickJoinShift && heightPx >= 68 && (
+                                        <div className="pt-1">
+                                          {isSelfJoined ? (
+                                            <span
+                                              className={`inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded ${
+                                                isSelfPending
+                                                  ? 'bg-amber-500/25 text-amber-800 dark:text-amber-200 border border-dashed border-amber-400'
+                                                  : 'bg-emerald-600 text-white'
+                                              }`}
+                                            >
+                                              {isSelfPending ? (
+                                                <>
+                                                  <Ghost className="h-2.5 w-2.5" /> Wartet auf Eltern
+                                                </>
+                                              ) : (
+                                                <>
+                                                  <Check className="h-2.5 w-2.5" /> Eingeteilt
+                                                </>
+                                              )}
+                                            </span>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              onPointerDown={(e) => e.stopPropagation()}
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                onQuickJoinShift(shift);
+                                              }}
+                                              className="inline-flex items-center gap-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white px-2 py-0.5 text-[10px] font-extrabold shadow-sm"
+                                            >
+                                              <UserPlus className="h-2.5 w-2.5" /> Beitreten
+                                            </button>
                                           )}
                                         </div>
                                       )}

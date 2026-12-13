@@ -120,6 +120,7 @@ async function initializeDatabase(db: Db) {
 
   await Promise.all([
     users.createIndex({ username: 1 }, { unique: true }),
+    users.createIndex({ parentUserIds: 1 }),
     nodes.createIndex({ ownerId: 1, parentId: 1 }),
     nodes.createIndex({ ancestors: 1 }),
     shares.createIndex({ nodeId: 1 }),
@@ -149,6 +150,7 @@ async function initializeDatabase(db: Db) {
     ponyAssignments.createIndex({ seriesId: 1 }),
     ponyAssignments.createIndex({ userId: 1, date: 1 }),
     ponyAssignments.createIndex({ isAbsent: 1, date: 1 }),
+    ponyAssignments.createIndex({ approvalStatus: 1, date: 1 }),
     userAbsences.createIndex({ userId: 1, startDate: 1, endDate: 1 }),
     userAbsences.createIndex({ endDate: -1, startDate: 1 }),
   ]);

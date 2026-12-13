@@ -9,6 +9,7 @@ import {
   Shield,
   KeyRound,
   Infinity as InfinityIcon,
+  Users,
 } from 'lucide-react';
 import {
   ADMIN_PERMISSIONS,
@@ -22,6 +23,7 @@ import { ALL_ROLES, ROLE_META } from '@/lib/roles';
 interface UserEditorModalProps {
   mode: 'create' | 'edit';
   initialUser?: PublicUser;
+  allUsers?: PublicUser[];
   onClose: () => void;
   onSaved: () => Promise<void>;
 }
@@ -42,6 +44,7 @@ const QUOTA_PRESETS_GB = [5, 10, 25, 50, 100, 250, 500];
 export function UserEditorModal({
   mode,
   initialUser,
+  allUsers = [],
   onClose,
   onSaved,
 }: UserEditorModalProps) {
@@ -60,6 +63,7 @@ export function UserEditorModal({
     initialUser ? initialUser.quotaBytes < 0 : false
   );
   const [quotaGb, setQuotaGb] = useState<string>(String(initialGb || 10));
+  const [parentUserIds, setParentUserIds] = useState<string[]>(initialUser?.parentUserIds || []);
   const [permissions, setPermissions] = useState<UserPermissions>(
     { ...DEFAULT_USER_PERMISSIONS, ...(initialUser?.permissions || {}) }
   );
@@ -108,6 +112,7 @@ export function UserEditorModal({
               role,
               unlimited,
               quotaGb: unlimited ? 10 : parsedGb,
+              parentUserIds,
               permissions,
             }
           : {
@@ -118,6 +123,7 @@ export function UserEditorModal({
               unlimited,
               quotaGb: unlimited ? undefined : parsedGb,
               newPassword: password || '',
+              parentUserIds,
               permissions,
             };
 
@@ -345,6 +351,49 @@ export function UserEditorModal({
                 Dieser Benutzer hat kein Speicherlimit und kann unbegrenzt Dateien hochladen.
               </p>
             )}
+          </div>
+
+          {/* Eltern-Kind-Zuordnung (Freigabe-Pflicht bei Ponyplan & Schichtplan) */}
+          <div className="rounded-2xl bg-[#E4E4E4] dark:bg-[#2A2A2A] border border-[#C4C4C4] dark:border-[#484848] p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#5A5A5A] dark:text-[#A3A3A3]">
+                <Users className="h-4 w-4 text-amber-500" />
+                Eltern-Kind-Zuordnung (Optional fuer Kinderkonten)
+              </div>
+              {parentUserIds.length > 0 && (
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300">
+                  Kind-Konto ({parentUserIds.length} Elternteil{parentUserIds.length > 1 ? 'e' : ''})
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-[#5A5A5A] dark:text-[#A3A3A3] leading-relaxed">
+              Wenn hier Eltern ausgewaehlt sind (z. B. Mutter <strong>Sarah</strong> fuer Tochter <strong>Valentina</strong>), erscheinen Buchungen dieses Kindes im Ponyplan &amp; Schichtplan zunaechst als <strong>Geistereintrag</strong> und die Eltern erhalten eine Nachricht zum Bestaetigen, Aendern, Uebernehmen oder Loeschen.
+            </p>
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {allUsers
+                .filter((u) => u._id !== initialUser?._id && (u.parentUserIds || []).length === 0)
+                .map((u) => {
+                  const selected = parentUserIds.includes(u._id);
+                  return (
+                    <button
+                      key={u._id}
+                      type="button"
+                      onClick={() =>
+                        setParentUserIds((prev) =>
+                          prev.includes(u._id) ? prev.filter((id) => id !== u._id) : [...prev, u._id]
+                        )
+                      }
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                        selected
+                          ? 'bg-amber-500 text-white border-amber-500 shadow-sm'
+                          : 'bg-[#F4F4F4] dark:bg-[#363636] border-[#B0B0B0] dark:border-[#505050] hover:border-amber-500'
+                      }`}
+                    >
+                      {u.profile.displayName || u.username} (@{u.username})
+                    </button>
+                  );
+                })}
+            </div>
           </div>
 
           {/* Einzelberechtigungen */}

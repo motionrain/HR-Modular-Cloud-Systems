@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight,
   GripVertical, HandHeart, Plus, RefreshCw, Repeat, Settings2,
-  Trash2, UserMinus, UserPlus, X, XCircle,
+  Trash2, UserMinus, UserPlus, X, XCircle, Ghost, Check,
 } from 'lucide-react';
 import {
   PonyAbsenceReason, PonyAssignmentRecord, PonyHorseRecord,
@@ -47,6 +47,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
   const [assignments, setAssignments] = useState<PonyAssignmentRecord[]>([]);
   const [openAbsences, setOpenAbsences] = useState<PonyAssignmentRecord[]>([]);
   const [userAbsences, setUserAbsences] = useState<UserAbsenceRecord[]>([]);
+  const [myChildIds, setMyChildIds] = useState<string[]>([]);
   const [showAbsentPeopleList, setShowAbsentPeopleList] = useState<boolean>(false);
   const [globalAbsenceModalOpen, setGlobalAbsenceModalOpen] = useState<boolean>(false);
   const [members, setMembers] = useState<MemberItem[]>([]);
@@ -117,7 +118,10 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
           to: rangeTo,
           _t: String(Date.now()),
         });
-        const res = await fetch(`/api/pony?${params.toString()}`, { cache: 'no-store' });
+        const [res, pRes] = await Promise.all([
+          fetch(`/api/pony?${params.toString()}`, { cache: 'no-store' }),
+          fetch('/api/parent-approvals', { cache: 'no-store' }),
+        ]);
         const json = await res.json();
         if (!res.ok) {
           setError(json.error || 'Pony-Einteilungsplan konnte nicht geladen werden.');
@@ -128,6 +132,10 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
         setOpenAbsences(json.openAbsences || []);
         setUserAbsences(json.userAbsences || []);
         setMembers(json.members || []);
+        if (pRes.ok) {
+          const pJson = await pRes.json();
+          setMyChildIds((pJson.myChildren || []).map((c: { _id: string }) => c._id));
+        }
       } catch {
         setError('Server nicht erreichbar.');
       } finally {
@@ -260,10 +268,13 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
       const horseName = horses.find((h) => h._id === bHorseId)?.name || 'Pony';
       showToast(
         'ok',
-        json.count > 1
+        json.pendingParent
+          ? `Als Geistereintrag bei ${horseName} vorgemerkt — wartet auf Bestaetigung deiner Eltern!`
+          : json.count > 1
           ? `${json.count} Termine bei ${horseName} eingetragen!`
           : `Erfolgreich bei ${horseName} eingetragen!`
       );
+      window.dispatchEvent(new CustomEvent('hr-parent-approvals-changed'));
       await loadPlan(true);
     } catch {
       setModalError('Netzwerkfehler beim Speichern.');
@@ -909,6 +920,8 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                                   const isMine =
                                     item.userId === user._id ||
                                     item.replacementUserId === user._id;
+                                  const isGhostPending = item.approvalStatus === 'pending_parent';
+                                  const isMyChildsEntry = myChildIds.includes(item.userId);
                                   const needsReplacement =
                                     item.isAbsent && !item.replacementUserId;
                                   const hasReplacement =
@@ -937,7 +950,9 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                                       className={`rounded-xl p-2 border-2 transition shadow-sm ${
                                         canManage ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
                                       } ${
-                                        needsReplacement
+                                        isGhostPending
+                                          ? 'border-dashed border-amber-500 bg-amber-500/10 opacity-85'
+                                          : needsReplacement
                                           ? 'bg-rose-500/15 border-rose-500 text-rose-950 dark:text-rose-100'
                                           : hasReplacement
                                           ? 'bg-emerald-500/15 border-emerald-500/80'
@@ -950,6 +965,9 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                                         <div className="flex items-center gap-1 min-w-0">
                                           {canManage && (
                                             <GripVertical className="h-3 w-3 opacity-50 shrink-0" />
+                                          )}
+                                          {isGhostPending && (
+                                            <Ghost className="h-3.5 w-3.5 text-amber-500 shrink-0" />
                                           )}
                                           <span
                                             className={`text-xs font-extrabold truncate ${
@@ -987,6 +1005,35 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                                       {item.note && (
                                         <div className="text-[10px] opacity-80 mt-0.5 truncate">
                                           {item.note}
+                                        </div>
+                                      )}
+
+                                      {isGhostPending && (
+                                        <div className="mt-1.5 pt-1 border-t border-dashed border-amber-500/40 space-y-1">
+                                          <div className="text-[10px] font-extrabold text-amber-700 dark:text-amber-300">
+                                            Geistereintrag • Wartet auf Eltern
+                                          </div>
+                                          {(isMyChildsEntry || canManage) && (
+                                            <button
+                                              type="button"
+                                              onClick={async (e) => {
+                                                e.stopPropagation();
+                                                const res = await fetch(`/api/pony/${encodeURIComponent(item._id)}`, {
+                                                  method: 'PATCH',
+                                                  headers: { 'Content-Type': 'application/json' },
+                                                  body: JSON.stringify({ action: 'parent_approve', scope: 'single' }),
+                                                });
+                                                if (res.ok) {
+                                                  showToast('ok', `Termin von ${item.userDisplayName} bestaetigt!`);
+                                                  await loadPlan(true);
+                                                  window.dispatchEvent(new CustomEvent('hr-parent-approvals-changed'));
+                                                }
+                                              }}
+                                              className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white py-1 px-2 text-[10px] font-extrabold flex items-center justify-center gap-1"
+                                            >
+                                              <Check className="h-3 w-3" /> Bestaetigen
+                                            </button>
+                                          )}
                                         </div>
                                       )}
 
@@ -1155,7 +1202,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                 <div>
                   <label className="block font-semibold mb-1">Pferd / Pony *</label>
                   <select
-                    disabled={editingEntry !== null && !canManage}
+                    disabled={editingEntry !== null && !canManage && !myChildIds.includes(editingEntry.userId)}
                     value={bHorseId}
                     onChange={(e) => setBHorseId(e.target.value)}
                     className="w-full rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#242424] px-3 py-2 text-sm font-semibold"
@@ -1175,7 +1222,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                   <input
                     type="date"
                     required
-                    disabled={editingEntry !== null && !canManage}
+                    disabled={editingEntry !== null && !canManage && !myChildIds.includes(editingEntry.userId)}
                     value={bDate}
                     onChange={(e) => {
                       const val = e.target.value;
@@ -1274,7 +1321,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                 <div>
                   <label className="block font-semibold mb-1">Aufgabe / Pflege</label>
                   <select
-                    disabled={editingEntry !== null && editingEntry.userId !== user._id && !canManage}
+                    disabled={editingEntry !== null && editingEntry.userId !== user._id && !canManage && !myChildIds.includes(editingEntry.userId)}
                     value={bTaskKind}
                     onChange={(e) => setBTaskKind(e.target.value as PonyTaskKind)}
                     className="w-full rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#242424] px-3 py-1.5"
@@ -1290,7 +1337,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                 <div>
                   <label className="block font-semibold mb-1">Notiz / Uhrzeit (optional)</label>
                   <input
-                    disabled={editingEntry !== null && editingEntry.userId !== user._id && !canManage}
+                    disabled={editingEntry !== null && editingEntry.userId !== user._id && !canManage && !myChildIds.includes(editingEntry.userId)}
                     value={bNote}
                     onChange={(e) => setBNote(e.target.value)}
                     placeholder="z. B. Vormittags / Longieren..."
@@ -1381,7 +1428,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
               {/* Fusszeile */}
               <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#CCCCCC] dark:border-[#444444]">
                 <div className="flex items-center gap-1.5">
-                  {editingEntry && (editingEntry.userId === user._id || canManage) && (
+                  {editingEntry && (editingEntry.userId === user._id || canManage || myChildIds.includes(editingEntry.userId)) && (
                     <>
                       <button
                         type="button"
@@ -1411,7 +1458,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                   >
                     Schliessen
                   </button>
-                  {(!editingEntry || editingEntry.userId === user._id || canManage) && (
+                  {(!editingEntry || editingEntry.userId === user._id || canManage || myChildIds.includes(editingEntry.userId)) && (
                     <button
                       type="submit"
                       disabled={savingBook}

@@ -11,9 +11,10 @@ export const dynamic = 'force-dynamic';
 
 const patchAssignmentSchema = z.object({
   action: z
-    .enum(['edit', 'move', 'absent', 'cancel_absent', 'takeover', 'cancel_takeover'])
+    .enum(['edit', 'move', 'absent', 'cancel_absent', 'takeover', 'cancel_takeover', 'parent_approve', 'parent_takeover'])
     .optional()
     .default('edit'),
+  scope: z.enum(['single', 'series']).optional().default('single'),
   horseId: z.string().optional(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   userId: z.string().optional(),
@@ -48,6 +49,8 @@ export async function PATCH(
     }
 
     const d = parsed.data;
+    const childRecord = await users.findOne({ _id: existing.userId });
+    const isParentOfEntry = Boolean(childRecord && (childRecord.parentUserIds || []).includes(user._id));
     const isManager = canManagePonyPlan(user.role);
     const isOwner = existing.userId === user._id;
     const now = new Date().toISOString();
@@ -269,10 +272,92 @@ export async function PATCH(
       return NextResponse.json({ assignment: updated });
     }
 
-    // 6. Standard-Bearbeitung (Aufgabe / Notiz / Admin-Umplanung)
-    if (!isOwner && !isManager) {
+    // 5b. Eltern-Bestaetigung (Geistereintrag -> offiziell bestaetigt)
+    if (d.action === 'parent_approve') {
+      if (!isParentOfEntry && !isManager) {
+        return NextResponse.json(
+          { error: 'Nur zugewiesene Eltern oder Verwaltung duerfen diesen Eintrag bestaetigen.' },
+          { status: 403 }
+        );
+      }
+      if (d.scope === 'series' && existing.seriesId) {
+        const res = await ponyAssignments.updateMany(
+          { seriesId: existing.seriesId, userId: existing.userId, approvalStatus: 'pending_parent' },
+          {
+            $set: {
+              approvalStatus: 'approved',
+              approvedBy: user._id,
+              approvedByName: actorName,
+              approvedAt: now,
+              updatedAt: now,
+            },
+          }
+        );
+        await recordActivity({
+          action: 'parent_approved',
+          actor: user,
+          targetUserId: existing.userId,
+          targetUsername: existing.username,
+          details: `${actorName} hat ${res.modifiedCount} Pony-Termine von ${existing.userDisplayName} (${existing.horseName}) bestaetigt.`,
+        });
+        const updated = await ponyAssignments.findOne({ _id: id });
+        return NextResponse.json({ assignment: updated, count: res.modifiedCount });
+      }
+
+      await ponyAssignments.updateOne(
+        { _id: id },
+        {
+          $set: {
+            approvalStatus: 'approved',
+            approvedBy: user._id,
+            approvedByName: actorName,
+            approvedAt: now,
+            updatedAt: now,
+          },
+        }
+      );
+      await recordActivity({
+        action: 'parent_approved',
+        actor: user,
+        targetUserId: existing.userId,
+        targetUsername: existing.username,
+        details: `${actorName} hat den Pony-Termin von ${existing.userDisplayName} (${existing.horseName} am ${existing.date}) bestaetigt.`,
+      });
+      const updated = await ponyAssignments.findOne({ _id: id });
+      return NextResponse.json({ assignment: updated, count: 1 });
+    }
+
+    // 5c. Eltern uebernehmen den Termin des Kindes komplett auf sich selbst
+    if (d.action === 'parent_takeover') {
+      if (!isParentOfEntry && !isManager) {
+        return NextResponse.json({ error: 'Keine Berechtigung.' }, { status: 403 });
+      }
+      await ponyAssignments.updateOne(
+        { _id: id },
+        {
+          $set: {
+            userId: user._id,
+            userDisplayName: actorName,
+            username: user.username,
+            approvalStatus: 'approved',
+            approvedBy: user._id,
+            approvedByName: actorName,
+            approvedAt: now,
+            note: existing.note
+              ? `${existing.note} (Uebernommen von ${actorName})`
+              : `Uebernommen von ${actorName} fuer ${existing.userDisplayName}`,
+            updatedAt: now,
+          },
+        }
+      );
+      const updated = await ponyAssignments.findOne({ _id: id });
+      return NextResponse.json({ assignment: updated });
+    }
+
+    // 6. Standard-Bearbeitung (Aufgabe / Notiz / Eltern- oder Admin-Umplanung)
+    if (!isOwner && !isParentOfEntry && !isManager) {
       return NextResponse.json(
-        { error: 'Du kannst nur deine eigenen Eintraege bearbeiten.' },
+        { error: 'Du kannst nur deine eigenen Eintraege (oder die deiner Kinder) bearbeiten.' },
         { status: 403 }
       );
     }
@@ -281,7 +366,14 @@ export async function PATCH(
     if (d.taskKind !== undefined) updates.taskKind = d.taskKind;
     if (d.note !== undefined) updates.note = d.note.trim();
 
-    if (isManager) {
+    if ((isParentOfEntry || isManager) && existing.approvalStatus === 'pending_parent') {
+      updates.approvalStatus = 'approved';
+      updates.approvedBy = user._id;
+      updates.approvedByName = actorName;
+      updates.approvedAt = now;
+    }
+
+    if (isManager || isParentOfEntry) {
       if (d.date !== undefined) updates.date = d.date;
       if (d.horseId !== undefined) {
         const h = await ponyHorses.findOne({ _id: d.horseId });
@@ -330,16 +422,18 @@ export async function DELETE(
     const { searchParams } = new URL(req.url);
     const scope = searchParams.get('scope') === 'series' ? 'series' : 'single';
 
-    const { ponyAssignments } = await getCollections();
+    const { ponyAssignments, users } = await getCollections();
     const existing = await ponyAssignments.findOne({ _id: id });
     if (!existing) {
       return NextResponse.json({ error: 'Eintrag nicht gefunden' }, { status: 404 });
     }
 
+    const childRecord = await users.findOne({ _id: existing.userId });
+    const isParentOfEntry = Boolean(childRecord && (childRecord.parentUserIds || []).includes(user._id));
     const isManager = canManagePonyPlan(user.role);
-    if (!isManager && existing.userId !== user._id) {
+    if (!isManager && !isParentOfEntry && existing.userId !== user._id) {
       return NextResponse.json(
-        { error: 'Du kannst nur deine eigenen Eintraege aus dem Plan entfernen.' },
+        { error: 'Du kannst nur deine eigenen Eintraege (oder die deiner Kinder) entfernen.' },
         { status: 403 }
       );
     }

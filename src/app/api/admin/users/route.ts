@@ -37,6 +37,7 @@ const createUserSchema = z.object({
   role: z.enum(['admin', 'manager', 'verwaltung', 'user']).default('user'),
   unlimited: z.boolean().default(false),
   quotaGb: z.number().min(0.1).max(100000).optional().default(10),
+  parentUserIds: z.array(z.string()).optional().default([]),
   permissions: permissionsSchema.optional(),
 });
 
@@ -138,6 +139,7 @@ export async function POST(req: NextRequest) {
       quotaBytes,
       usedBytes: 0,
       permissions,
+      parentUserIds: Array.from(new Set((data.parentUserIds || []).filter(Boolean))),
       profile: {
         displayName: data.displayName.trim() || username,
         email: data.email.trim(),

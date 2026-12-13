@@ -457,6 +457,13 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
                             {u.role === 'admin' && <Crown className="h-3 w-3" />}
                             {roleMeta.label}
                           </span>
+                          {(u.parentUserIds || []).length > 0 && (
+                            <span className="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/40">
+                              Kind ({(u.parentUserIds || [])
+                                .map((pid) => users.find((x) => x._id === pid)?.profile.displayName || 'Elternteil')
+                                .join(', ')})
+                            </span>
+                          )}
                         </td>
 
                         <td className="py-3.5 px-4 whitespace-nowrap">
@@ -669,6 +676,7 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
       {isFullAdmin && createOpen && (
         <UserEditorModal
           mode="create"
+          allUsers={users}
           onClose={() => setCreateOpen(false)}
           onSaved={async () => {
             showToast('ok', 'Neues Benutzerkonto erfolgreich angelegt.');
@@ -681,6 +689,7 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
         <UserEditorModal
           mode="edit"
           initialUser={editingUser}
+          allUsers={users}
           onClose={() => setEditingUser(null)}
           onSaved={async () => {
             showToast('ok', `Benutzer @${editingUser.username} wurde aktualisiert.`);

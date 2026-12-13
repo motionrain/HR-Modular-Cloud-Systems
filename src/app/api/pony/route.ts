@@ -12,6 +12,7 @@ import {
   USER_ABSENCE_REASON_LABELS,
 } from '@/lib/pony';
 import { formatDateYmd } from '@/lib/shifts';
+import { notifyParentsDirectChat } from '@/lib/parent-notify';
 import { PonyAssignmentRecord, PonyHorseRecord } from '@/types';
 
 export const dynamic = 'force-dynamic';
@@ -131,14 +132,6 @@ export async function POST(req: NextRequest) {
     const isManager = canManagePonyPlan(user.role);
     const targetUserId = d.userId && d.userId.trim() ? d.userId.trim() : user._id;
 
-    // Normale Benutzer duerfen sich nur selbst eintragen!
-    if (!isManager && targetUserId !== user._id) {
-      return NextResponse.json(
-        { error: 'Du kannst nur dich selbst im Pony-Einteilungsplan eintragen.' },
-        { status: 403 }
-      );
-    }
-
     const { ponyHorses, ponyAssignments, users, userAbsences } = await getCollections();
     const [horse, targetUser] = await Promise.all([
       ponyHorses.findOne({ _id: d.horseId }),
@@ -150,6 +143,16 @@ export async function POST(req: NextRequest) {
     }
     if (!targetUser) {
       return NextResponse.json({ error: 'Benutzer nicht gefunden.' }, { status: 404 });
+    }
+
+    const isParentOfTarget = (targetUser.parentUserIds || []).includes(user._id);
+
+    // Normale Benutzer duerfen sich nur selbst (oder ihre zugewiesenen Kinder) eintragen!
+    if (!isManager && !isParentOfTarget && targetUserId !== user._id) {
+      return NextResponse.json(
+        { error: 'Du kannst nur dich selbst im Pony-Einteilungsplan eintragen.' },
+        { status: 403 }
+      );
     }
 
     const dates = expandPonyAssignmentDates({
@@ -213,6 +216,11 @@ export async function POST(req: NextRequest) {
     const targetDisplayName = targetUser.profile.displayName || targetUser.username;
     const actorDisplayName = user.profile.displayName || user.username;
 
+    const requiresParentApproval =
+      targetUser._id === user._id &&
+      !isManager &&
+      (targetUser.parentUserIds || []).length > 0;
+
     const docs: PonyAssignmentRecord[] = newDates.map((dt) => ({
       _id: crypto.randomUUID(),
       seriesId,
@@ -225,6 +233,10 @@ export async function POST(req: NextRequest) {
       taskKind: d.taskKind,
       note: d.note.trim(),
       recurrence: d.recurrence,
+      approvalStatus: requiresParentApproval ? 'pending_parent' : 'approved',
+      approvedBy: requiresParentApproval ? null : user._id,
+      approvedByName: requiresParentApproval ? null : actorDisplayName,
+      approvedAt: requiresParentApproval ? null : now,
       isAbsent: false,
       absenceReason: null,
       absenceNote: null,
@@ -252,8 +264,19 @@ export async function POST(req: NextRequest) {
           : `${targetDisplayName} fuer ${horse.name} am ${d.date} eingetragen.`,
     });
 
+    if (requiresParentApproval) {
+      const datePreview =
+        docs.length > 1
+          ? `${docs.length} Termine ab ${formatYmdShortDe(docs[0].date)}`
+          : `am ${formatYmdShortDe(docs[0].date)}`;
+      await notifyParentsDirectChat({
+        child: targetUser,
+        text: `👻 Eltern-Bestaetigung im Pony-Plan erforderlich: **${targetDisplayName}** hat sich ${datePreview} bei **${horse.name}** eingetragen (Geistereintrag). Bitte oben in der Cloud bestaetigen, aendern, uebernehmen oder loeschen.`,
+      });
+    }
+
     return NextResponse.json(
-      { assignments: docs, count: docs.length },
+      { assignments: docs, count: docs.length, pendingParent: requiresParentApproval },
       { status: 201 }
     );
   } catch (err) {
