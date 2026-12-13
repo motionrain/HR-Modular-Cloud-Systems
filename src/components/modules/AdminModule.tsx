@@ -1,0 +1,716 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Shield, UserPlus, Users, HardDrive, FolderOpen, Search, Edit3, Trash2,
+  Lock, Unlock, RefreshCw, CheckCircle2, AlertCircle, Crown, Activity, Clock, Info, Globe, Save,
+} from 'lucide-react';
+import { ActivityLogRecord, GlobalFolderSettings, PublicUser, UserRole } from '@/types';
+import {
+  formatBytesClient, formatRelativeLastSeen, getInitials, getQuotaPercent, isUserOnline,
+} from '@/lib/format';
+import {
+  canFullManageUsers, canToggleUserLock, getRoleLabel, ROLE_META,
+} from '@/lib/roles';
+import { UserEditorModal } from '@/components/admin/UserEditorModal';
+
+export interface AdminModuleProps {
+  currentUser: PublicUser;
+  onRefresh: () => Promise<void>;
+}
+
+interface AdminStats {
+  totalUsers: number;
+  activeUsers: number;
+  adminCount: number;
+  totalUsedBytes: number;
+  totalFiles: number;
+  totalFolders: number;
+}
+
+interface PresenceItem {
+  _id: string;
+  username: string;
+  displayName: string;
+  role: UserRole;
+  active: boolean;
+  avatarUrl: string | null;
+  status: string;
+  statusMessage: string;
+  lastSeenAt: string | null;
+  lastLoginAt: string | null;
+  isLoggedIn: boolean;
+}
+
+const ACTION_BADGE: Record<string, { label: string; cls: string }> = {
+  login: { label: 'Login', cls: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' },
+  logout: { label: 'Logout', cls: 'bg-[#DFDFDF] text-[#444444] dark:bg-[#3A3A3A] dark:text-[#CCCCCC]' },
+  user_created: { label: 'Angelegt', cls: 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300' },
+  user_updated: { label: 'Bearbeitet', cls: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300' },
+  user_locked: { label: 'Gesperrt', cls: 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300' },
+  user_unlocked: { label: 'Entsperrt', cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300' },
+  user_deleted: { label: 'Geloescht', cls: 'bg-rose-200 text-rose-900 dark:bg-rose-950/80 dark:text-rose-200' },
+  global_folder_updated: { label: 'Globaler Ordner', cls: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' },
+  shift_created: { label: 'Schicht geplant', cls: 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300' },
+  shift_updated: { label: 'Schicht geaendert', cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300' },
+  shift_deleted: { label: 'Schicht geloescht', cls: 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300' },
+};
+
+export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
+  const [tab, setTab] = useState<'users' | 'logs'>('users');
+  const [users, setUsers] = useState<PublicUser[]>([]);
+  const [stats, setStats] = useState<AdminStats | null>(null);
+  const [logs, setLogs] = useState<ActivityLogRecord[]>([]);
+  const [presence, setPresence] = useState<PresenceItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [filter, setFilter] = useState('');
+  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const [createOpen, setCreateOpen] = useState(false);
+  const [editingUser, setEditingUser] = useState<PublicUser | null>(null);
+  const [globalFolder, setGlobalFolder] = useState<GlobalFolderSettings | null>(null);
+  const [globalItemCount, setGlobalItemCount] = useState<number>(0);
+  const [globalNameInput, setGlobalNameInput] = useState<string>('Globaler Ordner');
+  const [savingGlobal, setSavingGlobal] = useState<boolean>(false);
+
+  const isFullAdmin = canFullManageUsers(currentUser.role);
+
+  const showToast = (type: 'ok' | 'err', text: string) => {
+    setToast({ type, text });
+    setTimeout(() => setToast(null), 4500);
+  };
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [uRes, lRes, gRes] = await Promise.all([
+        fetch('/api/admin/users', { cache: 'no-store' }),
+        fetch('/api/admin/logs', { cache: 'no-store' }),
+        fetch('/api/admin/global-folder', { cache: 'no-store' }),
+      ]);
+      const uJson = await uRes.json();
+      if (!uRes.ok) {
+        showToast('err', uJson.error || 'Admin-Daten konnten nicht geladen werden');
+        return;
+      }
+      setUsers(uJson.users || []);
+      setStats(uJson.stats || null);
+
+      if (lRes.ok) {
+        const lJson = await lRes.json();
+        setLogs(lJson.logs || []);
+        setPresence(lJson.presence || []);
+      }
+      if (gRes.ok) {
+        const gJson = await gRes.json();
+        if (gJson.settings) {
+          setGlobalFolder(gJson.settings);
+          setGlobalNameInput(gJson.settings.folderName || 'Globaler Ordner');
+          setGlobalItemCount(gJson.itemCount || 0);
+        }
+      }
+    } catch {
+      showToast('err', 'Verbindungsfehler zum Server.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  const handleUpdateGlobalFolder = async (updates: { enabled?: boolean; folderName?: string }) => {
+    setSavingGlobal(true);
+    try {
+      const res = await fetch('/api/admin/global-folder', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        showToast('err', json.error || 'Globaler Ordner konnte nicht gespeichert werden.');
+        return;
+      }
+      setGlobalFolder(json.settings);
+      setGlobalNameInput(json.settings.folderName || 'Globaler Ordner');
+      showToast(
+        'ok',
+        json.settings.enabled
+          ? `Globaler Ordner „${json.settings.folderName}“ ist fuer alle Benutzer freigeschaltet.`
+          : 'Globaler Ordner wurde deaktiviert.'
+      );
+      await loadAll();
+    } catch {
+      showToast('err', 'Netzwerkfehler beim Speichern.');
+    } finally {
+      setSavingGlobal(false);
+    }
+  };
+
+  const handleToggleActive = async (target: PublicUser) => {
+    const res = await fetch(`/api/admin/users/${encodeURIComponent(target._id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ active: !target.active }),
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      showToast('err', json.error || 'Statuswechsel fehlgeschlagen');
+      return;
+    }
+    showToast(
+      'ok',
+      target.active
+        ? `Benutzer @${target.username} wurde gesperrt.`
+        : `Benutzer @${target.username} wurde wieder entsperrt.`
+    );
+    await loadAll();
+  };
+
+  const handleDeleteUser = async (target: PublicUser) => {
+    const ok = window.confirm(
+      `Benutzer „@${target.username}“ sowie alle zugehoerigen Dateien und Freigaben endgueltig loeschen?`
+    );
+    if (!ok) return;
+
+    const res = await fetch(`/api/admin/users/${encodeURIComponent(target._id)}`, { method: 'DELETE' });
+    const json = await res.json();
+    if (!res.ok) {
+      showToast('err', json.error || 'Loeschen fehlgeschlagen');
+      return;
+    }
+    showToast('ok', `Benutzer @${target.username} wurde entfernt.`);
+    await Promise.all([loadAll(), onRefresh()]);
+  };
+
+  const filteredUsers = users.filter((u) => {
+    if (!filter.trim()) return true;
+    const q = filter.toLowerCase();
+    return (
+      u.username.toLowerCase().includes(q) ||
+      (u.profile.displayName || '').toLowerCase().includes(q) ||
+      (u.profile.email || '').toLowerCase().includes(q) ||
+      getRoleLabel(u.role).toLowerCase().includes(q)
+    );
+  });
+
+  const onlineNowCount = users.filter((u) =>
+    isUserOnline(u.lastSeenAt, u.profile.status, u.isLoggedIn)
+  ).length;
+
+  return (
+    <div className="w-full space-y-5">
+      {/* Kopfzeile */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-[#1E1E1E] dark:text-[#F2F2F2] flex items-center gap-2.5">
+            <Shield className="h-6 w-6 text-brand-600" />
+            {isFullAdmin
+              ? 'Admin-Center: Benutzer, Rollen, Quotas & Log'
+              : `Admin-Panel (${getRoleLabel(currentUser.role)}): Sperren & Online-Log`}
+          </h1>
+          <p className="text-sm text-[#5A5A5A] dark:text-[#A3A3A3] mt-0.5">
+            {isFullAdmin
+              ? 'Rollen (Admin, Manager, Verwaltung, Benutzer), GB-Quotas, Online-Status & Aktivitaetsprotokoll verwalten.'
+              : 'Eingeschraenkter Zugriff: Du kannst Benutzer sperren/entsperren und den Online- & Aktivitaets-Log pruefen.'}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => void loadAll()}
+            className="p-2.5 rounded-xl border border-[#B0B0B0] dark:border-[#505050] hover:bg-[#DCDCDC] dark:hover:bg-[#3D3D3D] text-[#5A5A5A] dark:text-[#A3A3A3]"
+            title="Aktualisieren"
+          >
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+          {isFullAdmin && (
+            <button
+              onClick={() => setCreateOpen(true)}
+              className="inline-flex items-center gap-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-semibold px-4 py-2.5 text-sm shadow-sm transition"
+            >
+              <UserPlus className="h-4 w-4" />
+              Neuer Benutzer
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Hinweis-Banner fuer Manager / Verwaltung */}
+      {!isFullAdmin && (
+        <div className="flex items-start gap-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-300 dark:border-sky-800 px-4 py-3 text-xs text-sky-900 dark:text-sky-200">
+          <Info className="h-4 w-4 shrink-0 mt-0.5 text-sky-500" />
+          <span>
+            Du bist als <strong>{getRoleLabel(currentUser.role)}</strong> angemeldet. Name, Passwort, Rolle und Speicherlimits koennen ausschliesslich von einem <strong>Admin</strong> geaendert werden.
+          </span>
+        </div>
+      )}
+
+      {toast && (
+        <div
+          className={`flex items-center gap-2.5 rounded-xl px-4 py-3 text-sm font-medium border ${
+            toast.type === 'ok'
+              ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+              : 'bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+          }`}
+        >
+          {toast.type === 'ok' ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : <AlertCircle className="h-4 w-4 shrink-0" />}
+          <span>{toast.text}</span>
+        </div>
+      )}
+
+      {/* System-Karten */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <AdminStatCard
+          icon={Users}
+          label="Benutzerkonten"
+          value={`${stats?.totalUsers ?? users.length}`}
+          sub={`${onlineNowCount} aktuell online • ${stats?.activeUsers ?? 0} freigegeben`}
+        />
+        <AdminStatCard
+          icon={Crown}
+          label="Administratoren"
+          value={`${stats?.adminCount ?? 1}`}
+          sub="Mit Vollzugriff"
+        />
+        <AdminStatCard
+          icon={HardDrive}
+          label="Gesamt-Speicher belegt"
+          value={formatBytesClient(stats?.totalUsedBytes ?? 0)}
+          sub="Ueber alle Benutzer"
+        />
+        <AdminStatCard
+          icon={FolderOpen}
+          label="Objekte in der Cloud"
+          value={`${stats?.totalFiles ?? 0} Dateien`}
+          sub={`${stats?.totalFolders ?? 0} Ordner`}
+        />
+      </div>
+
+      {/* Globaler Ordner Steuerung */}
+      {globalFolder && (
+        <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] p-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className={`h-10 w-10 rounded-xl flex items-center justify-center shrink-0 ${globalFolder.enabled ? 'bg-emerald-500/15 text-emerald-500' : 'bg-[#D8D8D8] dark:bg-[#262626] text-[#666666]'}`}>
+              <Globe className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-sm font-bold text-[#1E1E1E] dark:text-[#F2F2F2]">
+                  Globaler Team-Ordner: {globalFolder.folderName}
+                </h2>
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${globalFolder.enabled ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-[#DFDFDF] text-[#555555] dark:bg-[#3A3A3A] dark:text-[#AAAAAA]'}`}>
+                  {globalFolder.enabled ? `Freigeschaltet (${globalItemCount} Objekte)` : 'Deaktiviert'}
+                </span>
+              </div>
+              <p className="text-xs text-[#5A5A5A] dark:text-[#A3A3A3] mt-0.5">
+                Alle Benutzer koennen einsehen &amp; herunterladen. Hochladen &amp; Dokumente erstellen: <strong>Admin, Manager, Verwaltung</strong> sowie gezielt freigeschaltete Benutzer (Recht „Globaler Ordner“).
+              </p>
+            </div>
+          </div>
+
+          {isFullAdmin && (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <input
+                type="text"
+                value={globalNameInput}
+                onChange={(e) => setGlobalNameInput(e.target.value)}
+                placeholder="Ordnername..."
+                className="rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#262626] px-3 py-1.5 text-xs w-44 outline-none focus:border-[#1473e6]"
+              />
+              {globalNameInput.trim() && globalNameInput.trim() !== globalFolder.folderName && (
+                <button
+                  type="button"
+                  disabled={savingGlobal}
+                  onClick={() => void handleUpdateGlobalFolder({ folderName: globalNameInput.trim() })}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#2E3238] hover:bg-[#1E2228] text-white px-3 py-1.5 text-xs font-semibold"
+                >
+                  <Save className="h-3.5 w-3.5" /> Name speichern
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={savingGlobal}
+                onClick={() => void handleUpdateGlobalFolder({ enabled: !globalFolder.enabled, folderName: globalNameInput.trim() || 'Globaler Ordner' })}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold shadow-sm transition ${
+                  globalFolder.enabled
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                    : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                }`}
+              >
+                <Globe className="h-3.5 w-3.5" />
+                {savingGlobal
+                  ? 'Speichert...'
+                  : globalFolder.enabled
+                  ? 'Deaktivieren'
+                  : 'Globalen Ordner freischalten'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Tab-Umschalter: Benutzerkonten vs Online- & Aktivitaets-Log */}
+      <div className="flex items-center gap-2 border-b border-[#BDBDBD] dark:border-[#464646] pb-2">
+        <button
+          onClick={() => setTab('users')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition ${
+            tab === 'users'
+              ? 'bg-[#2E3238] text-white dark:bg-[#1473e6]'
+              : 'bg-[#E2E2E2] dark:bg-[#2C2C2C] text-[#333333] dark:text-[#CCCCCC] hover:bg-[#D4D4D4] dark:hover:bg-[#3A3A3A]'
+          }`}
+        >
+          <Users className="h-4 w-4" />
+          Benutzerkonten ({users.length})
+        </button>
+        <button
+          onClick={() => setTab('logs')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition ${
+            tab === 'logs'
+              ? 'bg-[#2E3238] text-white dark:bg-[#1473e6]'
+              : 'bg-[#E2E2E2] dark:bg-[#2C2C2C] text-[#333333] dark:text-[#CCCCCC] hover:bg-[#D4D4D4] dark:hover:bg-[#3A3A3A]'
+          }`}
+        >
+          <Activity className="h-4 w-4" />
+          Online- &amp; Aktivitaets-Log ({logs.length})
+        </button>
+      </div>
+
+      {tab === 'users' ? (
+        <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] shadow-sm overflow-hidden">
+          <div className="p-4 border-b border-[#D0D0D0] dark:border-[#444444] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-sm">
+              <Search className="h-4 w-4 text-[#666666] dark:text-[#969696] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="Benutzer filtern (Name, @handle, Rolle)..."
+                className="w-full rounded-xl border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#262626] pl-9 pr-3 py-2 text-sm outline-none focus:border-brand-600"
+              />
+            </div>
+            <span className="text-xs text-[#5A5A5A] dark:text-[#A3A3A3]">
+              {filteredUsers.length} von {users.length} Konten angezeigt
+            </span>
+          </div>
+
+          {loading ? (
+            <div className="p-12 text-center text-sm text-[#5A5A5A] dark:text-[#A3A3A3]">Lade Benutzerkonten...</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#D0D0D0] dark:border-[#444444] text-[11px] font-semibold uppercase tracking-wider text-[#666666] dark:text-[#969696]">
+                    <th className="py-3 px-4">Benutzer</th>
+                    <th className="py-3 px-4">Rolle</th>
+                    <th className="py-3 px-4">Online / Zuletzt gesehen</th>
+                    <th className="py-3 px-4">Konto</th>
+                    <th className="py-3 px-4">Speicher-Quota</th>
+                    <th className="py-3 px-4 text-right">Aktionen</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#D4D4D4] dark:divide-[#424242] text-sm">
+                  {filteredUsers.map((u) => {
+                    const pct = getQuotaPercent(u.usedBytes, u.quotaBytes);
+                    const isSelf = u._id === currentUser._id;
+                    const online = isUserOnline(u.lastSeenAt, u.profile.status, u.isLoggedIn);
+                    const roleMeta = ROLE_META[u.role] || ROLE_META.user;
+                    const canLockThis = canToggleUserLock(currentUser.role, currentUser._id, u.role, u._id);
+
+                    return (
+                      <tr key={u._id} className="hover:bg-[#E2E2E2] dark:hover:bg-[#3A3A3A] transition">
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center gap-3">
+                            {u.profile.avatarUrl ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={u.profile.avatarUrl}
+                                alt={u.username}
+                                className="h-9 w-9 rounded-full object-cover border border-[#B0B0B0] dark:border-[#505050]"
+                              />
+                            ) : (
+                              <div className="h-9 w-9 rounded-full bg-brand-100 dark:bg-brand-900/40 text-brand-700 dark:text-brand-300 text-xs font-bold flex items-center justify-center">
+                                {getInitials(u.profile.displayName || u.username)}
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <div className="font-semibold text-[#1E1E1E] dark:text-[#F2F2F2] flex items-center gap-1.5">
+                                <span className="truncate">{u.profile.displayName || u.username}</span>
+                                {isSelf && (
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#DFDFDF] dark:bg-[#383838] text-[#5A5A5A] dark:text-[#A3A3A3]">
+                                    Du
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-xs text-[#5A5A5A] dark:text-[#A3A3A3] truncate">
+                                @{u.username}
+                                {u.profile.email ? ` • ${u.profile.email}` : ''}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+
+                        <td className="py-3.5 px-4">
+                          <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold ${roleMeta.badgeClass}`}>
+                            {u.role === 'admin' && <Crown className="h-3 w-3" />}
+                            {roleMeta.label}
+                          </span>
+                        </td>
+
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          {online ? (
+                            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                              <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 animate-pulse" />
+                              Online
+                            </div>
+                          ) : (
+                            <div>
+                              <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#666666] dark:text-[#A0A0A0]">
+                                <span className="h-2 w-2 rounded-full bg-neutral-500" />
+                                Offline
+                              </div>
+                              <div
+                                className="text-[11px] text-[#666666] dark:text-[#969696] mt-0.5"
+                                title={u.lastSeenAt ? new Date(u.lastSeenAt).toLocaleString('de-DE') : ''}
+                              >
+                                {u.lastSeenAt ? `Zuletzt ${formatRelativeLastSeen(u.lastSeenAt)}` : 'Noch nie angemeldet'}
+                              </div>
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          {u.active ? (
+                            <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                              Freigegeben
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300">
+                              <Lock className="h-3 w-3" /> Gesperrt
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="py-3.5 px-4 min-w-[180px]">
+                          <div className="flex items-center justify-between text-xs mb-1">
+                            <span className="font-medium text-[#2E2E2E] dark:text-[#E0E0E0]">
+                              {formatBytesClient(u.usedBytes)} / {formatBytesClient(u.quotaBytes)}
+                            </span>
+                            <span className="text-[#666666] dark:text-[#969696]">
+                              {u.quotaBytes < 0 ? '∞' : `${pct}%`}
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full rounded-full bg-[#C8C8C8] dark:bg-[#444444] overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${
+                                u.quotaBytes < 0 ? 'bg-emerald-500' : pct > 90 ? 'bg-rose-500' : 'bg-brand-600'
+                              }`}
+                              style={{ width: u.quotaBytes < 0 ? '15%' : `${Math.max(pct, 3)}%` }}
+                            />
+                          </div>
+                        </td>
+
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center justify-end gap-1">
+                            {isFullAdmin && (
+                              <button
+                                onClick={() => setEditingUser(u)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-brand-600 hover:bg-brand-50 dark:hover:bg-brand-900/30"
+                                title="Bearbeiten (Name, Passwort, Rolle, Quota, Rechte)"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                                <span className="hidden sm:inline">Bearbeiten</span>
+                              </button>
+                            )}
+
+                            {canLockThis && (
+                              <button
+                                onClick={() => void handleToggleActive(u)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-[#4A4A4A] dark:text-[#CCCCCC] hover:bg-[#D2D2D2] dark:hover:bg-[#464646]"
+                                title={u.active ? 'Benutzer sperren' : 'Benutzer entsperren'}
+                              >
+                                {u.active ? (
+                                  <>
+                                    <Lock className="h-3.5 w-3.5 text-amber-500" />
+                                    <span className="hidden md:inline">Sperren</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Unlock className="h-3.5 w-3.5 text-emerald-500" />
+                                    <span className="hidden md:inline">Entsperren</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+
+                            {isFullAdmin && !isSelf && (
+                              <button
+                                onClick={() => void handleDeleteUser(u)}
+                                className="p-1.5 rounded-lg text-[#5A5A5A] dark:text-[#A3A3A3] hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-600"
+                                title="Benutzer loeschen"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : (
+        /* ONLINE- & AKTIVITAETS-LOG */
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+          {/* Links: Wer war zuletzt Online? */}
+          <div className="xl:col-span-5 rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] p-4 shadow-sm space-y-3">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-[#5A5A5A] dark:text-[#A3A3A3] flex items-center gap-2">
+              <Clock className="h-4 w-4 text-[#1473e6]" />
+              Zuletzt Online (alle Benutzer)
+            </h2>
+            <div className="divide-y divide-[#D4D4D4] dark:divide-[#424242]">
+              {presence.map((p) => {
+                const online = isUserOnline(p.lastSeenAt, p.status, p.isLoggedIn);
+                const roleMeta = ROLE_META[p.role] || ROLE_META.user;
+                return (
+                  <div key={p._id} className="py-2.5 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`h-2.5 w-2.5 rounded-full shrink-0 ${
+                          online ? 'bg-emerald-500 animate-pulse' : 'bg-neutral-500'
+                        }`}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold truncate flex items-center gap-1.5">
+                          <span>{p.displayName}</span>
+                          <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${roleMeta.badgeClass}`}>
+                            {roleMeta.label}
+                          </span>
+                          {!p.active && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300">
+                              Gesperrt
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-[#666666] dark:text-[#969696]">@{p.username}</div>
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className={`text-xs font-semibold ${online ? 'text-emerald-500' : 'text-[#5A5A5A] dark:text-[#CCCCCC]'}`}>
+                        {online ? 'Jetzt online' : formatRelativeLastSeen(p.lastSeenAt)}
+                      </div>
+                      {p.lastSeenAt && (
+                        <div className="text-[10px] text-[#666666] dark:text-[#969696]">
+                          {new Date(p.lastSeenAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Rechts: Chronologisches Protokoll */}
+          <div className="xl:col-span-7 rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] p-4 shadow-sm space-y-3">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-[#5A5A5A] dark:text-[#A3A3A3] flex items-center gap-2">
+              <Activity className="h-4 w-4 text-[#1473e6]" />
+              Aktivitaets- &amp; Sicherheits-Log (neueste zuerst)
+            </h2>
+            {logs.length === 0 ? (
+              <p className="text-xs text-[#666666] dark:text-[#969696] py-6 text-center">
+                Noch keine Eintraege protokolliert. Ab dem naechsten Login oder einer Sperrung erscheinen alle Ereignisse hier.
+              </p>
+            ) : (
+              <div className="divide-y divide-[#D4D4D4] dark:divide-[#424242] max-h-[560px] overflow-y-auto pr-1">
+                {logs.map((entry) => {
+                  const badge = ACTION_BADGE[entry.action] || {
+                    label: entry.action,
+                    cls: 'bg-[#DFDFDF] text-[#333333]',
+                  };
+                  return (
+                    <div key={entry._id} className="py-2.5 flex items-start justify-between gap-3 text-xs">
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${badge.cls}`}>
+                            {badge.label}
+                          </span>
+                          <span className="font-semibold text-[#1E1E1E] dark:text-[#F0F0F0]">
+                            {entry.actorDisplayName} (@{entry.actorUsername})
+                          </span>
+                          <span className="text-[10px] text-[#666666] dark:text-[#969696]">
+                            [{getRoleLabel(entry.actorRole)}]
+                          </span>
+                        </div>
+                        <p className="text-[#4A4A4A] dark:text-[#CCCCCC]">{entry.details}</p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="text-[11px] font-medium text-[#4A4A4A] dark:text-[#CCCCCC]">
+                          {formatRelativeLastSeen(entry.createdAt)}
+                        </div>
+                        <div className="text-[10px] text-[#666666] dark:text-[#969696]">
+                          {new Date(entry.createdAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {isFullAdmin && createOpen && (
+        <UserEditorModal
+          mode="create"
+          onClose={() => setCreateOpen(false)}
+          onSaved={async () => {
+            showToast('ok', 'Neues Benutzerkonto erfolgreich angelegt.');
+            await Promise.all([loadAll(), onRefresh()]);
+          }}
+        />
+      )}
+
+      {isFullAdmin && editingUser && (
+        <UserEditorModal
+          mode="edit"
+          initialUser={editingUser}
+          onClose={() => setEditingUser(null)}
+          onSaved={async () => {
+            showToast('ok', `Benutzer @${editingUser.username} wurde aktualisiert.`);
+            await Promise.all([loadAll(), onRefresh()]);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function AdminStatCard({
+  icon: Icon,
+  label,
+  value,
+  sub,
+}: {
+  icon: React.ComponentType<{ className?: string }>;
+  label: string;
+  value: string;
+  sub: string;
+}) {
+  return (
+    <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] p-4 shadow-sm">
+      <div className="flex items-center justify-between text-xs text-[#5A5A5A] dark:text-[#A3A3A3] mb-1.5">
+        <span>{label}</span>
+        <Icon className="h-4 w-4 text-brand-600" />
+      </div>
+      <div className="text-xl font-bold text-[#1E1E1E] dark:text-[#F2F2F2]">{value}</div>
+      <div className="text-xs text-[#5A5A5A] dark:text-[#A3A3A3] mt-0.5">{sub}</div>
+    </div>
+  );
+}
