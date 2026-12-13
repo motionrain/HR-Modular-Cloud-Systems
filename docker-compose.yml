@@ -1,0 +1,18 @@
+services:
+  mongodb:
+    image: mongo:7
+    container_name: hr-cloud-mongo
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - hr_mongo_data:/data/db
+    networks:
+      - hr_cloud_net
+
+volumes:
+  hr_mongo_data:
+
+networks:
+  hr_cloud_net:
+    driver: bridge
