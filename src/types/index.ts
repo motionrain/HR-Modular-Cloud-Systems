@@ -1,0 +1,523 @@
+export type UserRole = 'admin' | 'manager' | 'verwaltung' | 'user';
+
+export type UserStatusType = 'online' | 'away' | 'dnd' | 'invisible';
+
+export type ModuleId =
+  | 'dashboard'
+  | 'files'
+  | 'team'
+  | 'calendar'
+  | 'shifts'
+  | 'finance'
+  | 'tasks'
+  | 'chat'
+  | 'mail'
+  | 'profile'
+  | 'admin'
+  | 'manual'
+  | 'plugins';
+
+export interface UserPermissions {
+  canUpload: boolean;
+  canShareInternal: boolean;
+  canSharePublic: boolean;
+  canUseChat: boolean;
+  canCreateChannels: boolean;
+  canUseOffice: boolean;
+  canManagePlugins: boolean;
+  canEditGlobalFolder?: boolean;
+}
+
+export interface UserProfile {
+  displayName: string;
+  email: string;
+  phone: string;
+  bio: string;
+  website: string;
+  location: string;
+  avatarUrl: string | null;
+  status: UserStatusType;
+  statusMessage: string;
+  theme: 'light' | 'dark';
+  language: 'de' | 'en';
+}
+
+export interface UserRecord {
+  _id: string;
+  username: string;
+  passwordHash: string;
+  role: UserRole;
+  active: boolean;
+  /** Speicherlimit in Bytes. -1 bedeutet Unbegrenzt. */
+  quotaBytes: number;
+  usedBytes: number;
+  permissions: UserPermissions;
+  profile: UserProfile;
+  lastSeenAt?: string | null;
+  lastLoginAt?: string | null;
+  isLoggedIn?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type PublicUser = Omit<UserRecord, 'passwordHash'>;
+
+export type NodeType = 'folder' | 'file';
+
+export interface CloudNode {
+  _id: string;
+  name: string;
+  type: NodeType;
+  ownerId: string;
+  ownerName?: string;
+  parentId: string | null;
+  ancestors: string[];
+  mimeType: string;
+  size: number;
+  storageKey?: string;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  isGlobal?: boolean;
+  sharedRole?: 'view' | 'download' | 'edit';
+}
+
+export interface GlobalFolderSettings {
+  _id: 'global_folder';
+  enabled: boolean;
+  folderName: string;
+  description: string;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
+export type ShareType = 'internal' | 'public';
+export type SharePermission = 'view' | 'download' | 'edit';
+
+export interface ShareRecord {
+  _id: string;
+  nodeId: string;
+  nodeName: string;
+  nodeType: NodeType;
+  ownerId: string;
+  ownerUsername: string;
+  type: ShareType;
+  targetUserId?: string;
+  targetUsername?: string;
+  token?: string;
+  passwordHash?: string | null;
+  hasPassword?: boolean;
+  permission: SharePermission;
+  expiresAt?: string | null;
+  createdAt: string;
+}
+
+export interface ChatChannel {
+  _id: string;
+  name: string;
+  description: string;
+  isDirect: boolean;
+  members: string[];
+  isPublic: boolean;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface ChatReaction {
+  emoji: string;
+  userIds: string[];
+}
+
+export interface ChatReplySnapshot {
+  messageId: string;
+  senderDisplayName: string;
+  contentPreview: string;
+  attachedNodeName?: string | null;
+}
+
+export interface ChatMessage {
+  _id: string;
+  channelId: string;
+  senderId: string;
+  senderUsername: string;
+  senderDisplayName: string;
+  senderAvatarUrl: string | null;
+  content: string;
+  attachedNodeId?: string | null;
+  attachedNodeName?: string | null;
+  attachedNodeMimeType?: string | null;
+  attachedNodeSize?: number | null;
+  attachedNodeVersion?: number | null;
+  replyTo?: ChatReplySnapshot | null;
+  reactions?: ChatReaction[];
+  pinned?: boolean;
+  pinnedAt?: string | null;
+  pinnedBy?: string | null;
+  pinnedByName?: string | null;
+  createdAt: string;
+}
+
+export type CalendarColor = 'blue' | 'emerald' | 'amber' | 'rose' | 'violet' | 'slate';
+
+export interface CalendarEventRecord {
+  _id: string;
+  title: string;
+  description: string;
+  location: string;
+  startDate: string; // ISO string
+  endDate: string;   // ISO string
+  allDay: boolean;
+  color: CalendarColor;
+  category: string;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type TaskPriority = 'low' | 'medium' | 'high' | 'urgent';
+
+export interface TaskChecklistItem {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+export interface TaskBoardColumn {
+  id: string;
+  title: string;
+  color: string;
+  order: number;
+}
+
+export interface TaskBoardRecord {
+  _id: string;
+  name: string;
+  description: string;
+  columns: TaskBoardColumn[];
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TaskCardRecord {
+  _id: string;
+  boardId: string;
+  columnId: string;
+  title: string;
+  description: string;
+  priority: TaskPriority;
+  labels: string[];
+  dueDate: string | null;
+  assigneeIds: string[];
+  checklist: TaskChecklistItem[];
+  order: number;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type PluginRuntime = 'nextjs' | 'python' | 'java' | 'wopi' | 'webhook';
+
+export interface PluginManifest {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  author: string;
+  runtime: PluginRuntime;
+  enabled: boolean;
+  icon: string;
+  serviceUrlEnv?: string;
+  defaultServiceUrl?: string;
+  healthEndpoint?: string;
+  capabilities: string[];
+  supportedMimeTypes?: string[];
+}
+
+export interface SystemSummary {
+  totalUsers: number;
+  totalFiles: number;
+  totalFolders: number;
+  totalShares: number;
+  totalChannels: number;
+  upcomingEvents?: number;
+  openTasks?: number;
+  unreadMails?: number;
+  upcomingShifts?: number;
+}
+
+export const DEFAULT_USER_PERMISSIONS: UserPermissions = {
+  canUpload: true,
+  canShareInternal: true,
+  canSharePublic: true,
+  canUseChat: true,
+  canCreateChannels: true,
+  canUseOffice: true,
+  canManagePlugins: false,
+  canEditGlobalFolder: false,
+};
+
+export const ADMIN_PERMISSIONS: UserPermissions = {
+  canUpload: true,
+  canShareInternal: true,
+  canSharePublic: true,
+  canUseChat: true,
+  canCreateChannels: true,
+  canUseOffice: true,
+  canManagePlugins: true,
+  canEditGlobalFolder: true,
+};
+
+export type ActivityAction =
+  | 'login'
+  | 'logout'
+  | 'user_created'
+  | 'user_updated'
+  | 'user_locked'
+  | 'user_unlocked'
+  | 'user_deleted'
+  | 'global_folder_updated'
+  | 'shift_created'
+  | 'shift_updated'
+  | 'shift_deleted'
+  | 'finance_created'
+  | 'finance_updated'
+  | 'finance_deleted'
+  | 'finance_account_updated';
+
+export interface ActivityLogRecord {
+  _id: string;
+  action: ActivityAction;
+  actorId: string;
+  actorUsername: string;
+  actorDisplayName: string;
+  actorRole: UserRole;
+  targetUserId?: string | null;
+  targetUsername?: string | null;
+  details: string;
+  createdAt: string;
+}
+
+/* ============================================================================
+   Schichtplaner (Shifts)
+   ============================================================================ */
+
+export type ShiftType =
+  | 'frueh'
+  | 'spaet'
+  | 'nacht'
+  | 'ganztag'
+  | 'event'
+  | 'bereitschaft'
+  | 'custom';
+
+export type ShiftRecurrence = 'none' | 'daily' | 'weekly' | 'biweekly' | 'monthly';
+
+export interface ShiftCategoryRecord {
+  _id: string;
+  name: string;
+  colorHex: string;
+  defaultLocation: string;
+  defaultStartTime: string;
+  defaultEndTime: string;
+  order: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ShiftRecord {
+  _id: string;
+  seriesId?: string | null;
+  title: string;
+  shiftType: ShiftType;
+  categoryId?: string | null;
+  categoryName?: string | null;
+  colorHex?: string | null;
+  description: string;
+  location: string;
+  date: string; // YYYY-MM-DD
+  startTime: string; // HH:mm
+  endTime: string; // HH:mm
+  durationMinutes: number;
+  columnSlot?: 0 | 1;
+  assigneeIds: string[];
+  color: CalendarColor;
+  recurrence: ShiftRecurrence;
+  recurrenceEndDate?: string | null;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/* ============================================================================
+   Mail & MailCraft (Lokal + Externes IMAP/SMTP + JMAP)
+   ============================================================================ */
+
+export type MailFolder = 'inbox' | 'sent' | 'drafts' | 'trash';
+
+export interface MailAttachmentRef {
+  nodeId: string;
+  blobId?: string | null;
+  cid?: string | null;
+  name: string;
+  size: number;
+  mimeType: string;
+}
+
+export interface JmapBlobRecord {
+  _id: string;
+  ownerId: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  storageKey: string;
+  createdAt: string;
+}
+
+export interface MailIdentityPrefRecord {
+  _id: string; // `${ownerId}:${identityId}`
+  ownerId: string;
+  identityId: string;
+  name: string;
+  textSignature: string;
+  htmlSignature: string;
+  updatedAt: string;
+}
+
+export interface MailSignatureRecord {
+  _id: string;
+  ownerId: string;
+  name: string;
+  html: string;
+  accountId: string; // 'all' | 'local' | ExternalMailAccountRecord._id
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MailMessageRecord {
+  _id: string;
+  ownerId: string;
+  folder: MailFolder;
+  accountId: string; // 'local' oder ExternalMailAccountRecord._id
+  externalUid?: number | null;
+  messageIdHeader?: string | null;
+  fromAddress: string;
+  fromName: string;
+  toAddresses: string[];
+  ccAddresses: string[];
+  bccAddresses?: string[];
+  subject: string;
+  bodyText: string;
+  bodyHtml?: string | null;
+  attachments: MailAttachmentRef[];
+  read: boolean;
+  starred: boolean;
+  sentAt: string;
+  createdAt: string;
+}
+
+export interface ExternalMailAccountRecord {
+  _id: string;
+  ownerId: string;
+  label: string;
+  email: string;
+  displayName: string;
+  imapHost: string;
+  imapPort: number;
+  imapTls: boolean;
+  smtpHost: string;
+  smtpPort: number;
+  smtpTls: boolean;
+  username: string;
+  encryptedPassword: string;
+  isDefault: boolean;
+  lastSyncAt?: string | null;
+  lastError?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type PublicMailAccount = Omit<ExternalMailAccountRecord, 'encryptedPassword'>;
+
+/* ============================================================================
+   Vereins-Finanzplaner & Buchhaltung (SKR 42 / Ponyverein — Admin, Manager, Verwaltung)
+   ============================================================================ */
+
+export type FinanceSphere = 'ideell' | 'vermoegen' | 'zweckbetrieb' | 'wirtschaftlich';
+
+export type FinanceEntryType = 'income' | 'expense';
+
+export type FinanceEntryStatus = 'paid' | 'planned';
+
+export type FinanceRecurrence = 'none' | 'monthly' | 'quarterly' | 'semiannual' | 'yearly';
+
+export type FinancePaymentMethod = 'ueberweisung' | 'lastschrift' | 'bar' | 'karte' | 'paypal';
+
+export type FinanceAccountKind = 'bank' | 'cash' | 'savings';
+
+export interface FinanceAccountRecord {
+  _id: string;
+  name: string;
+  accountKind: FinanceAccountKind;
+  bankName: string;
+  iban: string;
+  bic: string;
+  accountHolder: string;
+  openingBalance: number;
+  currency: string;
+  colorHex: string;
+  isDefault: boolean;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FinanceCostCenterRecord {
+  _id: string;
+  name: string;
+  sphere: FinanceSphere;
+  defaultAccountCode: string;
+  budgetIncome: number;
+  budgetExpense: number;
+  colorHex: string;
+  active: boolean;
+  order: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FinanceEntryRecord {
+  _id: string;
+  receiptNumber: string;
+  type: FinanceEntryType;
+  status: FinanceEntryStatus;
+  sphere: FinanceSphere;
+  accountCode: string;
+  categoryName: string;
+  costCenterId?: string | null;
+  costCenterName?: string | null;
+  horseName?: string | null;
+  accountId: string;
+  accountName: string;
+  paymentMethod: FinancePaymentMethod;
+  counterparty: string;
+  title: string;
+  description: string;
+  amountGross: number;
+  vatRate: number; // 0, 7 oder 19
+  date: string; // YYYY-MM-DD (Buchungsdatum)
+  dueDate?: string | null; // YYYY-MM-DD (Faelligkeit fuer geplante Zahlungen)
+  reminderDaysBefore: number; // z. B. 7 Tage vorher erinnern
+  recurrence: FinanceRecurrence;
+  attachmentNodeId?: string | null;
+  attachmentNodeName?: string | null;
+  calendarEventId?: string | null;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
