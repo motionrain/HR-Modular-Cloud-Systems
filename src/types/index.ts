@@ -4,6 +4,7 @@ export type UserStatusType = 'online' | 'away' | 'dnd' | 'invisible';
 
 export type ModuleId =
   | 'dashboard'
+  | 'pony'
   | 'files'
   | 'team'
   | 'calendar'
@@ -285,7 +286,12 @@ export type ActivityAction =
   | 'finance_created'
   | 'finance_updated'
   | 'finance_deleted'
-  | 'finance_account_updated';
+  | 'finance_account_updated'
+  | 'pony_created'
+  | 'pony_updated'
+  | 'pony_deleted'
+  | 'pony_absence'
+  | 'pony_takeover';
 
 export interface ActivityLogRecord {
   _id: string;
@@ -516,6 +522,54 @@ export interface FinanceEntryRecord {
   attachmentNodeId?: string | null;
   attachmentNodeName?: string | null;
   calendarEventId?: string | null;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/* ============================================================================
+   Pony- & Pferde-Einteilungsplan (Pflege, Misten, Bewegen, Woche A/B & Vertretung)
+   ============================================================================ */
+
+export type PonyTaskKind = 'misten_bewegen' | 'misten' | 'bewegen' | 'fuettern' | 'pflege';
+
+export type PonyRecurrenceMode = 'none' | 'weekly_all' | 'weekly_a' | 'weekly_b';
+
+export type PonyAbsenceReason = 'krankheit' | 'urlaub' | 'schule_arbeit' | 'sonstiges';
+
+export interface PonyHorseRecord {
+  _id: string;
+  name: string;
+  subtitle: string;
+  colorHex: string;
+  order: number;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PonyAssignmentRecord {
+  _id: string;
+  seriesId?: string | null;
+  horseId: string;
+  horseName: string;
+  date: string; // YYYY-MM-DD
+  userId: string;
+  userDisplayName: string;
+  username: string;
+  taskKind: PonyTaskKind;
+  note: string;
+  recurrence: PonyRecurrenceMode;
+  // Abwesenheits- & Vertretungs-Workflow
+  isAbsent: boolean;
+  absenceReason?: PonyAbsenceReason | null;
+  absenceNote?: string | null;
+  absentAt?: string | null;
+  replacementUserId?: string | null;
+  replacementUserDisplayName?: string | null;
+  replacementUsername?: string | null;
+  replacedAt?: string | null;
   createdBy: string;
   createdByName: string;
   createdAt: string;

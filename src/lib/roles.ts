@@ -97,3 +97,12 @@ export function canManageShifts(role: UserRole | string): boolean {
 export function canManageFinance(role: UserRole | string): boolean {
   return role === 'admin' || role === 'manager' || role === 'verwaltung';
 }
+
+/**
+ * Pony- & Pferde-Einteilungsplan Verwaltung (Pferde umbenennen/anlegen, alle Benutzer
+ * per Drag & Drop verschieben, fremde Eintraege hinzufuegen/entfernen):
+ * Admin, Manager und Verwaltung. Normale Benutzer planen sich selbst ein & melden Abwesenheit.
+ */
+export function canManagePonyPlan(role: UserRole | string): boolean {
+  return role === 'admin' || role === 'manager' || role === 'verwaltung';
+}

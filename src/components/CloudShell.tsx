@@ -18,6 +18,7 @@ import { FilesModule } from '@/components/modules/FilesModule';
 import { TeamDirectoryModule } from '@/components/modules/TeamDirectoryModule';
 import { CalendarModule } from '@/components/modules/CalendarModule';
 import { ShiftsModule } from '@/components/modules/ShiftsModule';
+import { PonyPlanModule } from '@/components/modules/PonyPlanModule';
 import { FinanceModule } from '@/components/modules/FinanceModule';
 import { MailModule } from '@/components/modules/MailModule';
 import { TasksModule } from '@/components/modules/TasksModule';
@@ -32,6 +33,7 @@ import {
   IconFiles,
   IconTeam,
   IconCalendar,
+  IconPony,
   IconShifts,
   IconFinance,
   IconKanban,
@@ -66,7 +68,8 @@ export function CloudShell({
   onRefresh,
   onLogout,
 }: CloudShellProps) {
-  const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
+  const [activeModule, setActiveModule] = useState<ModuleId>('pony');
+  const [homeTab, setHomeTab] = useState<'pony' | 'dashboard'>('pony');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
@@ -99,7 +102,8 @@ export function CloudShell({
     icon: React.ComponentType<{ className?: string }>;
     visible: boolean;
   }> = [
-    { id: 'dashboard', label: 'Start', icon: IconDashboard, visible: true },
+    { id: 'pony', label: 'Start (Pony-Plan)', icon: IconPony, visible: true },
+    { id: 'dashboard', label: 'Dashboard', icon: IconDashboard, visible: true },
     { id: 'files', label: 'Dateien', icon: IconFiles, visible: true },
     { id: 'tasks', label: 'Aufgaben', icon: IconKanban, visible: true },
     { id: 'calendar', label: 'Kalender', icon: IconCalendar, visible: true },
@@ -141,7 +145,10 @@ export function CloudShell({
           </button>
 
           <button
-            onClick={() => setActiveModule('dashboard')}
+            onClick={() => {
+              setHomeTab('pony');
+              setActiveModule('pony');
+            }}
             className="flex items-center gap-2.5 pr-2"
           >
             <HRBrandLogo className="h-8 w-8 shrink-0" />
@@ -165,7 +172,11 @@ export function CloudShell({
                 return (
                   <button
                     key={item.id}
-                    onClick={() => setActiveModule(item.id)}
+                    onClick={() => {
+                      if (item.id === 'pony') setHomeTab('pony');
+                      if (item.id === 'dashboard') setHomeTab('dashboard');
+                      setActiveModule(item.id);
+                    }}
                     className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[13px] font-semibold transition ${
                       active
                         ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
@@ -299,7 +310,11 @@ export function CloudShell({
                   return (
                     <button
                       key={item.id}
-                      onClick={() => setActiveModule(item.id)}
+                      onClick={() => {
+                      if (item.id === 'pony') setHomeTab('pony');
+                      if (item.id === 'dashboard') setHomeTab('dashboard');
+                      setActiveModule(item.id);
+                    }}
                       className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-[13.5px] font-semibold transition ${
                         active
                           ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
@@ -342,13 +357,62 @@ export function CloudShell({
         )}
 
         <main className="flex-1 min-w-0 min-h-0 p-3 sm:p-4 overflow-y-auto flex flex-col">
-          {activeModule === 'dashboard' && (
-            <DashboardView
-              user={user}
-              summary={summary}
-              onNavigate={setActiveModule}
-              onRefresh={onRefresh}
-            />
+          {(activeModule === 'pony' || activeModule === 'dashboard') && (
+            <div className="w-full space-y-3">
+              {/* Startseiten-Tab-Umschalter: Pony-Einteilungsplan (Standard) | Dashboard */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#B8B8B8] dark:border-[#424242] pb-2">
+                <div className="inline-flex rounded-xl bg-[#C8C8C8] dark:bg-[#1E1E1E] p-1 border border-[#A8A8A8] dark:border-[#3E3E3E] shadow-sm">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHomeTab('pony');
+                      setActiveModule('pony');
+                    }}
+                    className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition ${
+                      (activeModule === 'pony' || homeTab === 'pony') && activeModule !== 'dashboard'
+                        ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
+                        : 'text-[#333333] dark:text-[#CCCCCC] hover:bg-black/5 dark:hover:bg-white/5'
+                    }`}
+                  >
+                    <IconPony className="h-4 w-4" />
+                    <span>Pony-Einteilungsplan</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHomeTab('dashboard');
+                      setActiveModule('dashboard');
+                    }}
+                    className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition ${
+                      activeModule === 'dashboard'
+                        ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
+                        : 'text-[#333333] dark:text-[#CCCCCC] hover:bg-black/5 dark:hover:bg-white/5'
+                    }`}
+                  >
+                    <IconDashboard className="h-4 w-4" />
+                    <span>Dashboard</span>
+                  </button>
+                </div>
+
+                <span className="text-[11px] text-[#555555] dark:text-[#9E9E9E] hidden sm:inline">
+                  Startseite • Schnellwechsel zwischen Pony-Einteilungsplan &amp; Dashboard
+                </span>
+              </div>
+
+              {activeModule === 'dashboard' ? (
+                <DashboardView
+                  user={user}
+                  summary={summary}
+                  onNavigate={(mod) => {
+                    if (mod === 'pony') setHomeTab('pony');
+                    setActiveModule(mod);
+                  }}
+                  onRefresh={onRefresh}
+                />
+              ) : (
+                <PonyPlanModule user={user} />
+              )}
+            </div>
           )}
           {activeModule === 'files' && (
             <FilesModule user={user} searchQuery={globalSearch} onQuotaRefresh={onRefresh} />

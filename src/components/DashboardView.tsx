@@ -11,6 +11,7 @@ import {
   IconFiles,
   IconKanban,
   IconCalendar,
+  IconPony,
   IconShifts,
   IconFinance,
   IconMail,
@@ -46,6 +47,12 @@ export function DashboardView({ user, summary, onNavigate, onRefresh }: Dashboar
     adminPanelOnly?: boolean;
     financeOnly?: boolean;
   }> = [
+    {
+      id: 'pony',
+      title: 'Pony- & Pferde-Einteilungsplan',
+      desc: 'Pflege, Misten & Bewegen (Lotti, Gusti, Hummel, Bella, Murmel), Woche A/B, Wiederholung & Vertretung.',
+      icon: IconPony,
+    },
     {
       id: 'files',
       title: 'Dateien, Office & Vorschau',

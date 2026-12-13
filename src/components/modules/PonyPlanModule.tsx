@@ -1,0 +1,1370 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight,
+  GripVertical, HandHeart, Plus, RefreshCw, Repeat, Settings2,
+  Trash2, UserMinus, UserPlus, X,
+} from 'lucide-react';
+import {
+  PonyAbsenceReason, PonyAssignmentRecord, PonyHorseRecord,
+  PonyRecurrenceMode, PonyTaskKind, PublicUser,
+} from '@/types';
+import { canManagePonyPlan } from '@/lib/roles';
+import {
+  getWeekParityInfo, PONY_ABSENCE_LABELS, PONY_RECURRENCE_LABELS, PONY_TASK_META,
+} from '@/lib/pony';
+import { formatDateYmd, getMondayOfWeek, hexToRgba, parseYmd } from '@/lib/shifts';
+import { IconPony } from '@/components/icons/HRIcons';
+import { PonyHorsesModal } from '@/components/pony/PonyHorsesModal';
+
+interface MemberItem {
+  _id: string;
+  username: string;
+  displayName: string;
+  role: string;
+  avatarUrl: string | null;
+}
+
+const WEEKDAYS_FULL = [
+  'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag',
+];
+const WEEKDAYS_SHORT = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+
+export function PonyPlanModule({ user }: { user: PublicUser }) {
+  const canManage = canManagePonyPlan(user.role);
+  const today = useMemo(() => new Date(), []);
+  const todayYmd = formatDateYmd(today);
+
+  // Einstellbare Wochenanzahl: 1 bis 6 Wochen
+  const [weeksCount, setWeeksCount] = useState<number>(2);
+  const [cursorDate, setCursorDate] = useState<Date>(() => new Date());
+  const [filterMode, setFilterMode] = useState<'all' | 'mine' | 'absent'>('all');
+
+  const [horses, setHorses] = useState<PonyHorseRecord[]>([]);
+  const [assignments, setAssignments] = useState<PonyAssignmentRecord[]>([]);
+  const [openAbsences, setOpenAbsences] = useState<PonyAssignmentRecord[]>([]);
+  const [members, setMembers] = useState<MemberItem[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Admin Drag & Drop State
+  const [draggedAssignment, setDraggedAssignment] = useState<PonyAssignmentRecord | null>(null);
+  const [dragOverCellKey, setDragOverCellKey] = useState<string | null>(null);
+
+  // Modals
+  const [horsesModalOpen, setHorsesModalOpen] = useState<boolean>(false);
+
+  // Modal: Eintragen / Bearbeiten
+  const [bookModalOpen, setBookModalOpen] = useState<boolean>(false);
+  const [editingEntry, setEditingEntry] = useState<PonyAssignmentRecord | null>(null);
+  const [bHorseId, setBHorseId] = useState<string>('');
+  const [bDate, setBDate] = useState<string>(todayYmd);
+  const [bUserId, setBUserId] = useState<string>(user._id);
+  const [bTaskKind, setBTaskKind] = useState<PonyTaskKind>('misten_bewegen');
+  const [bNote, setBNote] = useState<string>('');
+  const [bRecurrence, setBRecurrence] = useState<PonyRecurrenceMode>('none');
+  const [bWeekdays, setBWeekdays] = useState<number[]>([]);
+  const [bWeeksSpan, setBWeeksSpan] = useState<string>('8');
+  const [savingBook, setSavingBook] = useState<boolean>(false);
+  const [modalError, setModalError] = useState<string | null>(null);
+
+  // Modal: Abwesenheit melden (Krankheit / Ausfall)
+  const [absenceTarget, setAbsenceTarget] = useState<PonyAssignmentRecord | null>(null);
+  const [absReason, setAbsReason] = useState<PonyAbsenceReason>('krankheit');
+  const [absNote, setAbsNote] = useState<string>('');
+  const [absNotifyChat, setAbsNotifyChat] = useState<boolean>(true);
+  const [savingAbsence, setSavingAbsence] = useState<boolean>(false);
+
+  const showToast = useCallback((type: 'ok' | 'err', text: string) => {
+    setToast({ type, text });
+    setTimeout(() => setToast((cur) => (cur?.text === text ? null : cur)), 5000);
+  }, []);
+
+  // Berechne 1 bis 6 Wochen-Bloecke (je Mo–So)
+  const { visibleWeeks, rangeFrom, rangeTo } = useMemo(() => {
+    const mon = getMondayOfWeek(cursorDate);
+    const blocks: Date[][] = [];
+    for (let w = 0; w < weeksCount; w++) {
+      const days: Date[] = [];
+      for (let d = 0; d < 7; d++) {
+        const dt = new Date(mon);
+        dt.setDate(mon.getDate() + w * 7 + d);
+        days.push(dt);
+      }
+      blocks.push(days);
+    }
+    return {
+      visibleWeeks: blocks,
+      rangeFrom: formatDateYmd(blocks[0][0]),
+      rangeTo: formatDateYmd(blocks[blocks.length - 1][6]),
+    };
+  }, [cursorDate, weeksCount]);
+
+  const loadPlan = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      setError(null);
+      try {
+        const params = new URLSearchParams({
+          from: rangeFrom,
+          to: rangeTo,
+          _t: String(Date.now()),
+        });
+        const res = await fetch(`/api/pony?${params.toString()}`, { cache: 'no-store' });
+        const json = await res.json();
+        if (!res.ok) {
+          setError(json.error || 'Pony-Einteilungsplan konnte nicht geladen werden.');
+          return;
+        }
+        setHorses(json.horses || []);
+        setAssignments(json.assignments || []);
+        setOpenAbsences(json.openAbsences || []);
+        setMembers(json.members || []);
+      } catch {
+        setError('Server nicht erreichbar.');
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [rangeFrom, rangeTo]
+  );
+
+  useEffect(() => {
+    void loadPlan();
+  }, [loadPlan]);
+
+  // Gruppiere Eintraege nach `${horseId}|${date}`
+  const cellMap = useMemo(() => {
+    const map = new Map<string, PonyAssignmentRecord[]>();
+    for (const a of assignments) {
+      if (
+        filterMode === 'mine' &&
+        a.userId !== user._id &&
+        a.replacementUserId !== user._id
+      ) {
+        continue;
+      }
+      if (filterMode === 'absent' && !a.isAbsent) {
+        continue;
+      }
+      const key = `${a.horseId}|${a.date}`;
+      const list = map.get(key) || [];
+      list.push(a);
+      map.set(key, list);
+    }
+    return map;
+  }, [assignments, filterMode, user._id]);
+
+  const stepWeeks = (dir: -1 | 1) => {
+    setCursorDate((prev) => {
+      const next = new Date(prev);
+      next.setDate(prev.getDate() + dir * 7);
+      return next;
+    });
+  };
+
+  const openCreateModal = (horseId?: string, dateYmd?: string) => {
+    const targetHorse = horseId || horses[0]?._id || '';
+    const targetDate = dateYmd || todayYmd;
+    const wd = (parseYmd(targetDate).getDay() + 6) % 7;
+
+    setEditingEntry(null);
+    setBHorseId(targetHorse);
+    setBDate(targetDate);
+    setBUserId(user._id);
+    setBTaskKind('misten_bewegen');
+    setBNote('');
+    setBRecurrence('none');
+    setBWeekdays([wd]);
+    setBWeeksSpan('8');
+    setModalError(null);
+    setBookModalOpen(true);
+  };
+
+  const openEditModal = (entry: PonyAssignmentRecord) => {
+    setEditingEntry(entry);
+    setBHorseId(entry.horseId);
+    setBDate(entry.date);
+    setBUserId(entry.userId);
+    setBTaskKind(entry.taskKind);
+    setBNote(entry.note || '');
+    setBRecurrence(entry.recurrence || 'none');
+    setBWeekdays([(parseYmd(entry.date).getDay() + 6) % 7]);
+    setBWeeksSpan('8');
+    setModalError(null);
+    setBookModalOpen(true);
+  };
+
+  const handleSaveBooking = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bHorseId || !bDate) return;
+    setSavingBook(true);
+    setModalError(null);
+    try {
+      if (editingEntry) {
+        const res = await fetch(`/api/pony/${encodeURIComponent(editingEntry._id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'edit',
+            horseId: canManage ? bHorseId : undefined,
+            date: canManage ? bDate : undefined,
+            userId: canManage ? bUserId : undefined,
+            taskKind: bTaskKind,
+            note: bNote,
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok) {
+          setModalError(json.error || 'Speichern fehlgeschlagen.');
+          return;
+        }
+        setBookModalOpen(false);
+        showToast('ok', 'Eintrag aktualisiert.');
+        await loadPlan(true);
+        return;
+      }
+
+      const res = await fetch('/api/pony', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          horseId: bHorseId,
+          date: bDate,
+          userId: canManage ? bUserId : user._id,
+          taskKind: bTaskKind,
+          note: bNote,
+          recurrence: bRecurrence,
+          weekdays: bRecurrence !== 'none' ? bWeekdays : undefined,
+          weeksCount: bRecurrence !== 'none' ? Number(bWeeksSpan) || 8 : 1,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setModalError(json.error || 'Eintragen fehlgeschlagen.');
+        return;
+      }
+
+      setBookModalOpen(false);
+      const horseName = horses.find((h) => h._id === bHorseId)?.name || 'Pony';
+      showToast(
+        'ok',
+        json.count > 1
+          ? `${json.count} Termine bei ${horseName} eingetragen!`
+          : `Erfolgreich bei ${horseName} eingetragen!`
+      );
+      await loadPlan(true);
+    } catch {
+      setModalError('Netzwerkfehler beim Speichern.');
+    } finally {
+      setSavingBook(false);
+    }
+  };
+
+  const handleDeleteEntry = async (entry: PonyAssignmentRecord, scope: 'single' | 'series') => {
+    const confirmText =
+      scope === 'series'
+        ? `Alle zukuenftigen Wiederholungs-Termine dieser Serie bei ${entry.horseName} wirklich austragen?`
+        : `${entry.userDisplayName} am ${parseYmd(entry.date).toLocaleDateString('de-DE')} bei ${entry.horseName} wirklich austragen?`;
+    if (!window.confirm(confirmText)) return;
+
+    const res = await fetch(
+      `/api/pony/${encodeURIComponent(entry._id)}?scope=${scope}`,
+      { method: 'DELETE' }
+    );
+    const json = await res.json();
+    if (!res.ok) {
+      showToast('err', json.error || 'Austragen fehlgeschlagen.');
+      return;
+    }
+    setBookModalOpen(false);
+    showToast(
+      'ok',
+      scope === 'series'
+        ? `${json.deletedCount || 1} Wiederholungs-Termine ausgetragen.`
+        : 'Eintrag aus dem Plan entfernt.'
+    );
+    await loadPlan(true);
+  };
+
+  const handleConfirmAbsence = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!absenceTarget) return;
+    setSavingAbsence(true);
+    try {
+      const res = await fetch(`/api/pony/${encodeURIComponent(absenceTarget._id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'absent',
+          absenceReason: absReason,
+          absenceNote: absNote,
+          notifyChat: absNotifyChat,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        showToast('err', json.error || 'Abwesenheit konnte nicht gemeldet werden.');
+        return;
+      }
+      setAbsenceTarget(null);
+      setAbsNote('');
+      showToast(
+        'ok',
+        `Abwesenheit fuer ${absenceTarget.horseName} gemeldet — Ersatz wird gesucht!`
+      );
+      await loadPlan(true);
+    } finally {
+      setSavingAbsence(false);
+    }
+  };
+
+  const handleCancelAbsence = async (entry: PonyAssignmentRecord) => {
+    const res = await fetch(`/api/pony/${encodeURIComponent(entry._id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'cancel_absent' }),
+    });
+    if (res.ok) {
+      setBookModalOpen(false);
+      showToast('ok', 'Abwesenheitsmeldung aufgehoben.');
+      await loadPlan(true);
+    }
+  };
+
+  const handleTakeover = async (entry: PonyAssignmentRecord) => {
+    const res = await fetch(`/api/pony/${encodeURIComponent(entry._id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'takeover' }),
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      showToast('err', json.error || 'Vertretung konnte nicht uebernommen werden.');
+      return;
+    }
+    setBookModalOpen(false);
+    showToast(
+      'ok',
+      `Super! Du hast die Vertretung fuer ${entry.userDisplayName} bei ${entry.horseName} uebernommen.`
+    );
+    await loadPlan(true);
+  };
+
+  const handleCancelTakeover = async (entry: PonyAssignmentRecord) => {
+    const res = await fetch(`/api/pony/${encodeURIComponent(entry._id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'cancel_takeover' }),
+    });
+    if (res.ok) {
+      setBookModalOpen(false);
+      showToast('ok', 'Vertretung wieder freigegeben.');
+      await loadPlan(true);
+    }
+  };
+
+  // Admin Drag & Drop Verschieben
+  const handleDropOnCell = async (targetHorseId: string, targetDate: string) => {
+    setDragOverCellKey(null);
+    if (!canManage || !draggedAssignment) return;
+    const item = draggedAssignment;
+    setDraggedAssignment(null);
+
+    if (item.horseId === targetHorseId && item.date === targetDate) return;
+
+    const targetHorse = horses.find((h) => h._id === targetHorseId);
+    if (!targetHorse) return;
+
+    // Optimistisches UI-Update
+    setAssignments((prev) =>
+      prev.map((a) =>
+        a._id === item._id
+          ? { ...a, horseId: targetHorse._id, horseName: targetHorse.name, date: targetDate }
+          : a
+      )
+    );
+
+    try {
+      const res = await fetch(`/api/pony/${encodeURIComponent(item._id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'move',
+          horseId: targetHorse._id,
+          date: targetDate,
+        }),
+      });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        showToast('err', json.error || 'Verschieben fehlgeschlagen.');
+        await loadPlan(true);
+        return;
+      }
+      showToast(
+        'ok',
+        `${item.userDisplayName} verschoben zu ${targetHorse.name} (${parseYmd(targetDate).toLocaleDateString('de-DE')}).`
+      );
+      void loadPlan(true);
+    } catch {
+      showToast('err', 'Netzwerkfehler beim Verschieben.');
+      await loadPlan(true);
+    }
+  };
+
+  const firstParity = getWeekParityInfo(visibleWeeks[0][0]);
+  const lastParity = getWeekParityInfo(visibleWeeks[visibleWeeks.length - 1][6]);
+  const periodTitle =
+    weeksCount === 1
+      ? `Woche ${firstParity.code} (KW ${firstParity.kw}) • ${visibleWeeks[0][0].toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })} – ${visibleWeeks[0][6].toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' })}`
+      : `KW ${firstParity.kw}–${lastParity.kw} • ${visibleWeeks[0][0].toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })} – ${visibleWeeks[visibleWeeks.length - 1][6].toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' })}`;
+
+  return (
+    <div className="w-full space-y-4">
+      {/* Studio Kopfleiste */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-[#E6E6E6] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] rounded-2xl p-4 shadow-sm">
+        <div className="flex items-center gap-3.5">
+          <div className="h-12 w-12 rounded-xl bg-[#2E3238] text-white flex items-center justify-center shrink-0 shadow">
+            <IconPony className="h-6 w-6 text-amber-400" />
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-lg sm:text-xl font-extrabold text-[#1E1E1E] dark:text-[#F4F4F4]">
+                Pony- &amp; Pferde-Einteilungsplan
+              </h1>
+              <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/40">
+                Woche A = Gerade KW
+              </span>
+              <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/40">
+                Woche B = Ungerade KW
+              </span>
+            </div>
+            <p className="text-xs text-[#555555] dark:text-[#B0B8C2] mt-0.5">
+              Taegliche Pflege, Misten &amp; Bewegen • Selbst eintragen (inkl. Woechentlicher Wiederholung) • Abwesenheit &amp; Vertretung
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Wochen-Auswahl 1 bis 6 Wochen */}
+          <div
+            className="inline-flex rounded-xl bg-[#D6D6D6] dark:bg-[#242424] p-0.5 border border-[#B4B4B4] dark:border-[#444444]"
+            title="Anzahl angezeigter Wochen (1 bis 6 Wochen)"
+          >
+            {[1, 2, 3, 4, 5, 6].map((num) => (
+              <button
+                key={num}
+                type="button"
+                onClick={() => setWeeksCount(num)}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition ${
+                  weeksCount === num
+                    ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
+                    : 'text-[#3A3A3A] dark:text-[#CCCCCC] hover:bg-black/5 dark:hover:bg-white/5'
+                }`}
+              >
+                {num} W.
+              </button>
+            ))}
+          </div>
+
+          {/* Wochen-Navigation */}
+          <div className="flex items-center rounded-xl border border-[#B0B0B0] dark:border-[#505050] bg-[#F2F2F2] dark:bg-[#3B3B3B] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => stepWeeks(-1)}
+              className="p-1.5 hover:bg-[#DCDCDC] dark:hover:bg-[#4A4A4A]"
+              title="1 Woche zurueck"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <span className="px-3 text-xs font-bold min-w-[165px] text-center">{periodTitle}</span>
+            <button
+              type="button"
+              onClick={() => stepWeeks(1)}
+              className="p-1.5 hover:bg-[#DCDCDC] dark:hover:bg-[#4A4A4A]"
+              title="1 Woche vor"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setCursorDate(new Date())}
+            className="rounded-xl border border-[#B0B0B0] dark:border-[#505050] bg-[#F2F2F2] dark:bg-[#3B3B3B] px-3 py-1.5 text-xs font-semibold hover:border-[#1473e6]"
+          >
+            Heute
+          </button>
+
+          {canManage && (
+            <button
+              type="button"
+              onClick={() => setHorsesModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#B0B0B0] dark:border-[#505050] bg-[#F2F2F2] dark:bg-[#3B3B3B] hover:border-[#1473e6] px-3 py-1.5 text-xs font-semibold"
+              title="Pferdenamen umbenennen oder neue Pferde hinzufuegen"
+            >
+              <Settings2 className="h-3.5 w-3.5 text-[#1473e6]" />
+              <span>Ponys verwalten</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => openCreateModal()}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#1473e6] hover:bg-[#0d66d0] text-white px-3.5 py-1.5 text-xs font-bold shadow-sm"
+          >
+            <Plus className="h-4 w-4" />
+            <span>{canManage ? 'Eintragen / Planen' : 'Mich eintragen'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void loadPlan()}
+            className="p-1.5 rounded-xl border border-[#B0B0B0] dark:border-[#505050] bg-[#F2F2F2] dark:bg-[#3B3B3B]"
+            title="Aktualisieren"
+          >
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
+      </div>
+
+      {/* Toast Meldung */}
+      {toast && (
+        <div
+          className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold border ${
+            toast.type === 'ok'
+              ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+              : 'bg-rose-50 dark:bg-rose-950/60 border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+          }`}
+        >
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{toast.text}</span>
+        </div>
+      )}
+
+      {error && (
+        <div className="rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-300 text-rose-800 dark:text-rose-200 text-xs px-4 py-2.5">
+          {error}
+        </div>
+      )}
+
+      {/* OFFENE ABWESENHEITEN / ERSATZ-SUCHE BANNER */}
+      {openAbsences.length > 0 && (
+        <div className="rounded-2xl bg-rose-50 dark:bg-rose-950/45 border-2 border-rose-400 dark:border-rose-700 p-3.5 space-y-2 shadow-sm">
+          <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-rose-800 dark:text-rose-200">
+            <span className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-rose-500 animate-pulse shrink-0" />
+              Ersatz gesucht! ({openAbsences.length} offene Abwesenheit{openAbsences.length > 1 ? 'en' : ''})
+            </span>
+            <span className="text-[11px] font-medium opacity-80">
+              Klicke auf „Vertretung uebernehmen“, um einzuspringen
+            </span>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {openAbsences.slice(0, 6).map((ab) => {
+              const dLabel = parseYmd(ab.date).toLocaleDateString('de-DE', {
+                weekday: 'short',
+                day: '2-digit',
+                month: '2-digit',
+              });
+              const parity = getWeekParityInfo(ab.date);
+              return (
+                <div
+                  key={ab._id}
+                  className="rounded-xl bg-white dark:bg-[#23262B] border border-rose-300 dark:border-rose-700/80 px-3 py-2 flex items-center gap-3 text-xs shadow-sm"
+                >
+                  <div>
+                    <div className="font-bold">
+                      {ab.horseName} • {dLabel} (Woche {parity.code})
+                    </div>
+                    <div className="text-[11px] text-rose-600 dark:text-rose-300">
+                      {ab.userDisplayName} faellt aus (
+                      {ab.absenceReason ? PONY_ABSENCE_LABELS[ab.absenceReason] : 'Abwesend'})
+                      {ab.absenceNote ? ` — „${ab.absenceNote}“` : ''}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleTakeover(ab)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1.5 text-[11px] font-bold shrink-0 shadow-sm"
+                  >
+                    <HandHeart className="h-3.5 w-3.5" /> Vertretung uebernehmen
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* FILTERLEISTE & HINWEISE */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              ['all', 'Alle Eintraege anzeigen'],
+              ['mine', 'Nur meine Ponys / Tage'],
+              ['absent', `Abwesenheiten / Ersatz (${openAbsences.length})`],
+            ] as const
+          ).map(([id, lbl]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setFilterMode(id)}
+              className={`px-3 py-1 rounded-full text-xs font-semibold border transition ${
+                filterMode === id
+                  ? 'bg-[#2E3238] text-white border-[#2E3238] dark:bg-[#1473e6] dark:border-[#1473e6]'
+                  : 'bg-[#EDEDED] dark:bg-[#323232] border-[#B8B8B8] dark:border-[#4A4A4A]'
+              }`}
+            >
+              {lbl}
+            </button>
+          ))}
+        </div>
+
+        <span className="text-[11px] text-[#555555] dark:text-[#A3A3A3]">
+          {canManage
+            ? 'Admin-Modus: Benutzer-Kacheln lassen sich per Drag & Drop zwischen Pferden & Tagen verschieben'
+            : 'Klicke in ein Feld, um dich einzutragen oder bei Ausfall Ersatz zu uebernehmen'}
+        </span>
+      </div>
+
+      {/* ====================================================================
+          WOCHEN-MATRIZEN (1 bis 6 Wochen, jeweils Woche A [Gerade] & Woche B [Ungerade])
+         ==================================================================== */}
+      <div className="space-y-5">
+        {visibleWeeks.map((weekDays) => {
+          const parity = getWeekParityInfo(weekDays[0]);
+          const isA = parity.code === 'A';
+          const rangeStr = `${weekDays[0].toLocaleDateString('de-DE', {
+            day: '2-digit',
+            month: '2-digit',
+          })} – ${weekDays[6].toLocaleDateString('de-DE', {
+            day: '2-digit',
+            month: '2-digit',
+            year: 'numeric',
+          })}`;
+
+          return (
+            <section
+              key={formatDateYmd(weekDays[0])}
+              className={`rounded-2xl border-2 shadow-sm overflow-hidden ${
+                isA
+                  ? 'border-sky-500/70 bg-[#EDEDED] dark:bg-[#2C3036]'
+                  : 'border-violet-500/70 bg-[#EDEDED] dark:bg-[#2F2C36]'
+              }`}
+            >
+              {/* Farbiges Woche-A / Woche-B Banner */}
+              <div
+                className={`px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-white ${
+                  isA
+                    ? 'bg-gradient-to-r from-[#1473e6] to-[#0284c7]'
+                    : 'bg-gradient-to-r from-[#6d28d9] to-[#9333ea]'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <span className="h-7 w-7 rounded-lg bg-white/20 text-white font-extrabold text-sm flex items-center justify-center">
+                    {parity.code}
+                  </span>
+                  <div>
+                    <span className="font-extrabold text-sm tracking-tight">
+                      {parity.label}
+                    </span>
+                    <span className="text-xs text-white/85 ml-2.5 font-medium">
+                      ({rangeStr})
+                    </span>
+                  </div>
+                </div>
+
+                <span className="text-[11px] font-semibold bg-black/20 px-2.5 py-1 rounded-full">
+                  {isA ? 'Gerade Kalenderwoche (Schema A)' : 'Ungerade Kalenderwoche (Schema B)'}
+                </span>
+              </div>
+
+              {/* Matrix-Tabelle: Links Pferde/Ponys, Oben Wochentage Mo–So */}
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[960px] border-collapse table-fixed">
+                  <thead>
+                    <tr
+                      className={`border-b-2 border-[#A4A4A4] dark:border-[#565656] ${
+                        isA
+                          ? 'bg-sky-500/[0.08] dark:bg-sky-950/35'
+                          : 'bg-violet-500/[0.08] dark:bg-violet-950/35'
+                      }`}
+                    >
+                      <th className="w-[155px] py-2.5 px-3 text-left border-r-[3px] border-[#6E6E6E] dark:border-[#8C8C8C]">
+                        <div className="text-xs font-extrabold uppercase tracking-wider text-[#333333] dark:text-[#E5E5E5]">
+                          Pferd / Pony
+                        </div>
+                        <div className="text-[10px] font-semibold opacity-70">
+                          Woche {parity.code} • KW {parity.kw}
+                        </div>
+                      </th>
+
+                      {weekDays.map((day, dIdx) => {
+                        const ymd = formatDateYmd(day);
+                        const isToday = ymd === todayYmd;
+                        return (
+                          <th
+                            key={ymd}
+                            className={`py-2 px-2.5 text-left border-r-[3px] last:border-r-0 border-[#6E6E6E] dark:border-[#8C8C8C] ${
+                              isToday ? 'bg-[#1473e6]/20' : ''
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <div>
+                                <div className="text-xs font-extrabold text-[#1E1E1E] dark:text-white">
+                                  {WEEKDAYS_FULL[dIdx]}
+                                </div>
+                                <div
+                                  className={`text-[11px] font-bold ${
+                                    isToday
+                                      ? 'text-[#1473e6] dark:text-[#60A5FA]'
+                                      : 'text-[#555555] dark:text-[#A8A8A8]'
+                                  }`}
+                                >
+                                  {day.toLocaleDateString('de-DE', {
+                                    day: '2-digit',
+                                    month: '2-digit',
+                                  })}
+                                  {isToday ? ' • Heute' : ''}
+                                </div>
+                              </div>
+                            </div>
+                          </th>
+                        );
+                      })}
+                    </tr>
+                  </thead>
+
+                  <tbody className="divide-y-2 divide-[#B4B4B4] dark:divide-[#4C4C4C]">
+                    {horses.map((horse) => (
+                      <tr key={horse._id} className="align-top">
+                        {/* Linke Pferde-Spalte */}
+                        <td
+                          className="py-3 px-3 border-r-[3px] border-[#6E6E6E] dark:border-[#8C8C8C] bg-[#E2E2E2] dark:bg-[#25282E]"
+                          style={{ borderLeft: `5px solid ${horse.colorHex}` }}
+                        >
+                          <div className="font-extrabold text-sm sm:text-base text-[#1E1E1E] dark:text-white">
+                            {horse.name}
+                          </div>
+                          {horse.subtitle && (
+                            <div className="text-[11px] text-[#5A5A5A] dark:text-[#A0A8B2] mt-0.5 leading-snug">
+                              {horse.subtitle}
+                            </div>
+                          )}
+                        </td>
+
+                        {/* 7 Tages-Zellen fuer dieses Pony */}
+                        {weekDays.map((day, dIdx) => {
+                          const ymd = formatDateYmd(day);
+                          const isToday = ymd === todayYmd;
+                          const cellKey = `${horse._id}|${ymd}`;
+                          const cellItems = cellMap.get(cellKey) || [];
+                          const isDropTarget = dragOverCellKey === cellKey;
+
+                          return (
+                            <td
+                              key={ymd}
+                              onClick={() => openCreateModal(horse._id, ymd)}
+                              onDragOver={(e) => {
+                                if (!canManage || !draggedAssignment) return;
+                                e.preventDefault();
+                                if (dragOverCellKey !== cellKey) setDragOverCellKey(cellKey);
+                              }}
+                              onDragLeave={() => {
+                                if (dragOverCellKey === cellKey) setDragOverCellKey(null);
+                              }}
+                              onDrop={(e) => {
+                                e.preventDefault();
+                                void handleDropOnCell(horse._id, ymd);
+                              }}
+                              style={{
+                                backgroundColor: isDropTarget
+                                  ? hexToRgba('#1473e6', 0.2)
+                                  : undefined,
+                              }}
+                              className={`group p-2 min-h-[84px] border-r-[3px] last:border-r-0 border-[#6E6E6E] dark:border-[#8C8C8C] transition cursor-pointer ${
+                                isToday
+                                  ? 'bg-[#1473e6]/[0.07]'
+                                  : dIdx % 2 === 1
+                                  ? 'bg-black/[0.025] dark:bg-black/[0.14]'
+                                  : ''
+                              } hover:bg-[#1473e6]/[0.08]`}
+                            >
+                              <div className="space-y-1.5 min-h-[68px] flex flex-col">
+                                {cellItems.map((item) => {
+                                  const isMine =
+                                    item.userId === user._id ||
+                                    item.replacementUserId === user._id;
+                                  const needsReplacement =
+                                    item.isAbsent && !item.replacementUserId;
+                                  const hasReplacement =
+                                    item.isAbsent && Boolean(item.replacementUserId);
+                                  const taskMeta =
+                                    PONY_TASK_META[item.taskKind] ||
+                                    PONY_TASK_META.misten_bewegen;
+
+                                  return (
+                                    <div
+                                      key={item._id}
+                                      draggable={canManage}
+                                      onDragStart={(e) => {
+                                        if (!canManage) return;
+                                        e.stopPropagation();
+                                        setDraggedAssignment(item);
+                                      }}
+                                      onDragEnd={() => {
+                                        setDraggedAssignment(null);
+                                        setDragOverCellKey(null);
+                                      }}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        openEditModal(item);
+                                      }}
+                                      className={`rounded-xl p-2 border-2 transition shadow-sm ${
+                                        canManage ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+                                      } ${
+                                        needsReplacement
+                                          ? 'bg-rose-500/15 border-rose-500 text-rose-950 dark:text-rose-100'
+                                          : hasReplacement
+                                          ? 'bg-emerald-500/15 border-emerald-500/80'
+                                          : isMine
+                                          ? 'bg-[#1473e6]/20 border-[#1473e6]'
+                                          : 'bg-white dark:bg-[#23262C] border-[#B8B8B8] dark:border-[#4A505A] hover:border-[#1473e6]'
+                                      }`}
+                                    >
+                                      <div className="flex items-center justify-between gap-1">
+                                        <div className="flex items-center gap-1 min-w-0">
+                                          {canManage && (
+                                            <GripVertical className="h-3 w-3 opacity-50 shrink-0" />
+                                          )}
+                                          <span
+                                            className={`text-xs font-extrabold truncate ${
+                                              needsReplacement ? 'line-through opacity-75' : ''
+                                            }`}
+                                          >
+                                            {item.userDisplayName}
+                                          </span>
+                                        </div>
+
+                                        {item.recurrence !== 'none' && (
+                                          <span
+                                            title={PONY_RECURRENCE_LABELS[item.recurrence]}
+                                            className="inline-flex items-center gap-0.5 text-[9px] font-extrabold px-1 py-0.2 rounded bg-black/10 dark:bg-white/15 shrink-0"
+                                          >
+                                            <Repeat className="h-2.5 w-2.5" />
+                                            {item.recurrence === 'weekly_a'
+                                              ? 'A'
+                                              : item.recurrence === 'weekly_b'
+                                              ? 'B'
+                                              : 'A/B'}
+                                          </span>
+                                        )}
+                                      </div>
+
+                                      {/* Tätigkeit */}
+                                      <div className="mt-1">
+                                        <span
+                                          className={`inline-block text-[10px] font-bold px-1.5 py-0.2 rounded border ${taskMeta.badgeCls}`}
+                                        >
+                                          {taskMeta.short}
+                                        </span>
+                                      </div>
+
+                                      {item.note && (
+                                        <div className="text-[10px] opacity-80 mt-0.5 truncate">
+                                          {item.note}
+                                        </div>
+                                      )}
+
+                                      {/* Abwesenheits- / Ersatz-Anzeige */}
+                                      {needsReplacement && (
+                                        <div className="mt-1.5 pt-1 border-t border-rose-500/30 space-y-1">
+                                          <div className="text-[10px] font-extrabold text-rose-600 dark:text-rose-300">
+                                            Abwesend (
+                                            {item.absenceReason
+                                              ? PONY_ABSENCE_LABELS[item.absenceReason]
+                                              : 'Ausfall'}
+                                            ) — Ersatz gesucht!
+                                          </div>
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              void handleTakeover(item);
+                                            }}
+                                            className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white py-1 px-2 text-[10px] font-extrabold flex items-center justify-center gap-1 shadow-sm"
+                                          >
+                                            <HandHeart className="h-3 w-3" /> Uebernehmen
+                                          </button>
+                                        </div>
+                                      )}
+
+                                      {hasReplacement && (
+                                        <div className="mt-1 pt-1 border-t border-emerald-500/30 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                                          Vertretung: {item.replacementUserDisplayName}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+
+                                {/* Dezenter "+ Eintragen"-Hinweis beim Ueberfahren */}
+                                <div className="mt-auto pt-0.5 opacity-0 group-hover:opacity-100 transition flex justify-end">
+                                  <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#1473e6]/15 text-[#1473e6] dark:text-[#60A5FA]">
+                                    <Plus className="h-3 w-3" /> Eintragen
+                                  </span>
+                                </div>
+                              </div>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          );
+        })}
+      </div>
+
+      {/* ====================================================================
+          MODAL 1: EINTRAGEN / BEARBEITEN / WOECHENTLICHE WIEDERHOLUNG
+         ==================================================================== */}
+      {bookModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="w-full max-w-xl max-h-[92vh] rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#A8A8A8] dark:border-[#4A4A4A] shadow-2xl flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-3.5 bg-[#DFDFDF] dark:bg-[#262626] border-b border-[#BDBDBD] dark:border-[#444444]">
+              <div className="flex items-center gap-2">
+                <IconPony className="h-4 w-4 text-[#1473e6]" />
+                <h3 className="font-bold text-sm">
+                  {editingEntry
+                    ? `Eintrag bearbeiten (${editingEntry.userDisplayName} • ${editingEntry.horseName})`
+                    : canManage
+                    ? 'Pony-Betreuung eintragen / planen'
+                    : `Mich selbst eintragen (${user.profile.displayName || user.username})`}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBookModalOpen(false)}
+                className="p-1.5 rounded hover:bg-[#CCCCCC] dark:hover:bg-[#3F3F3F]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveBooking} className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+              {modalError && (
+                <div className="rounded-lg bg-rose-50 dark:bg-rose-950/60 border border-rose-300 text-rose-800 dark:text-rose-200 p-2.5">
+                  {modalError}
+                </div>
+              )}
+
+              {/* Abwesenheits- & Vertretungs-Schnellaktionen bei bestehenden Eintraegen */}
+              {editingEntry && (
+                <div className="rounded-xl bg-[#E3E3E3] dark:bg-[#262626] border border-[#C0C0C0] dark:border-[#444444] p-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs">
+                    <span className="font-bold">Status: </span>
+                    {editingEntry.isAbsent ? (
+                      editingEntry.replacementUserId ? (
+                        <span className="text-emerald-600 dark:text-emerald-400 font-bold">
+                          Abwesend — Vertreten durch {editingEntry.replacementUserDisplayName}
+                        </span>
+                      ) : (
+                        <span className="text-rose-600 dark:text-rose-400 font-bold">
+                          Abwesend ({editingEntry.absenceReason ? PONY_ABSENCE_LABELS[editingEntry.absenceReason] : 'Ausfall'}) — Ersatz gesucht!
+                        </span>
+                      )
+                    ) : (
+                      <span className="text-emerald-600 dark:text-emerald-400 font-bold">Aktiv eingeteilt</span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {!editingEntry.isAbsent &&
+                      (editingEntry.userId === user._id || canManage) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const target = editingEntry;
+                            setBookModalOpen(false);
+                            setAbsenceTarget(target);
+                            setAbsReason('krankheit');
+                            setAbsNote('');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white px-3 py-1.5 font-bold"
+                        >
+                          <UserMinus className="h-3.5 w-3.5" /> Abwesend melden
+                        </button>
+                      )}
+
+                    {editingEntry.isAbsent &&
+                      !editingEntry.replacementUserId && (
+                        <button
+                          type="button"
+                          onClick={() => void handleTakeover(editingEntry)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 font-bold"
+                        >
+                          <HandHeart className="h-3.5 w-3.5" /> Vertretung uebernehmen
+                        </button>
+                      )}
+
+                    {editingEntry.isAbsent &&
+                      editingEntry.replacementUserId &&
+                      (editingEntry.replacementUserId === user._id || canManage) && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCancelTakeover(editingEntry)}
+                          className="rounded-lg border border-[#A8A8A8] px-2.5 py-1 font-semibold"
+                        >
+                          Vertretung freigeben
+                        </button>
+                      )}
+
+                    {editingEntry.isAbsent &&
+                      (editingEntry.userId === user._id || canManage) && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCancelAbsence(editingEntry)}
+                          className="rounded-lg border border-[#A8A8A8] px-2.5 py-1 font-semibold"
+                        >
+                          Abwesenheit aufheben
+                        </button>
+                      )}
+                  </div>
+                </div>
+              )}
+
+              {/* Pferd / Pony + Datum */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">Pferd / Pony *</label>
+                  <select
+                    disabled={editingEntry !== null && !canManage}
+                    value={bHorseId}
+                    onChange={(e) => setBHorseId(e.target.value)}
+                    className="w-full rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#242424] px-3 py-2 text-sm font-semibold"
+                  >
+                    {horses.map((h) => (
+                      <option key={h._id} value={h._id}>
+                        {h.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold mb-1">
+                    Datum * ({getWeekParityInfo(bDate).shortLabel})
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    disabled={editingEntry !== null && !canManage}
+                    value={bDate}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setBDate(val);
+                      if (val) {
+                        const wd = (parseYmd(val).getDay() + 6) % 7;
+                        setBWeekdays([wd]);
+                      }
+                    }}
+                    className="w-full rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#242424] px-3 py-1.5 text-sm"
+                  />
+                </div>
+              </div>
+
+              {/* Benutzer-Auswahl: Admin/Manager/Verwaltung koennen jeden waehlen, normale Benutzer nur sich selbst */}
+              <div>
+                <label className="block font-semibold mb-1">
+                  Eingeteilter Benutzer {canManage ? '(Admin-Auswahl)' : '(Nur eigene Eintragung)'}
+                </label>
+                {canManage ? (
+                  <select
+                    value={bUserId}
+                    onChange={(e) => setBUserId(e.target.value)}
+                    className="w-full rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#242424] px-3 py-2 text-sm font-semibold"
+                  >
+                    {members.map((m) => (
+                      <option key={m._id} value={m._id}>
+                        {m.displayName} (@{m.username})
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <div className="rounded-lg border border-[#B0B0B0] dark:border-[#4E4E4E] bg-[#E2E2E2] dark:bg-[#262626] px-3 py-2 text-sm font-bold flex items-center gap-2">
+                    <UserPlus className="h-4 w-4 text-[#1473e6]" />
+                    <span>{user.profile.displayName || user.username}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Taetigkeit & Notiz */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">Aufgabe / Pflege</label>
+                  <select
+                    disabled={editingEntry !== null && editingEntry.userId !== user._id && !canManage}
+                    value={bTaskKind}
+                    onChange={(e) => setBTaskKind(e.target.value as PonyTaskKind)}
+                    className="w-full rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#242424] px-3 py-1.5"
+                  >
+                    {(Object.keys(PONY_TASK_META) as PonyTaskKind[]).map((tk) => (
+                      <option key={tk} value={tk}>
+                        {PONY_TASK_META[tk].label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold mb-1">Notiz / Uhrzeit (optional)</label>
+                  <input
+                    disabled={editingEntry !== null && editingEntry.userId !== user._id && !canManage}
+                    value={bNote}
+                    onChange={(e) => setBNote(e.target.value)}
+                    placeholder="z. B. Vormittags / Longieren..."
+                    className="w-full rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#242424] px-3 py-1.5"
+                  />
+                </div>
+              </div>
+
+              {/* Woechentliche Wiederholung (z. B. Montag & Donnerstag, Woche A / B / Alle) */}
+              {!editingEntry && (
+                <div className="rounded-xl bg-[#E4E4E4] dark:bg-[#282828] border border-[#C0C0C0] dark:border-[#444444] p-3.5 space-y-3">
+                  <div className="flex items-center gap-2 font-bold">
+                    <Repeat className="h-4 w-4 text-[#1473e6]" />
+                    <span>Woechentliche Wiederholung festlegen</span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="sm:col-span-2">
+                      <label className="block font-semibold mb-1">Rhythmus (Woche A / B)</label>
+                      <select
+                        value={bRecurrence}
+                        onChange={(e) => setBRecurrence(e.target.value as PonyRecurrenceMode)}
+                        className="w-full rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#222222] px-2.5 py-1.5"
+                      >
+                        {(Object.keys(PONY_RECURRENCE_LABELS) as PonyRecurrenceMode[]).map((rm) => (
+                          <option key={rm} value={rm}>
+                            {PONY_RECURRENCE_LABELS[rm]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {bRecurrence !== 'none' && (
+                      <div>
+                        <label className="block font-semibold mb-1">Zeitraum (Wochen)</label>
+                        <select
+                          value={bWeeksSpan}
+                          onChange={(e) => setBWeeksSpan(e.target.value)}
+                          className="w-full rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#222222] px-2.5 py-1.5"
+                        >
+                          <option value="4">4 Wochen</option>
+                          <option value="8">8 Wochen</option>
+                          <option value="12">12 Wochen</option>
+                          <option value="26">26 Wochen (Halbjahr)</option>
+                          <option value="52">52 Wochen (1 Jahr)</option>
+                        </select>
+                      </div>
+                    )}
+                  </div>
+
+                  {bRecurrence !== 'none' && (
+                    <div>
+                      <label className="block font-semibold mb-1.5">
+                        Wochentage auswaehlen (z. B. Montag &amp; Donnerstag):
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {WEEKDAYS_SHORT.map((lbl, idx) => {
+                          const on = bWeekdays.includes(idx);
+                          return (
+                            <button
+                              key={lbl}
+                              type="button"
+                              onClick={() =>
+                                setBWeekdays((prev) =>
+                                  prev.includes(idx)
+                                    ? prev.length > 1
+                                      ? prev.filter((d) => d !== idx)
+                                      : prev
+                                    : [...prev, idx].sort()
+                                )
+                              }
+                              className={`h-8 w-10 rounded-lg font-bold border transition ${
+                                on
+                                  ? 'bg-[#1473e6] text-white border-[#1473e6]'
+                                  : 'bg-white dark:bg-[#222222] border-[#B0B0B0] dark:border-[#4A4A4A]'
+                              }`}
+                            >
+                              {lbl}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Fusszeile */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#CCCCCC] dark:border-[#444444]">
+                <div className="flex items-center gap-1.5">
+                  {editingEntry && (editingEntry.userId === user._id || canManage) && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteEntry(editingEntry, 'single')}
+                        className="inline-flex items-center gap-1 rounded-lg text-rose-600 hover:bg-rose-500/15 px-3 py-1.5 font-semibold"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Austragen
+                      </button>
+                      {editingEntry.seriesId && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteEntry(editingEntry, 'series')}
+                          className="inline-flex items-center gap-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white px-3 py-1.5 font-semibold"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> Ganze Serie austragen
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setBookModalOpen(false)}
+                    className="rounded-lg border border-[#A8A8A8] px-4 py-1.5 font-medium"
+                  >
+                    Schliessen
+                  </button>
+                  {(!editingEntry || editingEntry.userId === user._id || canManage) && (
+                    <button
+                      type="submit"
+                      disabled={savingBook}
+                      className="rounded-lg bg-[#1473e6] hover:bg-[#0d66d0] disabled:opacity-60 text-white font-bold px-5 py-1.5"
+                    >
+                      {savingBook ? 'Speichert...' : editingEntry ? 'Speichern' : 'Eintragen'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ====================================================================
+          MODAL 2: ABWESEND MELDEN (KRANKHEIT / AUSFALL -> ERSATZ SUCHEN)
+         ==================================================================== */}
+      {absenceTarget && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border-2 border-amber-500 shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-3.5 bg-[#DFDFDF] dark:bg-[#262626] border-b border-[#BDBDBD] dark:border-[#444444]">
+              <h3 className="font-bold text-sm flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 text-amber-500" />
+                Abwesenheit melden &amp; Ersatz suchen
+              </h3>
+              <button
+                type="button"
+                onClick={() => setAbsenceTarget(null)}
+                className="p-1 rounded hover:bg-[#CCCCCC] dark:hover:bg-[#3F3F3F]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmAbsence} className="p-5 space-y-4 text-xs">
+              <div className="rounded-xl bg-amber-500/15 border border-amber-500/40 p-3">
+                <div className="font-bold text-sm">
+                  {absenceTarget.horseName} am{' '}
+                  {parseYmd(absenceTarget.date).toLocaleDateString('de-DE', {
+                    weekday: 'long',
+                    day: '2-digit',
+                    month: '2-digit',
+                    year: 'numeric',
+                  })}
+                </div>
+                <div className="text-[11px] opacity-80 mt-0.5">
+                  Eingeteilt: {absenceTarget.userDisplayName}
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold mb-1">Grund des Ausfalls *</label>
+                <select
+                  value={absReason}
+                  onChange={(e) => setAbsReason(e.target.value as PonyAbsenceReason)}
+                  className="w-full rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#242424] px-3 py-2 text-sm font-semibold"
+                >
+                  {(Object.keys(PONY_ABSENCE_LABELS) as PonyAbsenceReason[]).map((rk) => (
+                    <option key={rk} value={rk}>
+                      {PONY_ABSENCE_LABELS[rk]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold mb-1">Kurze Info fuer die Vertretung (optional)</label>
+                <input
+                  value={absNote}
+                  onChange={(e) => setAbsNote(e.target.value)}
+                  placeholder="z. B. Bin erkaeltet, wer kann bitte einspringen?"
+                  className="w-full rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#242424] px-3 py-2 text-sm"
+                />
+              </div>
+
+              <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={absNotifyChat}
+                  onChange={(e) => setAbsNotifyChat(e.target.checked)}
+                />
+                <span>Automatisch im Team-Chat („Allgemein“) nach Ersatz fragen</span>
+              </label>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#CCCCCC] dark:border-[#444444]">
+                <button
+                  type="button"
+                  onClick={() => setAbsenceTarget(null)}
+                  className="rounded-lg border border-[#A8A8A8] px-4 py-1.5 font-medium"
+                >
+                  Abbrechen
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingAbsence}
+                  className="rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold px-4 py-1.5"
+                >
+                  {savingAbsence ? 'Meldet...' : 'Abwesend melden'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ====================================================================
+          MODAL 3: PFERDE / PONYS VERWALTEN (ADMIN / MANAGER / VERWALTUNG)
+         ==================================================================== */}
+      {horsesModalOpen && canManage && (
+        <PonyHorsesModal
+          horses={horses}
+          onChanged={() => loadPlan(true)}
+          onClose={() => setHorsesModalOpen(false)}
+        />
+      )}
+    </div>
+  );
+}

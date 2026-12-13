@@ -23,6 +23,8 @@ import {
   FinanceAccountRecord,
   FinanceCostCenterRecord,
   FinanceEntryRecord,
+  PonyHorseRecord,
+  PonyAssignmentRecord,
 } from '@/types';
 
 const MONGODB_URI =
@@ -86,6 +88,8 @@ export async function getCollections() {
     financeAccounts: db.collection<FinanceAccountRecord>('finance_accounts'),
     financeCostCenters: db.collection<FinanceCostCenterRecord>('finance_cost_centers'),
     financeEntries: db.collection<FinanceEntryRecord>('finance_entries'),
+    ponyHorses: db.collection<PonyHorseRecord>('pony_horses'),
+    ponyAssignments: db.collection<PonyAssignmentRecord>('pony_assignments'),
   };
 }
 
@@ -108,6 +112,8 @@ async function initializeDatabase(db: Db) {
   const financeAccounts = db.collection<FinanceAccountRecord>('finance_accounts');
   const financeCostCenters = db.collection<FinanceCostCenterRecord>('finance_cost_centers');
   const financeEntries = db.collection<FinanceEntryRecord>('finance_entries');
+  const ponyHorses = db.collection<PonyHorseRecord>('pony_horses');
+  const ponyAssignments = db.collection<PonyAssignmentRecord>('pony_assignments');
 
   await Promise.all([
     users.createIndex({ username: 1 }, { unique: true }),
@@ -135,6 +141,11 @@ async function initializeDatabase(db: Db) {
     financeEntries.createIndex({ status: 1, dueDate: 1 }),
     financeEntries.createIndex({ accountId: 1 }),
     financeEntries.createIndex({ sphere: 1 }),
+    ponyHorses.createIndex({ order: 1, createdAt: 1 }),
+    ponyAssignments.createIndex({ date: 1, horseId: 1 }),
+    ponyAssignments.createIndex({ seriesId: 1 }),
+    ponyAssignments.createIndex({ userId: 1, date: 1 }),
+    ponyAssignments.createIndex({ isAbsent: 1, date: 1 }),
   ]);
 
   let adminId = '';

@@ -1,0 +1,347 @@
+import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'crypto';
+import { z } from 'zod';
+import { getCurrentUser } from '@/lib/auth';
+import { getCollections } from '@/lib/db';
+import { canManagePonyPlan } from '@/lib/roles';
+import { recordActivity } from '@/lib/activity';
+import { PONY_ABSENCE_LABELS } from '@/lib/pony';
+
+export const dynamic = 'force-dynamic';
+
+const patchAssignmentSchema = z.object({
+  action: z
+    .enum(['edit', 'move', 'absent', 'cancel_absent', 'takeover', 'cancel_takeover'])
+    .optional()
+    .default('edit'),
+  horseId: z.string().optional(),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  userId: z.string().optional(),
+  taskKind: z
+    .enum(['misten_bewegen', 'misten', 'bewegen', 'fuettern', 'pflege'])
+    .optional(),
+  note: z.string().max(300).optional(),
+  absenceReason: z.enum(['krankheit', 'urlaub', 'schule_arbeit', 'sonstiges']).optional(),
+  absenceNote: z.string().max(300).optional(),
+  notifyChat: z.boolean().optional().default(true),
+});
+
+export async function PATCH(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
+
+    const { id } = await context.params;
+    const body = await req.json();
+    const parsed = patchAssignmentSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ error: 'Ungueltige Aenderungsdaten' }, { status: 400 });
+    }
+
+    const { ponyAssignments, ponyHorses, users, channels, messages } = await getCollections();
+    const existing = await ponyAssignments.findOne({ _id: id });
+    if (!existing) {
+      return NextResponse.json({ error: 'Eintrag nicht gefunden' }, { status: 404 });
+    }
+
+    const d = parsed.data;
+    const isManager = canManagePonyPlan(user.role);
+    const isOwner = existing.userId === user._id;
+    const now = new Date().toISOString();
+    const actorName = user.profile.displayName || user.username;
+
+    // 1. Admin/Manager/Verwaltung Drag & Drop Verschiebung
+    if (d.action === 'move') {
+      if (!isManager) {
+        return NextResponse.json(
+          { error: 'Nur Admin, Manager oder Verwaltung duerfen Eintraege per Drag & Drop verschieben.' },
+          { status: 403 }
+        );
+      }
+
+      const nextHorseId = d.horseId || existing.horseId;
+      const nextDate = d.date || existing.date;
+      const horse = await ponyHorses.findOne({ _id: nextHorseId });
+      if (!horse) {
+        return NextResponse.json({ error: 'Ziel-Pferd nicht gefunden.' }, { status: 404 });
+      }
+
+      await ponyAssignments.updateOne(
+        { _id: id },
+        {
+          $set: {
+            horseId: horse._id,
+            horseName: horse.name,
+            date: nextDate,
+            updatedAt: now,
+          },
+        }
+      );
+
+      await recordActivity({
+        action: 'pony_updated',
+        actor: user,
+        targetUserId: existing.userId,
+        targetUsername: existing.username,
+        details: `${existing.userDisplayName} verschoben nach ${horse.name} (${nextDate}).`,
+      });
+
+      const updated = await ponyAssignments.findOne({ _id: id });
+      return NextResponse.json({ assignment: updated });
+    }
+
+    // 2. Abwesend melden (Krankheit / Ausfall -> Ersatz gesucht!)
+    if (d.action === 'absent') {
+      if (!isOwner && !isManager) {
+        return NextResponse.json(
+          { error: 'Du kannst nur deine eigenen Termine abwesend melden.' },
+          { status: 403 }
+        );
+      }
+
+      const reason = d.absenceReason || 'krankheit';
+      const absNote = (d.absenceNote || '').trim();
+
+      await ponyAssignments.updateOne(
+        { _id: id },
+        {
+          $set: {
+            isAbsent: true,
+            absenceReason: reason,
+            absenceNote: absNote || null,
+            absentAt: now,
+            replacementUserId: null,
+            replacementUserDisplayName: null,
+            replacementUsername: null,
+            replacedAt: null,
+            updatedAt: now,
+          },
+        }
+      );
+
+      await recordActivity({
+        action: 'pony_absence',
+        actor: user,
+        targetUserId: existing.userId,
+        targetUsername: existing.username,
+        details: `Abwesenheit gemeldet: ${existing.userDisplayName} fuer ${existing.horseName} am ${existing.date} (${PONY_ABSENCE_LABELS[reason]}).`,
+      });
+
+      // Optional automatische Benachrichtigung im oeffentlichen Team-Chat ("Allgemein"), damit schnell Ersatz gefunden wird
+      if (d.notifyChat) {
+        try {
+          const generalChannel = await channels.findOne({ isPublic: true });
+          if (generalChannel) {
+            const dateFormatted = new Date(`${existing.date}T12:00:00`).toLocaleDateString('de-DE', {
+              weekday: 'short',
+              day: '2-digit',
+              month: '2-digit',
+              year: 'numeric',
+            });
+            await messages.insertOne({
+              _id: crypto.randomUUID(),
+              channelId: generalChannel._id,
+              senderId: user._id,
+              senderUsername: user.username,
+              senderDisplayName: actorName,
+              senderAvatarUrl: user.profile.avatarUrl || null,
+              content:
+                `🐴 Ersatz gesucht (${PONY_ABSENCE_LABELS[reason]}): ${existing.userDisplayName} faellt am ${dateFormatted} bei **${existing.horseName}** aus.` +
+                (absNote ? ` Hinweis: „${absNote}“` : '') +
+                ` — Wer kann im Pony-Einteilungsplan die Vertretung uebernehmen?`,
+              createdAt: now,
+            });
+          }
+        } catch {
+          // Chat-Hinweis ist optional und darf Speichern nicht blockieren
+        }
+      }
+
+      const updated = await ponyAssignments.findOne({ _id: id });
+      return NextResponse.json({ assignment: updated });
+    }
+
+    // 3. Abwesenheit zuruecknehmen (wieder gesund / doch Zeit)
+    if (d.action === 'cancel_absent') {
+      if (!isOwner && !isManager) {
+        return NextResponse.json({ error: 'Keine Berechtigung.' }, { status: 403 });
+      }
+
+      await ponyAssignments.updateOne(
+        { _id: id },
+        {
+          $set: {
+            isAbsent: false,
+            absenceReason: null,
+            absenceNote: null,
+            absentAt: null,
+            replacementUserId: null,
+            replacementUserDisplayName: null,
+            replacementUsername: null,
+            replacedAt: null,
+            updatedAt: now,
+          },
+        }
+      );
+
+      const updated = await ponyAssignments.findOne({ _id: id });
+      return NextResponse.json({ assignment: updated });
+    }
+
+    // 4. Vertretung uebernehmen (jeder angemeldete Benutzer kann einspringen!)
+    if (d.action === 'takeover') {
+      await ponyAssignments.updateOne(
+        { _id: id },
+        {
+          $set: {
+            isAbsent: true,
+            replacementUserId: user._id,
+            replacementUserDisplayName: actorName,
+            replacementUsername: user.username,
+            replacedAt: now,
+            updatedAt: now,
+          },
+        }
+      );
+
+      await recordActivity({
+        action: 'pony_takeover',
+        actor: user,
+        targetUserId: existing.userId,
+        targetUsername: existing.username,
+        details: `${actorName} uebernimmt Vertretung fuer ${existing.userDisplayName} bei ${existing.horseName} am ${existing.date}.`,
+      });
+
+      const updated = await ponyAssignments.findOne({ _id: id });
+      return NextResponse.json({ assignment: updated });
+    }
+
+    // 5. Vertretung wieder freigeben
+    if (d.action === 'cancel_takeover') {
+      if (existing.replacementUserId !== user._id && !isManager) {
+        return NextResponse.json({ error: 'Keine Berechtigung.' }, { status: 403 });
+      }
+
+      await ponyAssignments.updateOne(
+        { _id: id },
+        {
+          $set: {
+            replacementUserId: null,
+            replacementUserDisplayName: null,
+            replacementUsername: null,
+            replacedAt: null,
+            updatedAt: now,
+          },
+        }
+      );
+
+      const updated = await ponyAssignments.findOne({ _id: id });
+      return NextResponse.json({ assignment: updated });
+    }
+
+    // 6. Standard-Bearbeitung (Aufgabe / Notiz / Admin-Umplanung)
+    if (!isOwner && !isManager) {
+      return NextResponse.json(
+        { error: 'Du kannst nur deine eigenen Eintraege bearbeiten.' },
+        { status: 403 }
+      );
+    }
+
+    const updates: Record<string, unknown> = { updatedAt: now };
+    if (d.taskKind !== undefined) updates.taskKind = d.taskKind;
+    if (d.note !== undefined) updates.note = d.note.trim();
+
+    if (isManager) {
+      if (d.date !== undefined) updates.date = d.date;
+      if (d.horseId !== undefined) {
+        const h = await ponyHorses.findOne({ _id: d.horseId });
+        if (h) {
+          updates.horseId = h._id;
+          updates.horseName = h.name;
+        }
+      }
+      if (d.userId !== undefined) {
+        const tu = await users.findOne({ _id: d.userId, active: true });
+        if (tu) {
+          updates.userId = tu._id;
+          updates.userDisplayName = tu.profile.displayName || tu.username;
+          updates.username = tu.username;
+        }
+      }
+    }
+
+    await ponyAssignments.updateOne({ _id: id }, { $set: updates });
+    await recordActivity({
+      action: 'pony_updated',
+      actor: user,
+      details: `Pony-Einteilung fuer ${existing.horseName} am ${existing.date} aktualisiert.`,
+    });
+
+    const updated = await ponyAssignments.findOne({ _id: id });
+    return NextResponse.json({ assignment: updated });
+  } catch (err) {
+    console.error('PATCH /api/pony/[id] error:', err);
+    return NextResponse.json(
+      { error: 'Eintrag konnte nicht aktualisiert werden.' },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
+
+    const { id } = await context.params;
+    const { searchParams } = new URL(req.url);
+    const scope = searchParams.get('scope') === 'series' ? 'series' : 'single';
+
+    const { ponyAssignments } = await getCollections();
+    const existing = await ponyAssignments.findOne({ _id: id });
+    if (!existing) {
+      return NextResponse.json({ error: 'Eintrag nicht gefunden' }, { status: 404 });
+    }
+
+    const isManager = canManagePonyPlan(user.role);
+    if (!isManager && existing.userId !== user._id) {
+      return NextResponse.json(
+        { error: 'Du kannst nur deine eigenen Eintraege aus dem Plan entfernen.' },
+        { status: 403 }
+      );
+    }
+
+    if (scope === 'series' && existing.seriesId) {
+      const res = await ponyAssignments.deleteMany({
+        seriesId: existing.seriesId,
+        date: { $gte: existing.date },
+      });
+      await recordActivity({
+        action: 'pony_deleted',
+        actor: user,
+        details: `Wiederkehrende Pony-Einteilung (${res.deletedCount} Termine) von ${existing.userDisplayName} bei ${existing.horseName} entfernt.`,
+      });
+      return NextResponse.json({ ok: true, deletedCount: res.deletedCount });
+    }
+
+    await ponyAssignments.deleteOne({ _id: id });
+    await recordActivity({
+      action: 'pony_deleted',
+      actor: user,
+      details: `Eintrag von ${existing.userDisplayName} bei ${existing.horseName} am ${existing.date} entfernt.`,
+    });
+    return NextResponse.json({ ok: true, deletedCount: 1 });
+  } catch (err) {
+    console.error('DELETE /api/pony/[id] error:', err);
+    return NextResponse.json(
+      { error: 'Eintrag konnte nicht entfernt werden.' },
+      { status: 500 }
+    );
+  }
+}

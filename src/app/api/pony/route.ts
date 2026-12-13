@@ -1,0 +1,231 @@
+import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'crypto';
+import { z } from 'zod';
+import { getCurrentUser } from '@/lib/auth';
+import { getCollections } from '@/lib/db';
+import { canManagePonyPlan, getRoleRank } from '@/lib/roles';
+import { recordActivity } from '@/lib/activity';
+import {
+  buildDefaultPonyHorses,
+  expandPonyAssignmentDates,
+} from '@/lib/pony';
+import { formatDateYmd } from '@/lib/shifts';
+import { PonyAssignmentRecord, PonyHorseRecord } from '@/types';
+
+export const dynamic = 'force-dynamic';
+
+const createAssignmentSchema = z.object({
+  horseId: z.string().min(1, 'Bitte ein Pferd / Pony auswaehlen'),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Datum im Format JJJJ-MM-TT erforderlich'),
+  userId: z.string().optional(),
+  taskKind: z
+    .enum(['misten_bewegen', 'misten', 'bewegen', 'fuettern', 'pflege'])
+    .default('misten_bewegen'),
+  note: z.string().max(300).optional().default(''),
+  recurrence: z.enum(['none', 'weekly_all', 'weekly_a', 'weekly_b']).default('none'),
+  weekdays: z.array(z.number().int().min(0).max(6)).optional(),
+  weeksCount: z.number().int().min(1).max(52).optional().default(8),
+  endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+});
+
+async function getOrSeedHorses(): Promise<PonyHorseRecord[]> {
+  const { ponyHorses } = await getCollections();
+  const count = await ponyHorses.countDocuments();
+  if (count === 0) {
+    const defaults = buildDefaultPonyHorses();
+    await ponyHorses.insertMany(defaults);
+    return defaults;
+  }
+  return ponyHorses.find({ active: true }).sort({ order: 1, createdAt: 1 }).toArray();
+}
+
+export async function GET(req: NextRequest) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
+
+    const { searchParams } = new URL(req.url);
+    const from = searchParams.get('from');
+    const to = searchParams.get('to');
+
+    const horses = await getOrSeedHorses();
+    const { ponyAssignments, users } = await getCollections();
+
+    const rangeFilter: Record<string, unknown> = {};
+    if (from || to) {
+      const dateCond: Record<string, string> = {};
+      if (from) dateCond.$gte = from;
+      if (to) dateCond.$lte = to;
+      rangeFilter.date = dateCond;
+    }
+
+    const todayStr = formatDateYmd(new Date());
+
+    const [assignments, openAbsences, activeUsers] = await Promise.all([
+      ponyAssignments.find(rangeFilter).sort({ date: 1, createdAt: 1 }).limit(4000).toArray(),
+      ponyAssignments
+        .find({
+          isAbsent: true,
+          date: { $gte: todayStr },
+          $or: [{ replacementUserId: null }, { replacementUserId: { $exists: false } }],
+        })
+        .sort({ date: 1, createdAt: 1 })
+        .limit(100)
+        .toArray(),
+      users.find({ active: true }).toArray(),
+    ]);
+
+    activeUsers.sort((a, b) => {
+      const r = getRoleRank(a.role) - getRoleRank(b.role);
+      if (r !== 0) return r;
+      return (a.profile.displayName || a.username).localeCompare(
+        b.profile.displayName || b.username,
+        'de'
+      );
+    });
+
+    return NextResponse.json(
+      {
+        horses,
+        assignments,
+        openAbsences,
+        canManage: canManagePonyPlan(user.role),
+        members: activeUsers.map((u) => ({
+          _id: u._id,
+          username: u.username,
+          displayName: u.profile.displayName || u.username,
+          role: u.role,
+          avatarUrl: u.profile.avatarUrl || null,
+        })),
+      },
+      { headers: { 'Cache-Control': 'no-store, must-revalidate' } }
+    );
+  } catch (err) {
+    console.error('GET /api/pony error:', err);
+    return NextResponse.json(
+      { error: 'Pony-Einteilungsplan konnte nicht geladen werden.' },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
+
+    const body = await req.json();
+    const parsed = createAssignmentSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || 'Ungueltige Einteilungsdaten' },
+        { status: 400 }
+      );
+    }
+
+    const d = parsed.data;
+    const isManager = canManagePonyPlan(user.role);
+    const targetUserId = d.userId && d.userId.trim() ? d.userId.trim() : user._id;
+
+    // Normale Benutzer duerfen sich nur selbst eintragen!
+    if (!isManager && targetUserId !== user._id) {
+      return NextResponse.json(
+        { error: 'Du kannst nur dich selbst im Pony-Einteilungsplan eintragen.' },
+        { status: 403 }
+      );
+    }
+
+    const { ponyHorses, ponyAssignments, users } = await getCollections();
+    const [horse, targetUser] = await Promise.all([
+      ponyHorses.findOne({ _id: d.horseId }),
+      users.findOne({ _id: targetUserId, active: true }),
+    ]);
+
+    if (!horse) {
+      return NextResponse.json({ error: 'Gewaehltes Pony / Pferd nicht gefunden.' }, { status: 404 });
+    }
+    if (!targetUser) {
+      return NextResponse.json({ error: 'Benutzer nicht gefunden.' }, { status: 404 });
+    }
+
+    const dates = expandPonyAssignmentDates({
+      startDate: d.date,
+      recurrence: d.recurrence,
+      weekdays: d.weekdays,
+      weeksCount: d.weeksCount,
+      endDate: d.endDate,
+    });
+
+    const existingSame = await ponyAssignments
+      .find({
+        horseId: horse._id,
+        userId: targetUser._id,
+        date: { $in: dates },
+      })
+      .toArray();
+    const existingDates = new Set(existingSame.map((x) => x.date));
+
+    const newDates = dates.filter((dt) => !existingDates.has(dt));
+    if (newDates.length === 0) {
+      return NextResponse.json(
+        { error: 'Fuer diesen Tag / Zeitraum bist du bei diesem Pony bereits eingetragen.' },
+        { status: 409 }
+      );
+    }
+
+    const now = new Date().toISOString();
+    const seriesId = newDates.length > 1 ? crypto.randomUUID() : null;
+    const targetDisplayName = targetUser.profile.displayName || targetUser.username;
+    const actorDisplayName = user.profile.displayName || user.username;
+
+    const docs: PonyAssignmentRecord[] = newDates.map((dt) => ({
+      _id: crypto.randomUUID(),
+      seriesId,
+      horseId: horse._id,
+      horseName: horse.name,
+      date: dt,
+      userId: targetUser._id,
+      userDisplayName: targetDisplayName,
+      username: targetUser.username,
+      taskKind: d.taskKind,
+      note: d.note.trim(),
+      recurrence: d.recurrence,
+      isAbsent: false,
+      absenceReason: null,
+      absenceNote: null,
+      absentAt: null,
+      replacementUserId: null,
+      replacementUserDisplayName: null,
+      replacementUsername: null,
+      replacedAt: null,
+      createdBy: user._id,
+      createdByName: actorDisplayName,
+      createdAt: now,
+      updatedAt: now,
+    }));
+
+    await ponyAssignments.insertMany(docs);
+
+    await recordActivity({
+      action: 'pony_created',
+      actor: user,
+      targetUserId: targetUser._id,
+      targetUsername: targetUser.username,
+      details:
+        docs.length > 1
+          ? `${targetDisplayName} fuer ${horse.name} (${docs.length} Termine ab ${d.date}) eingetragen.`
+          : `${targetDisplayName} fuer ${horse.name} am ${d.date} eingetragen.`,
+    });
+
+    return NextResponse.json(
+      { assignments: docs, count: docs.length },
+      { status: 201 }
+    );
+  } catch (err) {
+    console.error('POST /api/pony error:', err);
+    return NextResponse.json(
+      { error: 'Eintragung konnte nicht gespeichert werden.' },
+      { status: 500 }
+    );
+  }
+}

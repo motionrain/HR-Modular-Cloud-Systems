@@ -209,3 +209,16 @@ export function IconFinance({ className = 'h-4 w-4' }: IconProps) {
     </svg>
   );
 }
+
+export function IconPony({ className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className}>
+      <path d="M6 4v8a6 6 0 0 0 12 0V4" />
+      <path d="M4.5 4h3" />
+      <path d="M16.5 4h3" />
+      <circle cx="8" cy="14.5" r="0.8" fill="currentColor" />
+      <circle cx="16" cy="14.5" r="0.8" fill="currentColor" />
+      <circle cx="12" cy="17.5" r="0.8" fill="currentColor" />
+    </svg>
+  );
+}
