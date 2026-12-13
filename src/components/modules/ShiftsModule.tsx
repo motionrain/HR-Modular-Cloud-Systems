@@ -4,10 +4,10 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ChevronLeft, ChevronRight, Plus, Calendar as CalIcon, BarChart3, Clock,
   Repeat, Trash2, X, RefreshCw, Download, FileSpreadsheet, Lock,
-  Palette, CheckCircle2, AlertCircle, Columns2, Award, Handshake, Flame,
+  Palette, CheckCircle2, AlertCircle, Columns2, Award, Handshake, Flame, XCircle,
 } from 'lucide-react';
 import {
-  PublicUser, ShiftCategoryRecord, ShiftRecord, ShiftRecurrence, ShiftType,
+  PublicUser, ShiftCategoryRecord, ShiftRecord, ShiftRecurrence, ShiftType, UserAbsenceRecord,
 } from '@/types';
 import { getInitials } from '@/lib/format';
 import { canManageShifts, getRoleLabel } from '@/lib/roles';
@@ -20,6 +20,7 @@ import {
 import { IconShifts } from '@/components/icons/HRIcons';
 import { ShiftCategoriesModal } from '@/components/shifts/ShiftCategoriesModal';
 import { ShiftTimelineGrid } from '@/components/shifts/ShiftTimelineGrid';
+import { findAbsenceForUserOnDate, formatYmdShortDe, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
 
 interface MemberItem {
   _id: string;
@@ -133,6 +134,7 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
   const [shifts, setShifts] = useState<ShiftRecord[]>([]);
   const [categories, setCategories] = useState<ShiftCategoryRecord[]>([]);
   const [members, setMembers] = useState<MemberItem[]>([]);
+  const [userAbsences, setUserAbsences] = useState<UserAbsenceRecord[]>([]);
   const [stats, setStats] = useState<ShiftStatsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -242,6 +244,7 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
       setShifts(json.shifts || []);
       setCategories(json.categories || []);
       setMembers(json.members || []);
+      setUserAbsences(json.userAbsences || []);
       setStats(json.stats || null);
     } catch {
       setError('Server nicht erreichbar.');
@@ -1435,23 +1438,38 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
                 <div className="flex flex-wrap gap-1.5">
                   {members.map((m) => {
                     const selected = assigneeIds.includes(m._id);
+                    const absOnDay = findAbsenceForUserOnDate(userAbsences, m._id, date);
+                    const blocked = Boolean(absOnDay) && !selected;
                     return (
                       <button
                         key={m._id}
                         type="button"
-                        disabled={!canManage}
+                        disabled={!canManage || blocked}
                         onClick={() =>
                           setAssigneeIds((prev) =>
                             prev.includes(m._id) ? prev.filter((id) => id !== m._id) : [...prev, m._id]
                           )
                         }
-                        className={`px-3 py-1.5 rounded-lg font-bold border transition ${
-                          selected
+                        title={
+                          absOnDay
+                            ? `Nicht verfuegbar (${USER_ABSENCE_REASON_LABELS[absOnDay.reason]} bis ${formatYmdShortDe(absOnDay.endDate)})`
+                            : m.displayName
+                        }
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold border transition ${
+                          blocked
+                            ? 'bg-rose-500/15 border-rose-500 text-rose-700 dark:text-rose-300 opacity-85 cursor-not-allowed'
+                            : selected
                             ? 'bg-[#1473e6] text-white border-[#1473e6]'
                             : 'bg-[#F5F5F5] dark:bg-[#2A2A2A] border-[#BDBDBD] dark:border-[#4A4A4A]'
                         }`}
                       >
-                        {m.displayName}
+                        {absOnDay && <XCircle className="h-3.5 w-3.5 text-rose-500 shrink-0" />}
+                        <span>{m.displayName}</span>
+                        {absOnDay && (
+                          <span className="text-[10px] font-extrabold">
+                            ({USER_ABSENCE_REASON_LABELS[absOnDay.reason]})
+                          </span>
+                        )}
                       </button>
                     );
                   })}

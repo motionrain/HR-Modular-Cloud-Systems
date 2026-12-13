@@ -10,8 +10,10 @@ import {
   Menu,
   X,
   ChevronDown,
+  UserMinus,
+  XCircle,
 } from 'lucide-react';
-import { ModuleId, PublicUser, SystemSummary } from '@/types';
+import { ModuleId, PublicUser, SystemSummary, UserAbsenceRecord } from '@/types';
 import { formatBytesClient, getInitials, getQuotaPercent } from '@/lib/format';
 import { DashboardView } from '@/components/DashboardView';
 import { FilesModule } from '@/components/modules/FilesModule';
@@ -27,6 +29,7 @@ import { ProfileModule } from '@/components/modules/ProfileModule';
 import { AdminModule } from '@/components/modules/AdminModule';
 import { PluginsModule } from '@/components/modules/PluginsModule';
 import { ManualModule } from '@/components/modules/ManualModule';
+import { UserAbsenceModal } from '@/components/pony/UserAbsenceModal';
 import {
   HRBrandLogo,
   IconDashboard,
@@ -72,6 +75,8 @@ export function CloudShell({
   const [homeTab, setHomeTab] = useState<'pony' | 'dashboard'>('pony');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [absenceModalOpen, setAbsenceModalOpen] = useState(false);
+  const [myActiveAbsence, setMyActiveAbsence] = useState<UserAbsenceRecord | null>(null);
   const [globalSearch, setGlobalSearch] = useState('');
 
   const isAdmin = user.role === 'admin';
@@ -94,6 +99,30 @@ export function CloudShell({
       document.removeEventListener('visibilitychange', ping);
     };
   }, []);
+  const loadMyAbsence = React.useCallback(async () => {
+    try {
+      const res = await fetch('/api/absences', { cache: 'no-store' });
+      if (!res.ok) return;
+      const json = await res.json();
+      const todayStr = json.today || new Date().toISOString().slice(0, 10);
+      const list: UserAbsenceRecord[] = json.absences || [];
+      const mine =
+        list.find(
+          (ab) => ab.userId === user._id && ab.startDate <= todayStr && ab.endDate >= todayStr
+        ) || null;
+      setMyActiveAbsence(mine);
+    } catch {
+      // ignore
+    }
+  }, [user._id]);
+
+  useEffect(() => {
+    void loadMyAbsence();
+    const handler = () => void loadMyAbsence();
+    window.addEventListener('hr-absences-changed', handler);
+    return () => window.removeEventListener('hr-absences-changed', handler);
+  }, [loadMyAbsence]);
+
   const quotaPct = getQuotaPercent(user.usedBytes, user.quotaBytes);
 
   const navItems: Array<{
@@ -205,6 +234,29 @@ export function CloudShell({
           </div>
 
           <button
+            type="button"
+            onClick={() => setAbsenceModalOpen(true)}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-bold border transition ${
+              myActiveAbsence
+                ? 'bg-rose-600 text-white border-rose-500 shadow-sm'
+                : 'border-[#A8A8A8] dark:border-[#4A4A4A] bg-[#DCDCDC] dark:bg-[#2D2D2D] hover:border-rose-500 hover:text-rose-600 dark:hover:text-rose-400 text-[#2B2B2B] dark:text-[#E5E5E5]'
+            }`}
+            title="Krankheit, Urlaub oder Abwesenheit melden"
+          >
+            {myActiveAbsence ? (
+              <>
+                <XCircle className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden sm:inline">Abwesend</span>
+              </>
+            ) : (
+              <>
+                <UserMinus className="h-3.5 w-3.5 text-rose-500 shrink-0" />
+                <span className="hidden sm:inline">Abwesend melden</span>
+              </>
+            )}
+          </button>
+
+          <button
             onClick={toggleTheme}
             className="p-1.5 rounded-md border border-[#A8A8A8] dark:border-[#444444] bg-[#DCDCDC] dark:bg-[#2D2D2D] hover:bg-[#EAEAEA] dark:hover:bg-[#3A3A3A] text-[#333333] dark:text-[#DCDCDC] transition"
             title={isDark ? 'Photoshop Light Gray' : 'Photoshop Dark Gray'}
@@ -254,6 +306,17 @@ export function CloudShell({
                       @{user.username} • {getRoleLabel(user.role)}
                     </div>
                   </div>
+
+                  <button
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      setAbsenceModalOpen(true);
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 flex items-center gap-2.5"
+                  >
+                    <UserMinus className="h-4 w-4 shrink-0" />
+                    Abwesend melden (Krank / Urlaub)
+                  </button>
 
                   <button
                     onClick={() => {
@@ -440,6 +503,14 @@ export function CloudShell({
           {activeModule === 'plugins' && <PluginsModule user={user} />}
         </main>
       </div>
+
+      {absenceModalOpen && (
+        <UserAbsenceModal
+          user={user}
+          onChanged={() => void loadMyAbsence()}
+          onClose={() => setAbsenceModalOpen(false)}
+        />
+      )}
     </div>
   );
 }

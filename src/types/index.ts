@@ -291,7 +291,9 @@ export type ActivityAction =
   | 'pony_updated'
   | 'pony_deleted'
   | 'pony_absence'
-  | 'pony_takeover';
+  | 'pony_takeover'
+  | 'absence_created'
+  | 'absence_deleted';
 
 export interface ActivityLogRecord {
   _id: string;
@@ -570,6 +572,27 @@ export interface PonyAssignmentRecord {
   replacementUserDisplayName?: string | null;
   replacementUsername?: string | null;
   replacedAt?: string | null;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/* ============================================================================
+   Globale Benutzer-Abwesenheiten (Krank / Urlaub / Sonstiges -> Sperre in Planung)
+   ============================================================================ */
+
+export type UserAbsenceReason = 'krankheit' | 'urlaub' | 'sonstiges';
+
+export interface UserAbsenceRecord {
+  _id: string;
+  userId: string;
+  userDisplayName: string;
+  username: string;
+  reason: UserAbsenceReason;
+  note: string;
+  startDate: string; // YYYY-MM-DD (inklusive)
+  endDate: string;   // YYYY-MM-DD (inklusive)
   createdBy: string;
   createdByName: string;
   createdAt: string;

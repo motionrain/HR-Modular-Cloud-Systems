@@ -1,11 +1,16 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Mail, Phone, MapPin, Globe, MessageSquare, Crown, RefreshCw, Search } from 'lucide-react';
-import { PublicUser, UserRole } from '@/types';
+import {
+  Mail, Phone, MapPin, Globe, MessageSquare, Crown, RefreshCw,
+  Search, XCircle, AlertTriangle, UserMinus, Trash2,
+} from 'lucide-react';
+import { PublicUser, UserAbsenceRecord, UserRole } from '@/types';
 import { formatRelativeLastSeen, getInitials, isUserOnline } from '@/lib/format';
-import { ROLE_META } from '@/lib/roles';
+import { canManagePonyPlan, ROLE_META } from '@/lib/roles';
+import { formatYmdShortDe, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
 import { IconTeam } from '@/components/icons/HRIcons';
+import { UserAbsenceModal } from '@/components/pony/UserAbsenceModal';
 
 interface TeamMember {
   _id: string;
@@ -22,6 +27,8 @@ interface TeamMember {
   statusMessage: string;
   lastSeenAt: string | null;
   isLoggedIn: boolean;
+  activeAbsence?: UserAbsenceRecord | null;
+  upcomingAbsences?: UserAbsenceRecord[];
 }
 
 export function TeamDirectoryModule({
@@ -33,10 +40,15 @@ export function TeamDirectoryModule({
   searchQuery: string;
   onOpenChat: () => void;
 }) {
+  const canManage = canManagePonyPlan(currentUser.role);
   const [members, setMembers] = useState<TeamMember[]>([]);
+  const [absences, setAbsences] = useState<UserAbsenceRecord[]>([]);
+  const [todayStr, setTodayStr] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [localFilter, setLocalFilter] = useState('');
+  const [onlyAbsent, setOnlyAbsent] = useState(false);
   const [startingDmId, setStartingDmId] = useState<string | null>(null);
+  const [absenceModalOpen, setAbsenceModalOpen] = useState(false);
 
   const loadMembers = useCallback(async () => {
     setLoading(true);
@@ -45,6 +57,8 @@ export function TeamDirectoryModule({
       if (res.ok) {
         const json = await res.json();
         setMembers(json.members || []);
+        setAbsences(json.absences || []);
+        setTodayStr(json.today || '');
       }
     } finally {
       setLoading(false);
@@ -53,6 +67,9 @@ export function TeamDirectoryModule({
 
   useEffect(() => {
     void loadMembers();
+    const handler = () => void loadMembers();
+    window.addEventListener('hr-absences-changed', handler);
+    return () => window.removeEventListener('hr-absences-changed', handler);
   }, [loadMembers]);
 
   const handleMessageMember = async (memberId: string) => {
@@ -69,8 +86,23 @@ export function TeamDirectoryModule({
     }
   };
 
+  const handleEndAbsence = async (ab: UserAbsenceRecord) => {
+    const res = await fetch(`/api/absences/${encodeURIComponent(ab._id)}`, {
+      method: 'DELETE',
+    });
+    if (res.ok) {
+      await loadMembers();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('hr-absences-changed'));
+      }
+    }
+  };
+
   const q = (localFilter || searchQuery).trim().toLowerCase();
   const filtered = members.filter((m) => {
+    if (onlyAbsent && !m.activeAbsence && !(m.upcomingAbsences && m.upcomingAbsences.length > 0)) {
+      return false;
+    }
     if (!q) return true;
     return (
       m.displayName.toLowerCase().includes(q) ||
@@ -83,9 +115,11 @@ export function TeamDirectoryModule({
   const onlineCount = members.filter((m) =>
     isUserOnline(m.lastSeenAt, m.status, m.isLoggedIn)
   ).length;
+  const absentNowCount = members.filter((m) => Boolean(m.activeAbsence)).length;
 
   return (
     <div className="w-full space-y-4">
+      {/* Kopfleiste */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#E6E6E6] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] rounded-xl p-4 shadow-sm">
         <div className="flex items-center gap-3">
           <div className="h-10 w-10 rounded-lg bg-[#2E3238] text-white flex items-center justify-center shrink-0">
@@ -94,12 +128,39 @@ export function TeamDirectoryModule({
           <div>
             <h1 className="text-lg font-bold text-[#1E1E1E] dark:text-[#F2F2F2]">Benutzer-Uebersicht</h1>
             <p className="text-xs text-[#5A5A5A] dark:text-[#A3A3A3]">
-              {members.length} freigegebene Mitglieder • {onlineCount} gerade online
+              {members.length} Mitglieder • {onlineCount} gerade online
+              {absentNowCount > 0 && (
+                <span className="text-rose-500 font-bold">
+                  {' '}• {absentNowCount} aktuell abwesend (nicht verfuegbar)
+                </span>
+              )}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setOnlyAbsent((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold border transition ${
+              onlyAbsent
+                ? 'bg-rose-600 text-white border-rose-600'
+                : 'bg-[#F2F2F2] dark:bg-[#3B3B3B] border-[#B0B0B0] dark:border-[#505050]'
+            }`}
+          >
+            <XCircle className="h-3.5 w-3.5 text-rose-500" />
+            <span>Abwesend ({absences.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAbsenceModalOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white px-3 py-1.5 text-xs font-bold shadow-sm"
+          >
+            <UserMinus className="h-3.5 w-3.5" />
+            <span>Abwesend melden</span>
+          </button>
+
           <div className="relative">
             <Search className="h-3.5 w-3.5 text-[#666666] absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
@@ -119,20 +180,74 @@ export function TeamDirectoryModule({
         </div>
       </div>
 
+      {/* Uebersicht der abwesenden Mitglieder */}
+      {absences.length > 0 && (
+        <div className="rounded-xl bg-rose-50 dark:bg-rose-950/40 border-2 border-rose-500/70 p-3.5 space-y-2 shadow-sm">
+          <div className="text-xs font-extrabold text-rose-800 dark:text-rose-200 flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 text-rose-500 shrink-0" />
+            <span>
+              Abwesende Mitglieder ({absences.length}) — im angegebenen Zeitraum nicht fuer die Einplanung verfuegbar:
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {absences.map((ab) => {
+              const isCurrent = todayStr ? ab.startDate <= todayStr && ab.endDate >= todayStr : true;
+              const canRemove = canManage || ab.userId === currentUser._id;
+              return (
+                <div
+                  key={ab._id}
+                  className="rounded-lg bg-white dark:bg-[#23262B] border border-rose-400 dark:border-rose-700 px-3 py-1.5 flex items-center gap-2.5 text-xs shadow-sm"
+                >
+                  <XCircle className="h-4 w-4 text-rose-500 shrink-0" />
+                  <div>
+                    <span className="font-bold">{ab.userDisplayName}</span>{' '}
+                    <span className="text-[10px] font-extrabold px-1.5 py-0.2 rounded bg-rose-600 text-white">
+                      {USER_ABSENCE_REASON_LABELS[ab.reason]}
+                    </span>{' '}
+                    <span className="text-[11px] opacity-80">
+                      ({formatYmdShortDe(ab.startDate)} – {formatYmdShortDe(ab.endDate)})
+                      {isCurrent ? ' • Aktuell' : ''}
+                    </span>
+                  </div>
+                  {canRemove && (
+                    <button
+                      type="button"
+                      onClick={() => void handleEndAbsence(ab)}
+                      className="p-1 rounded text-rose-500 hover:bg-rose-500/15"
+                      title="Abwesenheit aufheben"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {loading ? (
         <div className="p-12 text-center text-xs text-[#555555]">Lade Mitglieder...</div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3.5">
           {filtered.map((member) => {
+            const abs = member.activeAbsence || null;
+            const isUnavailable = Boolean(abs);
             const online = isUserOnline(member.lastSeenAt, member.status, member.isLoggedIn);
-            const dotCls = online
+
+            const dotCls = isUnavailable
+              ? 'bg-rose-600'
+              : online
               ? member.status === 'away'
                 ? 'bg-amber-400'
                 : member.status === 'dnd'
                 ? 'bg-rose-500'
                 : 'bg-emerald-500'
               : 'bg-neutral-500';
-            const presenceText = online
+
+            const presenceText = isUnavailable && abs
+              ? `Nicht verfuegbar • ${USER_ABSENCE_REASON_LABELS[abs.reason]} bis ${formatYmdShortDe(abs.endDate)}`
+              : online
               ? member.status === 'away'
                 ? 'Abwesend'
                 : member.status === 'dnd'
@@ -141,15 +256,35 @@ export function TeamDirectoryModule({
               : member.lastSeenAt
               ? `Offline • Zuletzt ${formatRelativeLastSeen(member.lastSeenAt)}`
               : 'Offline • Noch nie angemeldet';
+
             const roleMeta = ROLE_META[member.role] || ROLE_META.user;
             const isSelf = member._id === currentUser._id;
 
             return (
               <div
                 key={member._id}
-                className="rounded-xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] p-4 shadow-sm flex flex-col justify-between gap-3"
+                className={`rounded-xl p-4 shadow-sm flex flex-col justify-between gap-3 transition ${
+                  isUnavailable
+                    ? 'bg-rose-500/10 dark:bg-rose-950/35 border-2 border-rose-500'
+                    : 'bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A]'
+                }`}
               >
                 <div className="space-y-3">
+                  {/* Roter Nicht-Verfuegbar-Banner mit X-Icon */}
+                  {isUnavailable && abs && (
+                    <div className="rounded-lg bg-rose-600 text-white px-2.5 py-1.5 text-[11px] font-extrabold flex items-center justify-between gap-1.5 shadow-sm">
+                      <span className="flex items-center gap-1.5 truncate">
+                        <XCircle className="h-4 w-4 shrink-0" />
+                        <span>
+                          Nicht verfuegbar ({USER_ABSENCE_REASON_LABELS[abs.reason]})
+                        </span>
+                      </span>
+                      <span className="text-[10px] font-bold shrink-0">
+                        bis {formatYmdShortDe(abs.endDate)}
+                      </span>
+                    </div>
+                  )}
+
                   <div className="flex items-start gap-3">
                     <div className="relative shrink-0">
                       {member.avatarUrl ? (
@@ -157,10 +292,16 @@ export function TeamDirectoryModule({
                         <img
                           src={member.avatarUrl}
                           alt={member.displayName}
-                          className="h-12 w-12 rounded-lg object-cover border border-[#9E9E9E]"
+                          className={`h-12 w-12 rounded-lg object-cover border ${
+                            isUnavailable ? 'border-rose-500 opacity-85' : 'border-[#9E9E9E]'
+                          }`}
                         />
                       ) : (
-                        <div className="h-12 w-12 rounded-lg bg-[#2E3238] text-white text-sm font-bold flex items-center justify-center">
+                        <div
+                          className={`h-12 w-12 rounded-lg text-white text-sm font-bold flex items-center justify-center ${
+                            isUnavailable ? 'bg-rose-700' : 'bg-[#2E3238]'
+                          }`}
+                        >
                           {getInitials(member.displayName)}
                         </div>
                       )}
@@ -170,8 +311,16 @@ export function TeamDirectoryModule({
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <h3 className="font-bold text-sm truncate">{member.displayName}</h3>
-                        <span className={`inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded ${roleMeta.badgeClass}`}>
+                        <h3
+                          className={`font-bold text-sm truncate ${
+                            isUnavailable ? 'text-rose-700 dark:text-rose-300' : ''
+                          }`}
+                        >
+                          {member.displayName}
+                        </h3>
+                        <span
+                          className={`inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded ${roleMeta.badgeClass}`}
+                        >
                           {member.role === 'admin' && <Crown className="h-2.5 w-2.5" />}
                           {roleMeta.label}
                         </span>
@@ -180,13 +329,22 @@ export function TeamDirectoryModule({
                         @{member.username}
                       </div>
                       <div
-                        className={`text-[11px] font-medium mt-0.5 ${
-                          online ? 'text-emerald-600 dark:text-emerald-400' : 'text-[#666666] dark:text-[#9A9A9A]'
+                        className={`text-[11px] font-semibold mt-0.5 ${
+                          isUnavailable
+                            ? 'text-rose-600 dark:text-rose-300'
+                            : online
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-[#666666] dark:text-[#9A9A9A]'
                         }`}
                       >
                         {presenceText}
                       </div>
-                      {member.statusMessage && (
+                      {abs?.note && (
+                        <div className="mt-1 text-[11px] text-rose-600 dark:text-rose-300 font-medium truncate">
+                          „{abs.note}“
+                        </div>
+                      )}
+                      {!abs && member.statusMessage && (
                         <div className="mt-1 text-[11px] text-[#1473e6] dark:text-[#60A5FA] font-medium truncate">
                           „{member.statusMessage}“
                         </div>
@@ -244,6 +402,14 @@ export function TeamDirectoryModule({
             );
           })}
         </div>
+      )}
+
+      {absenceModalOpen && (
+        <UserAbsenceModal
+          user={currentUser}
+          onChanged={() => void loadMembers()}
+          onClose={() => setAbsenceModalOpen(false)}
+        />
       )}
     </div>
   );

@@ -25,6 +25,7 @@ import {
   FinanceEntryRecord,
   PonyHorseRecord,
   PonyAssignmentRecord,
+  UserAbsenceRecord,
 } from '@/types';
 
 const MONGODB_URI =
@@ -90,6 +91,7 @@ export async function getCollections() {
     financeEntries: db.collection<FinanceEntryRecord>('finance_entries'),
     ponyHorses: db.collection<PonyHorseRecord>('pony_horses'),
     ponyAssignments: db.collection<PonyAssignmentRecord>('pony_assignments'),
+    userAbsences: db.collection<UserAbsenceRecord>('user_absences'),
   };
 }
 
@@ -114,6 +116,7 @@ async function initializeDatabase(db: Db) {
   const financeEntries = db.collection<FinanceEntryRecord>('finance_entries');
   const ponyHorses = db.collection<PonyHorseRecord>('pony_horses');
   const ponyAssignments = db.collection<PonyAssignmentRecord>('pony_assignments');
+  const userAbsences = db.collection<UserAbsenceRecord>('user_absences');
 
   await Promise.all([
     users.createIndex({ username: 1 }, { unique: true }),
@@ -146,6 +149,8 @@ async function initializeDatabase(db: Db) {
     ponyAssignments.createIndex({ seriesId: 1 }),
     ponyAssignments.createIndex({ userId: 1, date: 1 }),
     ponyAssignments.createIndex({ isAbsent: 1, date: 1 }),
+    userAbsences.createIndex({ userId: 1, startDate: 1, endDate: 1 }),
+    userAbsences.createIndex({ endDate: -1, startDate: 1 }),
   ]);
 
   let adminId = '';

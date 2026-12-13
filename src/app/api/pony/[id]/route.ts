@@ -5,7 +5,7 @@ import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { canManagePonyPlan } from '@/lib/roles';
 import { recordActivity } from '@/lib/activity';
-import { PONY_ABSENCE_LABELS } from '@/lib/pony';
+import { formatYmdShortDe, PONY_ABSENCE_LABELS, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
 
 export const dynamic = 'force-dynamic';
 
@@ -41,7 +41,7 @@ export async function PATCH(
       return NextResponse.json({ error: 'Ungueltige Aenderungsdaten' }, { status: 400 });
     }
 
-    const { ponyAssignments, ponyHorses, users, channels, messages } = await getCollections();
+    const { ponyAssignments, ponyHorses, users, userAbsences, channels, messages } = await getCollections();
     const existing = await ponyAssignments.findOne({ _id: id });
     if (!existing) {
       return NextResponse.json({ error: 'Eintrag nicht gefunden' }, { status: 404 });
@@ -64,6 +64,20 @@ export async function PATCH(
 
       const nextHorseId = d.horseId || existing.horseId;
       const nextDate = d.date || existing.date;
+      const conflictAbs = await userAbsences.findOne({
+        userId: existing.userId,
+        startDate: { $lte: nextDate },
+        endDate: { $gte: nextDate },
+      });
+      if (conflictAbs) {
+        return NextResponse.json(
+          {
+            error: `${existing.userDisplayName} ist vom ${formatYmdShortDe(conflictAbs.startDate)} bis ${formatYmdShortDe(conflictAbs.endDate)} (${USER_ABSENCE_REASON_LABELS[conflictAbs.reason]}) abwesend und an diesem Tag nicht verfuegbar.`,
+          },
+          { status: 409 }
+        );
+      }
+
       const horse = await ponyHorses.findOne({ _id: nextHorseId });
       if (!horse) {
         return NextResponse.json({ error: 'Ziel-Pferd nicht gefunden.' }, { status: 404 });
@@ -193,6 +207,19 @@ export async function PATCH(
 
     // 4. Vertretung uebernehmen (jeder angemeldete Benutzer kann einspringen!)
     if (d.action === 'takeover') {
+      const selfAbs = await userAbsences.findOne({
+        userId: user._id,
+        startDate: { $lte: existing.date },
+        endDate: { $gte: existing.date },
+      });
+      if (selfAbs) {
+        return NextResponse.json(
+          {
+            error: `Du bist selbst vom ${formatYmdShortDe(selfAbs.startDate)} bis ${formatYmdShortDe(selfAbs.endDate)} (${USER_ABSENCE_REASON_LABELS[selfAbs.reason]}) abwesend gemeldet.`,
+          },
+          { status: 409 }
+        );
+      }
       await ponyAssignments.updateOne(
         { _id: id },
         {

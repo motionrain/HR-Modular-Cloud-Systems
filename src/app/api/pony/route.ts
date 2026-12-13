@@ -8,6 +8,8 @@ import { recordActivity } from '@/lib/activity';
 import {
   buildDefaultPonyHorses,
   expandPonyAssignmentDates,
+  formatYmdShortDe,
+  USER_ABSENCE_REASON_LABELS,
 } from '@/lib/pony';
 import { formatDateYmd } from '@/lib/shifts';
 import { PonyAssignmentRecord, PonyHorseRecord } from '@/types';
@@ -49,7 +51,7 @@ export async function GET(req: NextRequest) {
     const to = searchParams.get('to');
 
     const horses = await getOrSeedHorses();
-    const { ponyAssignments, users } = await getCollections();
+    const { ponyAssignments, users, userAbsences } = await getCollections();
 
     const rangeFilter: Record<string, unknown> = {};
     if (from || to) {
@@ -61,7 +63,7 @@ export async function GET(req: NextRequest) {
 
     const todayStr = formatDateYmd(new Date());
 
-    const [assignments, openAbsences, activeUsers] = await Promise.all([
+    const [assignments, openAbsences, activeUsers, userAbsenceList] = await Promise.all([
       ponyAssignments.find(rangeFilter).sort({ date: 1, createdAt: 1 }).limit(4000).toArray(),
       ponyAssignments
         .find({
@@ -73,6 +75,7 @@ export async function GET(req: NextRequest) {
         .limit(100)
         .toArray(),
       users.find({ active: true }).toArray(),
+      userAbsences.find({ endDate: { $gte: todayStr } }).sort({ startDate: 1 }).toArray(),
     ]);
 
     activeUsers.sort((a, b) => {
@@ -89,6 +92,7 @@ export async function GET(req: NextRequest) {
         horses,
         assignments,
         openAbsences,
+        userAbsences: userAbsenceList,
         canManage: canManagePonyPlan(user.role),
         members: activeUsers.map((u) => ({
           _id: u._id,
@@ -135,7 +139,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { ponyHorses, ponyAssignments, users } = await getCollections();
+    const { ponyHorses, ponyAssignments, users, userAbsences } = await getCollections();
     const [horse, targetUser] = await Promise.all([
       ponyHorses.findOne({ _id: d.horseId }),
       users.findOne({ _id: targetUserId, active: true }),
@@ -156,16 +160,47 @@ export async function POST(req: NextRequest) {
       endDate: d.endDate,
     });
 
+    // Pruefen, ob der Benutzer in dem angegebenen Zeitraum abwesend / krank gemeldet ist
+    const minDate = dates[0];
+    const maxDate = dates[dates.length - 1];
+    const blockingAbsences = await userAbsences
+      .find({
+        userId: targetUser._id,
+        startDate: { $lte: maxDate },
+        endDate: { $gte: minDate },
+      })
+      .toArray();
+
+    const blockedDates = new Set<string>();
+    for (const dt of dates) {
+      if (blockingAbsences.some((ab) => ab.startDate <= dt && ab.endDate >= dt)) {
+        blockedDates.add(dt);
+      }
+    }
+
+    if (blockedDates.size === dates.length) {
+      const ab = blockingAbsences[0];
+      const reasonTxt = USER_ABSENCE_REASON_LABELS[ab.reason] || 'Abwesend';
+      return NextResponse.json(
+        {
+          error: `${targetUser.profile.displayName || targetUser.username} ist vom ${formatYmdShortDe(ab.startDate)} bis ${formatYmdShortDe(ab.endDate)} (${reasonTxt}) abwesend und fuer die Einplanung nicht verfuegbar.`,
+        },
+        { status: 409 }
+      );
+    }
+
+    const allowedDates = dates.filter((dt) => !blockedDates.has(dt));
+
     const existingSame = await ponyAssignments
       .find({
         horseId: horse._id,
         userId: targetUser._id,
-        date: { $in: dates },
+        date: { $in: allowedDates },
       })
       .toArray();
     const existingDates = new Set(existingSame.map((x) => x.date));
 
-    const newDates = dates.filter((dt) => !existingDates.has(dt));
+    const newDates = allowedDates.filter((dt) => !existingDates.has(dt));
     if (newDates.length === 0) {
       return NextResponse.json(
         { error: 'Fuer diesen Tag / Zeitraum bist du bei diesem Pony bereits eingetragen.' },

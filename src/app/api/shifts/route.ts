@@ -103,7 +103,7 @@ export async function GET(req: NextRequest) {
     const statsFrom = searchParams.get('statsFrom');
     const statsTo = searchParams.get('statsTo');
 
-    const { shifts, users } = await getCollections();
+    const { shifts, users, userAbsences } = await getCollections();
 
     const rangeFilter: Record<string, unknown> = {};
     if (from || to) {
@@ -121,11 +121,12 @@ export async function GET(req: NextRequest) {
       statsFilter.date = dateCond;
     }
 
-    const [shiftList, statsShifts, activeUsers, categories] = await Promise.all([
+    const [shiftList, statsShifts, activeUsers, categories, activeUserAbsences] = await Promise.all([
       shifts.find(rangeFilter).sort({ date: 1, startTime: 1 }).limit(3000).toArray(),
       shifts.find(statsFilter).sort({ date: 1, startTime: 1 }).limit(8000).toArray(),
       users.find({ active: true }).toArray(),
       getOrSeedCategories(),
+      userAbsences.find({ endDate: { $gte: formatDateYmd(new Date()) } }).sort({ startDate: 1 }).toArray(),
     ]);
 
     activeUsers.sort((a, b) => {
@@ -455,6 +456,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(
       {
         shifts: shiftList.map(enrichShift),
+        userAbsences: activeUserAbsences,
         categories,
         canManage: canManageShifts(user.role),
         members: activeUsers.map((u) => ({

@@ -149,3 +149,30 @@ export function buildDefaultPonyHorses(): PonyHorseRecord[] {
     updatedAt: now,
   }));
 }
+
+import { UserAbsenceReason, UserAbsenceRecord } from '@/types';
+
+export const USER_ABSENCE_REASON_LABELS: Record<UserAbsenceReason, string> = {
+  krankheit: 'Krank',
+  urlaub: 'Urlaub',
+  sonstiges: 'Sonstiges',
+};
+
+export function findAbsenceForUserOnDate(
+  absences: UserAbsenceRecord[],
+  userId: string,
+  ymd: string
+): UserAbsenceRecord | null {
+  for (const ab of absences) {
+    if (ab.userId === userId && ab.startDate <= ymd && ab.endDate >= ymd) {
+      return ab;
+    }
+  }
+  return null;
+}
+
+export function formatYmdShortDe(ymd: string): string {
+  if (!ymd || ymd.length < 10) return ymd;
+  const d = parseYmd(ymd);
+  return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
