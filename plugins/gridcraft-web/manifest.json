@@ -1,0 +1,24 @@
+{
+  "id": "gridcraft-web",
+  "name": "GridCraft (Rust WebAssembly Tabellenkalkulation)",
+  "version": "0.20.0",
+  "description": "Hochleistungs-Tabellenkalkulation (MIT / Apache-2.0) komplett im Browser per WebAssembly (WebGPU/WebGL2) mit 500+ Formeln, Pivot-Tabellen, Diagrammen & PDF-Export \u2013 ohne Docker-Serverlast.",
+  "author": "ArtCraft / HR Modular Cloud Bridge",
+  "runtime": "nextjs",
+  "enabled": true,
+  "icon": "FileSpreadsheet",
+  "capabilities": [
+    "Same-Origin Host Bridge (?host=parent)",
+    "XLSX, XLSM, XLS, XLSB, ODS, CSV, TSV",
+    "500+ Formeln, Pivot-Tabellen & 17 Diagrammtypen",
+    "PDF- & CSV-Export direkt in die Cloud"
+  ],
+  "supportedMimeTypes": [
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.ms-excel.sheet.macroEnabled.12",
+    "application/vnd.ms-excel",
+    "application/vnd.oasis.opendocument.spreadsheet",
+    "text/csv",
+    "text/tab-separated-values"
+  ]
+}

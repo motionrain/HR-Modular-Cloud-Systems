@@ -1,0 +1,19 @@
+{
+  "id": "java-enterprise-bridge",
+  "name": "Java Enterprise Bridge",
+  "version": "1.0.0",
+  "description": "Reiner Java-Microservice (JDK 11+ ohne Maven/Spring-Ballast) fuer SHA-512-Integritaetspruefung, Compliance-Stempel und Anbindung eigener Java-Bibliotheken.",
+  "author": "HR Modular Cloud Core",
+  "runtime": "java",
+  "enabled": true,
+  "icon": "Shield",
+  "serviceUrlEnv": "JAVA_PLUGIN_URL",
+  "defaultServiceUrl": "http://127.0.0.1:8102",
+  "healthEndpoint": "/health",
+  "capabilities": [
+    "SHA-256 & SHA-512 Integritaets-Audit",
+    "JVM Runtime Telemetrie",
+    "Direktstart via java PluginServer.java",
+    "Bridge fuer Enterprise-Java-Module"
+  ]
+}

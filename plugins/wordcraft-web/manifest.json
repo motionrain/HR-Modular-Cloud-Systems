@@ -1,0 +1,25 @@
+{
+  "id": "wordcraft-web",
+  "name": "WordCraft (Rust WebAssembly Textprozessor)",
+  "version": "0.21.0",
+  "description": "Schneller Open-Source-Textprozessor (MIT / Apache-2.0) komplett im Browser per WebAssembly (WebGPU/WebGL2). Oeffnet & speichert .docx, .odt, .rtf, .md, .txt und exportiert PDF/PNG direkt in deine Cloud \u2013 ohne Docker-Serverlast.",
+  "author": "ArtCraft / HR Modular Cloud Bridge",
+  "runtime": "nextjs",
+  "enabled": true,
+  "icon": "FileText",
+  "capabilities": [
+    "Same-Origin Host Bridge (?host=parent)",
+    "DOCX, ODT, RTF, MD, HTML, LaTeX, TXT",
+    "Direkter PDF- & PNG-Export in die Cloud",
+    "Kein Docker / kein Backend-RAM noetig"
+  ],
+  "supportedMimeTypes": [
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/msword",
+    "application/vnd.oasis.opendocument.text",
+    "application/rtf",
+    "text/markdown",
+    "text/plain",
+    "text/html"
+  ]
+}

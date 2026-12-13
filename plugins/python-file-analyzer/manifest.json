@@ -1,0 +1,19 @@
+{
+  "id": "python-file-analyzer",
+  "name": "Python File Analyzer",
+  "version": "1.0.0",
+  "description": "Schlanker Python-3-Microservice (ohne externe Abhaengigkeiten) fuer Datei-Fingerprints (SHA-256/MD5), Magic-Byte-Erkennung und Text-/Statistik-Analysen.",
+  "author": "HR Modular Cloud Core",
+  "runtime": "python",
+  "enabled": true,
+  "icon": "Cpu",
+  "serviceUrlEnv": "PYTHON_PLUGIN_URL",
+  "defaultServiceUrl": "http://127.0.0.1:8101",
+  "healthEndpoint": "/health",
+  "capabilities": [
+    "SHA-256 & MD5 Checksummen",
+    "Magic-Byte Signaturpruefung",
+    "Zeilen- & Wortzaehlung",
+    "Erweiterbar fuer KI / OCR / PDF"
+  ]
+}

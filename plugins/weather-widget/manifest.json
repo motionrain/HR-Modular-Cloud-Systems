@@ -1,0 +1,16 @@
+{
+  "id": "weather-widget",
+  "name": "Wetter-Vorschau Widget (Startseite)",
+  "version": "1.0.0",
+  "description": "Zeigt aktuelles Wetter sowie eine 7-Tage-Vorhersage (Temperatur, Regenwahrscheinlichkeit, Wind) direkt auf der Startseite ueber Open-Meteo (ohne API-Key).",
+  "author": "HR Modular Cloud Core",
+  "runtime": "nextjs",
+  "enabled": true,
+  "icon": "CloudSun",
+  "capabilities": [
+    "Aktuelles Wetter & gefuehlte Temperatur",
+    "7-Tage-Vorhersage auf der Startseite",
+    "Freie Ortswahl (Standard: Profil-Standort / Rheinfelden)",
+    "DSGVO-freundlich ohne API-Key (Open-Meteo)"
+  ]
+}

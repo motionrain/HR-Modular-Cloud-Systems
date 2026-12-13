@@ -1,0 +1,19 @@
+{
+  "id": "deckcraft-web",
+  "name": "DeckCraft (Rust WebAssembly Praesentationen)",
+  "version": "0.20.0",
+  "description": "Schnelle Open-Source-Praesentations-App (MIT / Apache-2.0) komplett im Browser per WebAssembly (WebGPU/WebGL2). Oeffnet & speichert .pptx-Folien mit Master-Layouts, Uebergaengen & PDF-Export.",
+  "author": "ArtCraft / HR Modular Cloud Bridge",
+  "runtime": "nextjs",
+  "enabled": true,
+  "icon": "Presentation",
+  "capabilities": [
+    "Same-Origin Host Bridge (?host=parent)",
+    "PowerPoint (.pptx) lesen & speichern",
+    "150+ Vektorformen, Uebergaenge & Referentenansicht",
+    "Vektor-PDF- & Folien-PNG-Export in die Cloud"
+  ],
+  "supportedMimeTypes": [
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "id": "hr-core-telemetry",
+  "name": "HR Core TypeScript Modul-Vorlage",
+  "version": "1.0.0",
+  "description": "Referenz-Manifest fuer native Next.js/TypeScript-Erweiterungen, die direkt im Hauptprozess ohne separaten Microservice laufen.",
+  "author": "HR Modular Cloud Core",
+  "runtime": "nextjs",
+  "enabled": true,
+  "icon": "Code2",
+  "capabilities": [
+    "Zero-Latency Next.js Integration",
+    "Direkter MongoDB-Zugriff",
+    "Vorlage fuer eigene UI- & API-Plugins"
+  ]
+}
