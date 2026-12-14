@@ -2,9 +2,10 @@
 
 import React, { useState } from 'react';
 import {
-  ArrowDown, ArrowUp, CheckCircle2, Edit3, Plus, Trash2, X,
+  ArrowDown, ArrowUp, CheckCircle2, Edit3, Lock, Plus, Trash2, X,
 } from 'lucide-react';
 import { PonyHorseRecord } from '@/types';
+import { isFooterHorse } from '@/lib/pony';
 import { COLOR_SWATCH_PRESETS } from '@/lib/shifts';
 
 interface Props {
@@ -16,10 +17,13 @@ interface Props {
 export function PonyHorsesModal({ horses, onChanged, onClose }: Props) {
   const [editId, setEditId] = useState<string | null>(null);
   const [name, setName] = useState('');
-  const [subtitle, setSubtitle] = useState('Misten & Bewegen');
+  const [subtitle, setSubtitle] = useState('');
   const [colorHex, setColorHex] = useState('#1473e6');
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const regularHorses = horses.filter((h) => !isFooterHorse(h));
+  const footerHorses = horses.filter((h) => isFooterHorse(h));
 
   const startEdit = (h: PonyHorseRecord) => {
     setEditId(h._id);
@@ -32,7 +36,7 @@ export function PonyHorsesModal({ horses, onChanged, onClose }: Props) {
   const resetForm = () => {
     setEditId(null);
     setName('');
-    setSubtitle('Misten & Bewegen');
+    setSubtitle('');
     setColorHex('#1473e6');
   };
 
@@ -60,8 +64,8 @@ export function PonyHorsesModal({ horses, onChanged, onClose }: Props) {
       setMsg({
         ok: true,
         text: editId
-          ? `Pferd / Zeile „${name.trim()}“ umbenannt & gespeichert.`
-          : `Neues Pferd / Zeile „${name.trim()}“ hinzugefuegt.`,
+          ? `Pferd / Zeile „${name.trim()}“ aktualisiert.`
+          : `Neues Pferd „${name.trim()}“ über der Fütterung hinzugefügt.`,
       });
       resetForm();
       await onChanged();
@@ -74,8 +78,8 @@ export function PonyHorsesModal({ horses, onChanged, onClose }: Props) {
 
   const handleMoveOrder = async (index: number, dir: -1 | 1) => {
     const targetIdx = index + dir;
-    if (targetIdx < 0 || targetIdx >= horses.length) return;
-    const copy = [...horses];
+    if (targetIdx < 0 || targetIdx >= regularHorses.length) return;
+    const copy = [...regularHorses];
     const [item] = copy.splice(index, 1);
     copy.splice(targetIdx, 0, item);
 
@@ -88,9 +92,10 @@ export function PonyHorsesModal({ horses, onChanged, onClose }: Props) {
   };
 
   const handleDelete = async (h: PonyHorseRecord) => {
+    if (isFooterHorse(h)) return;
     if (
       !window.confirm(
-        `„${h.name}“ wirklich aus dem Einteilungsplan entfernen? Alle Eintraege in dieser Zeile werden ebenfalls geloescht.`
+        `„${h.name}“ wirklich aus dem Einteilungsplan entfernen? Alle Einträge in dieser Zeile werden ebenfalls gelöscht.`
       )
     ) {
       return;
@@ -110,9 +115,9 @@ export function PonyHorsesModal({ horses, onChanged, onClose }: Props) {
       <div className="w-full max-w-2xl max-h-[90vh] rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#A8A8A8] dark:border-[#4A4A4A] shadow-2xl flex flex-col overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#DFDFDF] dark:bg-[#262626] border-b border-[#BDBDBD] dark:border-[#444444]">
           <div>
-            <h3 className="font-bold text-sm">Pferde / Ponys &amp; Zeilen verwalten</h3>
+            <h3 className="font-bold text-sm">Pferde / Ponys verwalten</h3>
             <p className="text-[11px] text-[#666666] dark:text-[#969696]">
-              Namen umbenennen, Reihenfolge aendern oder neue Pferde / Zusatzzeilen (z. B. Fuettern) hinzufuegen
+              Neue Pferde werden immer über der festen Fußzeile „Fütterung“ eingefügt
             </p>
           </div>
           <button
@@ -138,12 +143,12 @@ export function PonyHorsesModal({ horses, onChanged, onClose }: Props) {
             </div>
           )}
 
-          {/* Bestehende Zeilen */}
+          {/* Regulaere Pferde / Ponys */}
           <div className="space-y-2">
             <div className="font-bold uppercase tracking-wider text-[10px] text-[#555555] dark:text-[#A3A3A3]">
-              Aktuelle Zeilen im Einteilungsplan ({horses.length})
+              Pferde / Ponys ({regularHorses.length})
             </div>
-            {horses.map((h, idx) => (
+            {regularHorses.map((h, idx) => (
               <div
                 key={h._id}
                 className="rounded-xl bg-[#E2E2E2] dark:bg-[#282828] border border-[#C0C0C0] dark:border-[#444444] px-3.5 py-2.5 flex items-center justify-between gap-2"
@@ -175,7 +180,7 @@ export function PonyHorsesModal({ horses, onChanged, onClose }: Props) {
                   </button>
                   <button
                     type="button"
-                    disabled={idx === horses.length - 1}
+                    disabled={idx === regularHorses.length - 1}
                     onClick={() => void handleMoveOrder(idx, 1)}
                     className="p-1.5 rounded border border-[#B0B0B0] dark:border-[#4E4E4E] disabled:opacity-30"
                     title="Nach unten"
@@ -202,14 +207,54 @@ export function PonyHorsesModal({ horses, onChanged, onClose }: Props) {
             ))}
           </div>
 
-          {/* Formular: Neues Pferd hinzufuegen oder ausgewaehltes Pferd umbenennen */}
+          {/* Feste Fusszeile Fuetterung */}
+          {footerHorses.length > 0 && (
+            <div className="space-y-2">
+              <div className="font-bold uppercase tracking-wider text-[10px] text-amber-700 dark:text-amber-300">
+                Feste Fußzeile (bleibt immer ganz unten)
+              </div>
+              {footerHorses.map((fh) => (
+                <div
+                  key={fh._id}
+                  className="rounded-xl bg-amber-500/10 border border-amber-500/40 px-3.5 py-2.5 flex items-center justify-between gap-2"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className="h-4 w-4 rounded-full shrink-0"
+                      style={{ backgroundColor: fh.colorHex }}
+                    />
+                    <div className="min-w-0">
+                      <div className="font-extrabold text-sm flex items-center gap-1.5">
+                        <span>{fh.name}</span>
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-300">
+                          <Lock className="h-2.5 w-2.5" /> Immer ganz unten
+                        </span>
+                      </div>
+                      {fh.subtitle && (
+                        <div className="text-[11px] opacity-75 truncate">{fh.subtitle}</div>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => startEdit(fh)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-500/50 hover:border-amber-500 px-2.5 py-1.5 font-semibold shrink-0"
+                  >
+                    <Edit3 className="h-3 w-3" /> Anpassen
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Formular: Neues Pferd hinzufuegen oder bearbeiten */}
           <form
             onSubmit={handleSave}
             className="rounded-xl bg-[#E4E4E4] dark:bg-[#262626] border border-[#C0C0C0] dark:border-[#444444] p-4 space-y-3"
           >
             <div className="flex items-center justify-between">
               <div className="font-bold text-sm">
-                {editId ? 'Pferd / Zeile bearbeiten' : 'Neues Pferd / Pony oder Zusatzzeile hinzufuegen'}
+                {editId ? 'Zeile bearbeiten' : 'Neues Pferd / Pony hinzufügen'}
               </div>
               {editId && (
                 <button
@@ -224,21 +269,21 @@ export function PonyHorsesModal({ horses, onChanged, onClose }: Props) {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block font-semibold mb-1">Name (z. B. Lotti, Gusti, Fuettern) *</label>
+                <label className="block font-semibold mb-1">Name *</label>
                 <input
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Name des Pferdes / Ponys..."
+                  placeholder="z. B. Lotti, Gusti, Max..."
                   className="w-full rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#1E1E1E] px-3 py-1.5 text-sm font-semibold"
                 />
               </div>
               <div>
-                <label className="block font-semibold mb-1">Hinweis / Box / Aufgabe</label>
+                <label className="block font-semibold mb-1">Kurzer Hinweis (optional)</label>
                 <input
                   value={subtitle}
                   onChange={(e) => setSubtitle(e.target.value)}
-                  placeholder="z. B. Misten & Bewegen"
+                  placeholder="z. B. Box 3 / Spezialfutter"
                   className="w-full rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#1E1E1E] px-3 py-1.5 text-sm"
                 />
               </div>
@@ -266,7 +311,7 @@ export function PonyHorsesModal({ horses, onChanged, onClose }: Props) {
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#1473e6] hover:bg-[#0d66d0] disabled:opacity-50 text-white font-bold px-4 py-2"
               >
                 <Plus className="h-4 w-4" />
-                {saving ? 'Speichert...' : editId ? 'Umbenennen & Speichern' : 'Hinzufuegen'}
+                {saving ? 'Speichert...' : editId ? 'Speichern' : 'Hinzufügen'}
               </button>
             </div>
           </form>

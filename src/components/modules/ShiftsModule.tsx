@@ -659,7 +659,7 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
           </div>
           <div>
             <h1 className="text-lg font-bold text-[#1E1E1E] dark:text-[#F2F2F2] flex items-center gap-2">
-              Schichtplaner
+              Eventplaner
               {!canManage && (
                 <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded bg-[#D6D6D6] dark:bg-[#444444] text-[#4A4A4A] dark:text-[#CCCCCC]">
                   <Lock className="h-2.5 w-2.5" /> Nur Ansicht
@@ -733,7 +733,7 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
           <a
             href={`/api/shifts/export${filterMemberId === 'mine' ? '?mine=1' : ''}`}
             className="inline-flex items-center gap-1 rounded-lg bg-[#2E3238] hover:bg-[#1F2328] text-white px-3 py-1.5 text-xs font-semibold"
-            title="Schichtplan als .ics-Kalender herunterladen"
+            title="Eventplaner als .ics-Kalender herunterladen"
           >
             <Download className="h-3.5 w-3.5 text-[#60A5FA]" /> .ics
           </a>
@@ -743,7 +743,7 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
               onClick={() => openCreate()}
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#1473e6] hover:bg-[#0d66d0] text-white px-3.5 py-1.5 text-xs font-semibold shadow-sm"
             >
-              <Plus className="h-4 w-4" /> Schicht planen
+              <Plus className="h-4 w-4" /> Event / Schicht planen
             </button>
           )}
 

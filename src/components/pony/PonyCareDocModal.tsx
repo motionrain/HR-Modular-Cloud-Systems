@@ -2,10 +2,15 @@
 
 import React, { useState } from 'react';
 import {
-  AlertTriangle, Check, CheckCircle2, ClipboardCheck, Sparkles, X,
+  AlertTriangle, Check, CheckCircle2, ClipboardCheck, X,
 } from 'lucide-react';
-import { PonyAssignmentRecord, PonyCareActivityKey } from '@/types';
-import { PONY_CARE_ACTIVITIES } from '@/lib/pony';
+import { PonyAssignmentRecord, PonyCareActivityKey, PonyCareMood } from '@/types';
+import {
+  FEEDING_CARE_GROUPS,
+  isFooterHorse,
+  PONY_CARE_GROUPS,
+  PONY_CARE_MOODS,
+} from '@/lib/pony';
 import { parseYmd } from '@/lib/shifts';
 
 interface Props {
@@ -15,12 +20,13 @@ interface Props {
 }
 
 export function PonyCareDocModal({ entry, onSaved, onClose }: Props) {
-  const [selected, setSelected] = useState<PonyCareActivityKey[]>(() => {
-    if (entry.careActivities && entry.careActivities.length > 0) {
-      return [...entry.careActivities];
-    }
-    return [];
-  });
+  const isFeeding = isFooterHorse({ _id: entry.horseId, name: entry.horseName });
+  const groups = isFeeding ? FEEDING_CARE_GROUPS : PONY_CARE_GROUPS;
+
+  const [selected, setSelected] = useState<PonyCareActivityKey[]>(() =>
+    entry.careActivities && entry.careActivities.length > 0 ? [...entry.careActivities] : []
+  );
+  const [mood, setMood] = useState<PonyCareMood | null>(() => entry.careMood ?? null);
   const [careHasIssue, setCareHasIssue] = useState<boolean>(Boolean(entry.careHasIssue));
   const [careNote, setCareNote] = useState<string>(entry.careNote || '');
   const [notifyChatOnIssue, setNotifyChatOnIssue] = useState<boolean>(true);
@@ -33,26 +39,14 @@ export function PonyCareDocModal({ entry, onSaved, onClose }: Props) {
     );
   };
 
-  const selectStandardAll = () => {
-    setSelected([
-      'gemistet',
-      'gefuettert',
-      'wasser',
-      'geputzt',
-      'hufe',
-      'bewegt',
-      'gesundheit_ok',
-    ]);
-  };
-
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (selected.length === 0 && !careNote.trim() && !careHasIssue) {
-      setError('Bitte tippe mindestens eine erledigte Arbeit an oder schreibe eine kurze Notiz.');
+    if (selected.length === 0 && !mood && !careNote.trim() && !careHasIssue) {
+      setError('Bitte tippe mindestens eine Arbeit oder eine Stimmung an.');
       return;
     }
     if (careHasIssue && !careNote.trim()) {
-      setError('Bitte schreibe kurz dazu, was passiert ist oder was mit dem Pferd nicht stimmt.');
+      setError('Bitte schreibe kurz dazu, was passiert ist oder was nicht stimmt.');
       return;
     }
 
@@ -66,6 +60,7 @@ export function PonyCareDocModal({ entry, onSaved, onClose }: Props) {
           action: 'document',
           careCompleted: true,
           careActivities: selected,
+          careMood: mood,
           careHasIssue,
           careNote: careNote.trim(),
           notifyChatOnIssue: careHasIssue ? notifyChatOnIssue : false,
@@ -97,6 +92,7 @@ export function PonyCareDocModal({ entry, onSaved, onClose }: Props) {
           action: 'document',
           careCompleted: false,
           careActivities: [],
+          careMood: null,
           careHasIssue: false,
           careNote: '',
         }),
@@ -111,7 +107,7 @@ export function PonyCareDocModal({ entry, onSaved, onClose }: Props) {
   };
 
   const dateLabel = parseYmd(entry.date).toLocaleDateString('de-DE', {
-    weekday: 'long',
+    weekday: 'short',
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
@@ -125,20 +121,20 @@ export function PonyCareDocModal({ entry, onSaved, onClose }: Props) {
   return (
     <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div
-        className={`w-full max-w-lg max-h-[92dvh] rounded-t-3xl sm:rounded-2xl bg-[#EDEDED] dark:bg-[#2E3238] border-2 shadow-2xl flex flex-col overflow-hidden pb-safe ${
+        className={`w-full max-w-xl max-h-[93dvh] rounded-t-3xl sm:rounded-2xl bg-[#EDEDED] dark:bg-[#2E3238] border-2 shadow-2xl flex flex-col overflow-hidden pb-safe ${
           careHasIssue ? 'border-amber-500' : 'border-emerald-500/70'
         }`}
       >
-        {/* Kopfzeile */}
+        {/* Kompakte Kopfzeile */}
         <div
-          className={`flex items-center justify-between px-5 py-4 text-white ${
+          className={`flex items-center justify-between px-4 py-3 text-white shrink-0 ${
             careHasIssue
               ? 'bg-gradient-to-r from-amber-600 to-rose-600'
               : 'bg-gradient-to-r from-emerald-600 to-teal-600'
           }`}
         >
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="h-10 w-10 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="h-9 w-9 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
               {careHasIssue ? (
                 <AlertTriangle className="h-5 w-5" />
               ) : (
@@ -146,10 +142,10 @@ export function PonyCareDocModal({ entry, onSaved, onClose }: Props) {
               )}
             </div>
             <div className="min-w-0">
-              <h3 className="font-extrabold text-base truncate">
-                Pflege-Doku: {entry.horseName}
+              <h3 className="font-extrabold text-sm sm:text-base truncate leading-tight">
+                {isFeeding ? 'Fütterung dokumentieren' : `Doku: ${entry.horseName}`}
               </h3>
-              <p className="text-xs text-white/90 truncate">
+              <p className="text-[11px] text-white/90 truncate">
                 {dateLabel} • {carerName}
               </p>
             </div>
@@ -158,124 +154,140 @@ export function PonyCareDocModal({ entry, onSaved, onClose }: Props) {
             type="button"
             onClick={onClose}
             className="p-1.5 rounded-lg hover:bg-white/20 shrink-0"
-            title="Schliessen"
+            title="Schließen"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSave} className="flex-1 overflow-y-auto p-5 space-y-4">
+        <form onSubmit={handleSave} className="flex-1 overflow-y-auto p-4 space-y-3.5">
           {error && (
-            <div className="rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-300 text-rose-800 dark:text-rose-200 px-3.5 py-2.5 text-xs font-semibold">
+            <div className="rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-300 text-rose-800 dark:text-rose-200 px-3 py-2 text-xs font-semibold">
               {error}
             </div>
           )}
 
-          {/* Schnell-Button */}
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-bold text-[#444444] dark:text-[#D0D5DC]">
-              Was hast du heute erledigt? Einfach antippen:
-            </span>
-            <button
-              type="button"
-              onClick={selectStandardAll}
-              className="inline-flex items-center gap-1 rounded-full bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 px-3 py-1 text-xs font-bold transition"
-            >
-              <Sparkles className="h-3.5 w-3.5" /> Alles antippen
-            </button>
+          {/* 1. Kompakte, kindgerechte Kategorien mit antippen-Checkboxen */}
+          <div className="space-y-2">
+            <div className="text-xs font-bold text-[#444444] dark:text-[#D0D5DC]">
+              {isFeeding
+                ? 'Was wurde erledigt? Einfach antippen:'
+                : `Was hast du heute mit ${entry.horseName} gemacht? Einfach antippen:`}
+            </div>
+
+            {groups.map((grp) => (
+              <div
+                key={grp.id}
+                className="rounded-xl bg-white/80 dark:bg-[#23272D] border border-[#C8C8C8] dark:border-[#424852] px-3 py-2 space-y-1.5"
+              >
+                <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#1E1E1E] dark:text-white">
+                  <span aria-hidden="true">{grp.emoji}</span>
+                  <span>{grp.title}</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {grp.items.map((item) => {
+                    const active = selected.includes(item.key);
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => toggleActivity(item.key)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold border-2 transition min-h-[36px] ${
+                          active
+                            ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                            : 'bg-[#F3F4F6] dark:bg-[#2C313A] border-[#C4C8CE] dark:border-[#4A505C] text-[#222222] dark:text-[#E5E7EB] hover:border-emerald-500/70'
+                        }`}
+                      >
+                        <span
+                          className={`h-4 w-4 rounded flex items-center justify-center border shrink-0 ${
+                            active
+                              ? 'bg-white/20 border-white text-white'
+                              : 'bg-white dark:bg-[#1E2228] border-[#9CA3AF] dark:border-[#646D7A]'
+                          }`}
+                        >
+                          {active && <Check className="h-3 w-3 stroke-[3]" />}
+                        </span>
+                        <span>{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </div>
 
-          {/* Grosse, kindgerechte Kachel-Buttons */}
-          <div className="grid grid-cols-2 gap-2">
-            {PONY_CARE_ACTIVITIES.map((act) => {
-              const active = selected.includes(act.key);
-              return (
-                <button
-                  key={act.key}
-                  type="button"
-                  onClick={() => toggleActivity(act.key)}
-                  className={`text-left rounded-xl p-2.5 border-2 transition flex items-center gap-2.5 ${
-                    active
-                      ? 'bg-emerald-500/20 border-emerald-500 shadow-sm'
-                      : 'bg-white dark:bg-[#23272D] border-[#C2C2C2] dark:border-[#454C56] hover:border-emerald-500/60'
-                  }`}
-                >
-                  <span className="text-xl leading-none shrink-0" aria-hidden="true">
-                    {act.emoji}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="font-extrabold text-sm text-[#1E1E1E] dark:text-white leading-tight">
-                      {act.label}
-                    </div>
-                    <div className="text-[10.5px] text-[#5A5A5A] dark:text-[#A8B0BA] leading-snug mt-0.5">
-                      {act.shortDesc}
-                    </div>
-                  </div>
-                  <div
-                    className={`h-5 w-5 rounded-full flex items-center justify-center shrink-0 border-2 transition ${
+          {/* 2. Stimmung / Wie ist es gelaufen? (5 kindgerechte Emoji-Buttons) */}
+          <div className="rounded-xl bg-white/80 dark:bg-[#23272D] border border-[#C8C8C8] dark:border-[#424852] px-3 py-2.5 space-y-2">
+            <div className="text-xs font-extrabold text-[#1E1E1E] dark:text-white">
+              Wie ist es heute gelaufen? (Stimmung)
+            </div>
+            <div className="grid grid-cols-5 gap-1.5">
+              {PONY_CARE_MOODS.map((m) => {
+                const active = mood === m.key;
+                return (
+                  <button
+                    key={m.key}
+                    type="button"
+                    onClick={() => setMood(active ? null : m.key)}
+                    className={`rounded-xl py-2 px-1 border-2 flex flex-col items-center justify-center gap-0.5 transition min-h-[60px] ${
                       active
-                        ? 'bg-emerald-600 border-emerald-600 text-white'
-                        : 'border-[#B0B0B0] dark:border-[#555C66]'
+                        ? m.activeCls
+                        : 'bg-[#F3F4F6] dark:bg-[#2C313A] border-transparent hover:border-[#9CA3AF] text-[#242424] dark:text-[#E2E6EC]'
                     }`}
                   >
-                    {active && <Check className="h-3 w-3 stroke-[3]" />}
-                  </div>
-                </button>
-              );
-            })}
+                    <span className="text-xl sm:text-2xl leading-none" aria-hidden="true">
+                      {m.emoji}
+                    </span>
+                    <span className="text-[10px] font-extrabold leading-tight text-center">
+                      {m.shortLabel}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          {/* Auffaelligkeit / Vorfall Schalter (falls etwas passiert ist oder mit dem Pferd nicht stimmt) */}
+          {/* 3. Optionale Notiz + Besonderheit/Vorfall Schalter */}
           <div
-            className={`rounded-xl border-2 p-3 space-y-2.5 transition ${
+            className={`rounded-xl border-2 p-2.5 space-y-2 transition ${
               careHasIssue
                 ? 'bg-amber-500/15 border-amber-500'
-                : 'bg-[#E2E2E2] dark:bg-[#24282E] border-[#C2C2C2] dark:border-[#444A54]'
+                : 'bg-white/70 dark:bg-[#23272D] border-[#C8C8C8] dark:border-[#424852]'
             }`}
           >
-            <button
-              type="button"
-              onClick={() => setCareHasIssue((v) => !v)}
-              className="w-full flex items-center justify-between gap-2 text-left"
-            >
-              <span className="flex items-center gap-2 text-xs font-extrabold text-[#1E1E1E] dark:text-white">
-                <AlertTriangle
-                  className={`h-4 w-4 shrink-0 ${
-                    careHasIssue ? 'text-amber-500' : 'text-[#777777] dark:text-[#969FA8]'
-                  }`}
-                />
-                <span>Ist etwas passiert oder stimmt mit {entry.horseName} etwas nicht?</span>
-              </span>
-              <span
-                className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0 ${
-                  careHasIssue
-                    ? 'bg-rose-600 text-white'
-                    : 'bg-black/10 dark:bg-white/10 text-[#444444] dark:text-[#CCCCCC]'
-                }`}
-              >
-                {careHasIssue ? 'JA — Vorfall melden' : 'Nein'}
-              </span>
-            </button>
-
-            <div>
-              <label className="block text-xs font-bold text-[#333333] dark:text-[#DCE0E6] mb-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-bold text-[#333333] dark:text-[#DCE0E6]">
                 {careHasIssue
                   ? `Was ist passiert / was stimmt bei ${entry.horseName} nicht? *`
                   : 'Kurze Notiz (optional)'}
               </label>
-              <textarea
-                rows={2}
-                maxLength={400}
-                value={careNote}
-                onChange={(e) => setCareNote(e.target.value)}
-                placeholder={
+
+              <button
+                type="button"
+                onClick={() => setCareHasIssue((v) => !v)}
+                className={`inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-1 rounded-full border transition ${
                   careHasIssue
-                    ? 'z. B. Lahmt vorne links, Hufeisen locker, kleine Wunde am Bein, frisst schlecht...'
-                    : 'z. B. Alles super gelaufen, war sehr lieb, oder kleine Info fuer den naechsten Tag...'
-                }
-                className="w-full rounded-xl border border-[#A8A8A8] dark:border-[#525864] bg-white dark:bg-[#1E2228] px-3 py-2 text-sm outline-none focus:border-amber-500 resize-none"
-              />
+                    ? 'bg-rose-600 text-white border-rose-600'
+                    : 'bg-black/5 dark:bg-white/10 border-transparent text-[#444444] dark:text-[#CCCCCC] hover:border-amber-500'
+                }`}
+              >
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span>{careHasIssue ? 'Vorfall / Besonderheit aktiv' : 'Vorfall melden?'}</span>
+              </button>
             </div>
+
+            <textarea
+              rows={2}
+              maxLength={400}
+              value={careNote}
+              onChange={(e) => setCareNote(e.target.value)}
+              placeholder={
+                careHasIssue
+                  ? 'z. B. Lahmt vorne links, Hufeisen locker, frisst schlecht...'
+                  : 'z. B. Hat super mitgemacht, war sehr brav...'
+              }
+              className="w-full rounded-xl border border-[#A8A8A8] dark:border-[#525864] bg-white dark:bg-[#1E2228] px-3 py-2 text-sm outline-none focus:border-emerald-500 resize-none"
+            />
 
             {careHasIssue && (
               <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer text-amber-900 dark:text-amber-200">
@@ -284,7 +296,7 @@ export function PonyCareDocModal({ entry, onSaved, onClose }: Props) {
                   checked={notifyChatOnIssue}
                   onChange={(e) => setNotifyChatOnIssue(e.target.checked)}
                 />
-                <span>Wichtige Warnung direkt im Team-Chat („Allgemein“) posten</span>
+                <span>Warnung zusätzlich im Team-Chat („Allgemein“) posten</span>
               </label>
             )}
           </div>
@@ -305,13 +317,13 @@ export function PonyCareDocModal({ entry, onSaved, onClose }: Props) {
                 onClick={() => void handleResetDoc()}
                 className="text-rose-500 hover:underline font-semibold"
               >
-                Zuruecksetzen
+                Zurücksetzen
               </button>
             </div>
           )}
 
           {/* Fusszeile */}
-          <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#CCCCCC] dark:border-[#444A54]">
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#CCCCCC] dark:border-[#444A54]">
             <button
               type="button"
               onClick={onClose}

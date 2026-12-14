@@ -1,6 +1,7 @@
 import {
   PonyAbsenceReason,
   PonyCareActivityKey,
+  PonyCareMood,
   PonyHorseRecord,
   PonyRecurrenceMode,
   PonyTaskKind,
@@ -8,6 +9,31 @@ import {
   UserAbsenceRecord,
 } from '@/types';
 import { formatDateYmd, getIsoWeekNumber, parseYmd } from '@/lib/shifts';
+
+export const PONY_FOOTER_HORSE_ID = 'pony_fuetterung';
+
+export function isFooterHorse(
+  horse?: { _id?: string; isFooter?: boolean; name?: string } | null
+): boolean {
+  if (!horse) return false;
+  if (horse.isFooter) return true;
+  if (horse._id === PONY_FOOTER_HORSE_ID) return true;
+  return false;
+}
+
+export function sortPonyHorses<T extends { _id: string; order?: number; isFooter?: boolean; createdAt?: string }>(
+  list: T[]
+): T[] {
+  return [...list].sort((a, b) => {
+    const af = isFooterHorse(a) ? 1 : 0;
+    const bf = isFooterHorse(b) ? 1 : 0;
+    if (af !== bf) return af - bf;
+    const ao = typeof a.order === 'number' ? a.order : 0;
+    const bo = typeof b.order === 'number' ? b.order : 0;
+    if (ao !== bo) return ao - bo;
+    return (a.createdAt || '').localeCompare(b.createdAt || '');
+  });
+}
 
 export const PONY_TASK_META: Record<
   PonyTaskKind,
@@ -42,19 +68,170 @@ export const PONY_TASK_META: Record<
 
 export interface PonyCareActivityMeta {
   key: PonyCareActivityKey;
+  group: string;
   emoji: string;
   label: string;
   shortDesc: string;
 }
 
+export interface PonyCareCategoryGroup {
+  id: string;
+  title: string;
+  emoji: string;
+  items: Array<{ key: PonyCareActivityKey; label: string }>;
+}
+
+export const PONY_CARE_GROUPS: PonyCareCategoryGroup[] = [
+  {
+    id: 'reiten',
+    title: 'Reiten',
+    emoji: '🏇',
+    items: [
+      { key: 'reiten_dressur', label: 'Dressur' },
+      { key: 'reiten_springen', label: 'Springen / Cavaletti' },
+      { key: 'reiten_ausritt', label: 'Ausritt' },
+    ],
+  },
+  {
+    id: 'longieren',
+    title: 'Longieren',
+    emoji: '⭕',
+    items: [
+      { key: 'longieren_einfach', label: 'Einfach' },
+      { key: 'longieren_doppellonge', label: 'Doppellonge' },
+    ],
+  },
+  {
+    id: 'bodenarbeit',
+    title: 'Bodenarbeit',
+    emoji: '🤝',
+    items: [
+      { key: 'boden_fuehrtraining', label: 'Führtraining / Horsemanship' },
+      { key: 'boden_stangenarbeit', label: 'Stangenarbeit' },
+      { key: 'boden_gelassenheit', label: 'Gelassenheitstraining' },
+    ],
+  },
+  {
+    id: 'freie_bewegung',
+    title: 'Freie Bewegung',
+    emoji: '🌿',
+    items: [
+      { key: 'frei_freilaufen', label: 'Freilaufen' },
+      { key: 'frei_freispringen', label: 'Freispringen' },
+      { key: 'frei_weide_paddock', label: 'Weide / Paddock' },
+    ],
+  },
+  {
+    id: 'regeneration',
+    title: 'Regeneration',
+    emoji: '💚',
+    items: [
+      { key: 'regen_spaziergang', label: 'Spaziergang an der Hand' },
+      { key: 'regen_putzen_massage', label: 'Putzen / Massage / Dehnen' },
+    ],
+  },
+];
+
+export const FEEDING_CARE_GROUPS: PonyCareCategoryGroup[] = [
+  {
+    id: 'fuetterung',
+    title: 'Fütterung & Stall',
+    emoji: '🌾',
+    items: [
+      { key: 'fuetterung_heu', label: 'Heu gefüttert' },
+      { key: 'fuetterung_kraftfutter', label: 'Kraft- / Mineralfutter' },
+      { key: 'fuetterung_wasser', label: 'Wasser / Tränke geprüft' },
+      { key: 'fuetterung_stall_ok', label: 'Stall & Koppel OK' },
+    ],
+  },
+];
+
+export const PONY_CARE_MOODS: Array<{
+  key: PonyCareMood;
+  emoji: string;
+  label: string;
+  shortLabel: string;
+  activeCls: string;
+  textCls: string;
+}> = [
+  {
+    key: 'sehr_gut',
+    emoji: '😄',
+    label: 'Sehr gut',
+    shortLabel: 'Sehr gut',
+    activeCls: 'bg-emerald-600 text-white border-emerald-600 shadow-sm',
+    textCls: 'text-emerald-700 dark:text-emerald-300',
+  },
+  {
+    key: 'gut',
+    emoji: '🙂',
+    label: 'Gut',
+    shortLabel: 'Gut',
+    activeCls: 'bg-teal-600 text-white border-teal-600 shadow-sm',
+    textCls: 'text-teal-700 dark:text-teal-300',
+  },
+  {
+    key: 'mittel',
+    emoji: '😐',
+    label: 'Mittel',
+    shortLabel: 'Mittel',
+    activeCls: 'bg-amber-500 text-white border-amber-500 shadow-sm',
+    textCls: 'text-amber-700 dark:text-amber-300',
+  },
+  {
+    key: 'nicht_gut',
+    emoji: '😕',
+    label: 'Nicht gut',
+    shortLabel: 'Nicht gut',
+    activeCls: 'bg-orange-600 text-white border-orange-600 shadow-sm',
+    textCls: 'text-orange-700 dark:text-orange-300',
+  },
+  {
+    key: 'unzufrieden',
+    emoji: '😞',
+    label: 'Unzufrieden',
+    shortLabel: 'Unzufrieden',
+    activeCls: 'bg-rose-600 text-white border-rose-600 shadow-sm',
+    textCls: 'text-rose-700 dark:text-rose-300',
+  },
+];
+
+export const PONY_CARE_MOOD_MAP: Record<
+  PonyCareMood,
+  (typeof PONY_CARE_MOODS)[number]
+> = PONY_CARE_MOODS.reduce((acc, m) => {
+  acc[m.key] = m;
+  return acc;
+}, {} as Record<PonyCareMood, (typeof PONY_CARE_MOODS)[number]>);
+
 export const PONY_CARE_ACTIVITIES: PonyCareActivityMeta[] = [
-  { key: 'gemistet', emoji: '🧹', label: 'Gemistet', shortDesc: 'Box / Paddock abgeaeppelt' },
-  { key: 'gefuettert', emoji: '🥕', label: 'Gefuettert', shortDesc: 'Heu / Futter gegeben' },
-  { key: 'wasser', emoji: '💧', label: 'Wasser', shortDesc: 'Traenke geprueft & aufgefuellt' },
-  { key: 'geputzt', emoji: '🪥', label: 'Geputzt', shortDesc: 'Fell sauber gebuerstet' },
-  { key: 'hufe', emoji: '🐴', label: 'Hufe', shortDesc: 'Hufe ausgekratzt & geprueft' },
-  { key: 'bewegt', emoji: '🏃', label: 'Bewegt', shortDesc: 'Geritten / Longiert / Spazieren' },
-  { key: 'gesundheit_ok', emoji: '💚', label: 'Alles OK', shortDesc: 'Pony munter & fit' },
+  // Neue strukturierte Trainings- & Pflege-Keys
+  { key: 'reiten_dressur', group: 'Reiten', emoji: '🏇', label: 'Dressur', shortDesc: 'Reiten: Dressur' },
+  { key: 'reiten_springen', group: 'Reiten', emoji: '🏇', label: 'Springen / Cavaletti', shortDesc: 'Reiten: Springen / Cavaletti' },
+  { key: 'reiten_ausritt', group: 'Reiten', emoji: '🏇', label: 'Ausritt', shortDesc: 'Reiten: Ausritt' },
+  { key: 'longieren_einfach', group: 'Longieren', emoji: '⭕', label: 'Einfach', shortDesc: 'Longieren: Einfach' },
+  { key: 'longieren_doppellonge', group: 'Longieren', emoji: '⭕', label: 'Doppellonge', shortDesc: 'Longieren: Doppellonge' },
+  { key: 'boden_fuehrtraining', group: 'Bodenarbeit', emoji: '🤝', label: 'Führtraining / Horsemanship', shortDesc: 'Bodenarbeit: Führtraining' },
+  { key: 'boden_stangenarbeit', group: 'Bodenarbeit', emoji: '🤝', label: 'Stangenarbeit', shortDesc: 'Bodenarbeit: Stangenarbeit' },
+  { key: 'boden_gelassenheit', group: 'Bodenarbeit', emoji: '🤝', label: 'Gelassenheitstraining', shortDesc: 'Bodenarbeit: Gelassenheit' },
+  { key: 'frei_freilaufen', group: 'Freie Bewegung', emoji: '🌿', label: 'Freilaufen', shortDesc: 'Freie Bewegung: Freilaufen' },
+  { key: 'frei_freispringen', group: 'Freie Bewegung', emoji: '🌿', label: 'Freispringen', shortDesc: 'Freie Bewegung: Freispringen' },
+  { key: 'frei_weide_paddock', group: 'Freie Bewegung', emoji: '🌿', label: 'Weide / Paddock', shortDesc: 'Freie Bewegung: Weide / Paddock' },
+  { key: 'regen_spaziergang', group: 'Regeneration', emoji: '💚', label: 'Spaziergang an der Hand', shortDesc: 'Regeneration: Spaziergang' },
+  { key: 'regen_putzen_massage', group: 'Regeneration', emoji: '💚', label: 'Putzen / Massage / Dehnen', shortDesc: 'Regeneration: Putzen & Massage' },
+  // Fuetterung
+  { key: 'fuetterung_heu', group: 'Fütterung', emoji: '🌾', label: 'Heu gefüttert', shortDesc: 'Fütterung: Heu' },
+  { key: 'fuetterung_kraftfutter', group: 'Fütterung', emoji: '🥕', label: 'Kraft- / Mineralfutter', shortDesc: 'Fütterung: Kraftfutter' },
+  { key: 'fuetterung_wasser', group: 'Fütterung', emoji: '💧', label: 'Wasser / Tränke geprüft', shortDesc: 'Fütterung: Wasser' },
+  { key: 'fuetterung_stall_ok', group: 'Fütterung', emoji: '✅', label: 'Stall & Koppel OK', shortDesc: 'Fütterung: Alles OK' },
+  // Legacy-Keys fuer aeltere Eintraege
+  { key: 'gemistet', group: 'Stall', emoji: '🧹', label: 'Gemistet', shortDesc: 'Box / Paddock abgeäppelt' },
+  { key: 'gefuettert', group: 'Stall', emoji: '🥕', label: 'Gefüttert', shortDesc: 'Heu / Futter gegeben' },
+  { key: 'wasser', group: 'Stall', emoji: '💧', label: 'Wasser', shortDesc: 'Tränke geprüft' },
+  { key: 'geputzt', group: 'Pflege', emoji: '🪥', label: 'Geputzt', shortDesc: 'Fell gebürstet' },
+  { key: 'hufe', group: 'Pflege', emoji: '🐴', label: 'Hufe', shortDesc: 'Hufe ausgekratzt' },
+  { key: 'bewegt', group: 'Bewegung', emoji: '🏃', label: 'Bewegt', shortDesc: 'Pony bewegt' },
+  { key: 'gesundheit_ok', group: 'Status', emoji: '💚', label: 'Alles OK', shortDesc: 'Pony munter & fit' },
 ];
 
 export const PONY_CARE_ACTIVITY_MAP: Record<PonyCareActivityKey, PonyCareActivityMeta> =
@@ -63,16 +240,56 @@ export const PONY_CARE_ACTIVITY_MAP: Record<PonyCareActivityKey, PonyCareActivit
     return acc;
   }, {} as Record<PonyCareActivityKey, PonyCareActivityMeta>);
 
-export function formatCareActivitiesText(keys?: PonyCareActivityKey[] | null): string {
+export const ALL_PONY_CARE_ACTIVITY_KEYS: PonyCareActivityKey[] = PONY_CARE_ACTIVITIES.map(
+  (a) => a.key
+);
+
+/**
+ * Formatiert erledigte Arbeiten kompakt & gruppiert fuer Historie, Druck & CSV:
+ * z. B. "Reiten: Dressur, Ausritt · Regeneration: Putzen / Massage / Dehnen"
+ */
+export function formatCareActivitiesGrouped(keys?: PonyCareActivityKey[] | null): string {
   if (!keys || keys.length === 0) return '';
-  return keys
-    .map((k) => PONY_CARE_ACTIVITY_MAP[k]?.label || k)
-    .join(', ');
+  const byGroup = new Map<string, string[]>();
+  const legacyLabels: string[] = [];
+
+  for (const k of keys) {
+    const meta = PONY_CARE_ACTIVITY_MAP[k];
+    if (!meta) {
+      legacyLabels.push(k);
+      continue;
+    }
+    if (
+      meta.group === 'Stall' ||
+      meta.group === 'Pflege' ||
+      meta.group === 'Bewegung' ||
+      meta.group === 'Status'
+    ) {
+      legacyLabels.push(meta.label);
+    } else {
+      const arr = byGroup.get(meta.group) || [];
+      arr.push(meta.label);
+      byGroup.set(meta.group, arr);
+    }
+  }
+
+  const parts: string[] = [];
+  for (const [grp, items] of byGroup.entries()) {
+    parts.push(`${grp}: ${items.join(', ')}`);
+  }
+  if (legacyLabels.length > 0) {
+    parts.push(legacyLabels.join(', '));
+  }
+  return parts.join(' · ');
+}
+
+export function formatCareActivitiesText(keys?: PonyCareActivityKey[] | null): string {
+  return formatCareActivitiesGrouped(keys);
 }
 
 export const PONY_RECURRENCE_LABELS: Record<PonyRecurrenceMode, string> = {
   none: 'Einmalig (nur dieser Tag)',
-  weekly_all: 'Woechentlich (jede Woche — A & B)',
+  weekly_all: 'Wöchentlich (jede Woche — A & B)',
   weekly_a: 'Nur Woche A (gerade Kalenderwochen)',
   weekly_b: 'Nur Woche B (ungerade Kalenderwochen)',
 };
@@ -109,10 +326,6 @@ export function formatYmdShortDe(ymd: string): string {
   return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
-/**
- * Bestimmt fuer ein Datum (YYYY-MM-DD) anhand der ISO-Kalenderwoche,
- * ob es zu Woche A (gerade KW) oder Woche B (ungerade KW) gehoert.
- */
 export function getWeekParityInfo(ymdOrDate: string | Date): {
   kw: number;
   code: 'A' | 'B';
@@ -132,16 +345,11 @@ export function getWeekParityInfo(ymdOrDate: string | Date): {
   };
 }
 
-/**
- * Erzeugt konkrete Termine (YYYY-MM-DD) fuer die Pony-Einteilung:
- * - Unterstuetzt mehrere ausgewaehlte Wochentage (z. B. Montag [0] & Donnerstag [3])
- * - Unterstuetzt Jede Woche (A & B), nur Woche A (gerade KW) oder nur Woche B (ungerade KW)
- */
 export function expandPonyAssignmentDates(params: {
   startDate: string;
   recurrence: PonyRecurrenceMode;
   weekdays?: number[]; // 0=Mo .. 6=So
-  weeksCount?: number; // z. B. 1..52 Wochen im Voraus
+  weeksCount?: number;
   endDate?: string | null;
 }): string[] {
   const MAX_DATES = 180;
@@ -189,21 +397,40 @@ export function expandPonyAssignmentDates(params: {
   return results.length > 0 ? results : [startYmd];
 }
 
-export function buildDefaultPonyHorses(): PonyHorseRecord[] {
+export function buildFooterFeedingRow(): PonyHorseRecord {
   const now = new Date().toISOString();
-  const defs = [
-    { _id: 'pony_lotti', name: 'Lotti', subtitle: 'Misten & Bewegen', colorHex: '#e11d48' },
-    { _id: 'pony_gusti', name: 'Gusti', subtitle: 'Misten & Bewegen', colorHex: '#d97706' },
-    { _id: 'pony_hummel', name: 'Hummel', subtitle: 'Misten & Bewegen', colorHex: '#1473e6' },
-    { _id: 'pony_bella', name: 'Bella', subtitle: 'Misten & Bewegen', colorHex: '#7c3aed' },
-    { _id: 'pony_murmel', name: 'Murmel', subtitle: 'Misten & Bewegen', colorHex: '#16a34a' },
-  ];
-
-  return defs.map((d, idx) => ({
-    ...d,
-    order: idx,
+  return {
+    _id: PONY_FOOTER_HORSE_ID,
+    name: 'Fütterung',
+    subtitle: 'Stall-Fütterung',
+    colorHex: '#d97706',
+    order: 999999,
+    isFooter: true,
     active: true,
     createdAt: now,
     updatedAt: now,
-  }));
+  };
+}
+
+export function buildDefaultPonyHorses(): PonyHorseRecord[] {
+  const now = new Date().toISOString();
+  const defs = [
+    { _id: 'pony_hummel', name: 'Hummel', subtitle: '', colorHex: '#1473e6' },
+    { _id: 'pony_gusti', name: 'Gusti', subtitle: '', colorHex: '#d97706' },
+    { _id: 'pony_murmel', name: 'Murmel', subtitle: '', colorHex: '#16a34a' },
+    { _id: 'pony_bella', name: 'Bella', subtitle: '', colorHex: '#7c3aed' },
+    { _id: 'pony_lotti', name: 'Lotti', subtitle: '', colorHex: '#e11d48' },
+  ];
+
+  return [
+    ...defs.map((d, idx) => ({
+      ...d,
+      order: idx,
+      isFooter: false,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    })),
+    buildFooterFeedingRow(),
+  ];
 }

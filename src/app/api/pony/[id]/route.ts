@@ -5,7 +5,7 @@ import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { canManagePonyPlan } from '@/lib/roles';
 import { recordActivity } from '@/lib/activity';
-import { formatCareActivitiesText, formatYmdShortDe, PONY_ABSENCE_LABELS, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
+import { ALL_PONY_CARE_ACTIVITY_KEYS, formatCareActivitiesText, formatYmdShortDe, PONY_ABSENCE_LABELS, PONY_CARE_MOOD_MAP, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
 import { notifyParentsDirectChat } from '@/lib/parent-notify';
 
 export const dynamic = 'force-dynamic';
@@ -28,7 +28,11 @@ const patchAssignmentSchema = z.object({
   notifyChat: z.boolean().optional().default(true),
   careCompleted: z.boolean().optional(),
   careActivities: z
-    .array(z.enum(['gemistet', 'gefuettert', 'wasser', 'geputzt', 'hufe', 'bewegt', 'gesundheit_ok']))
+    .array(z.enum(ALL_PONY_CARE_ACTIVITY_KEYS as [string, ...string[]]))
+    .optional(),
+  careMood: z
+    .enum(['sehr_gut', 'gut', 'mittel', 'nicht_gut', 'unzufrieden'])
+    .nullable()
     .optional(),
   careNote: z.string().max(400).optional(),
   careHasIssue: z.boolean().optional().default(false),
@@ -399,13 +403,14 @@ export async function PATCH(
         );
       }
 
-      const cleanActivities = Array.from(new Set(d.careActivities || []));
+      const cleanActivities = Array.from(new Set(d.careActivities || [])) as import('@/types').PonyCareActivityKey[];
       const cleanCareNote = (d.careNote || '').trim();
+      const cleanMood = d.careMood ?? null;
       const hasIssue = Boolean(d.careHasIssue);
       const completed =
         d.careCompleted !== undefined
           ? d.careCompleted
-          : cleanActivities.length > 0 || cleanCareNote.length > 0 || hasIssue;
+          : cleanActivities.length > 0 || cleanCareNote.length > 0 || hasIssue || Boolean(cleanMood);
 
       await ponyAssignments.updateOne(
         { _id: id },
@@ -413,6 +418,7 @@ export async function PATCH(
           $set: {
             careCompleted: completed,
             careActivities: cleanActivities,
+            careMood: completed ? cleanMood : null,
             careNote: cleanCareNote || null,
             careHasIssue: completed ? hasIssue : false,
             careLoggedAt: completed ? now : null,
@@ -424,13 +430,14 @@ export async function PATCH(
       );
 
       const actList = formatCareActivitiesText(cleanActivities);
+      const moodTxt = cleanMood && PONY_CARE_MOOD_MAP[cleanMood] ? ` [Stimmung: ${PONY_CARE_MOOD_MAP[cleanMood].label}]` : '';
       await recordActivity({
         action: 'pony_documented',
         actor: user,
         targetUserId: existing.userId,
         targetUsername: existing.username,
         details: completed
-          ? `${hasIssue ? '[AUFFAELLIGKEIT] ' : ''}Pflege-Doku fuer ${existing.horseName} (${existing.date}) von ${actorName}: ${actList || 'Erledigt'}${cleanCareNote ? ` — „${cleanCareNote}“` : ''}`
+          ? `${hasIssue ? '[AUFFAELLIGKEIT] ' : ''}Pflege-Doku fuer ${existing.horseName} (${existing.date}) von ${actorName}: ${actList || 'Erledigt'}${moodTxt}${cleanCareNote ? ` — „${cleanCareNote}“` : ''}`
           : `Pflege-Doku fuer ${existing.horseName} (${existing.date}) zurueckgesetzt.`,
       });
 

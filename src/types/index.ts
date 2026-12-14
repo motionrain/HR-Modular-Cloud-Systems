@@ -548,6 +548,30 @@ export interface FinanceEntryRecord {
 export type PonyTaskKind = 'misten_bewegen' | 'misten' | 'bewegen' | 'fuettern' | 'pflege';
 
 export type PonyCareActivityKey =
+  // Reiten
+  | 'reiten_dressur'
+  | 'reiten_springen'
+  | 'reiten_ausritt'
+  // Longieren
+  | 'longieren_einfach'
+  | 'longieren_doppellonge'
+  // Bodenarbeit
+  | 'boden_fuehrtraining'
+  | 'boden_stangenarbeit'
+  | 'boden_gelassenheit'
+  // Freie Bewegung
+  | 'frei_freilaufen'
+  | 'frei_freispringen'
+  | 'frei_weide_paddock'
+  // Regeneration
+  | 'regen_spaziergang'
+  | 'regen_putzen_massage'
+  // Fuetterung (Fusszeile)
+  | 'fuetterung_heu'
+  | 'fuetterung_kraftfutter'
+  | 'fuetterung_wasser'
+  | 'fuetterung_stall_ok'
+  // Legacy-Keys (Abwaertskompatibilitaet fuer bestehende Historie-Eintraege)
   | 'gemistet'
   | 'gefuettert'
   | 'wasser'
@@ -555,6 +579,8 @@ export type PonyCareActivityKey =
   | 'hufe'
   | 'bewegt'
   | 'gesundheit_ok';
+
+export type PonyCareMood = 'sehr_gut' | 'gut' | 'mittel' | 'nicht_gut' | 'unzufrieden';
 
 export type PonyRecurrenceMode = 'none' | 'weekly_all' | 'weekly_a' | 'weekly_b';
 
@@ -566,6 +592,7 @@ export interface PonyHorseRecord {
   subtitle: string;
   colorHex: string;
   order: number;
+  isFooter?: boolean;
   active: boolean;
   createdAt: string;
   updatedAt: string;
@@ -600,6 +627,7 @@ export interface PonyAssignmentRecord {
   // Schlichte, kindgerechte Pflege-Dokumentation
   careCompleted?: boolean;
   careActivities?: PonyCareActivityKey[];
+  careMood?: PonyCareMood | null;
   careNote?: string | null;
   careHasIssue?: boolean;
   careLoggedAt?: string | null;

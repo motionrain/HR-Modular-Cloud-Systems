@@ -7,7 +7,8 @@ import {
 } from 'lucide-react';
 import { PonyAssignmentRecord, PonyHorseRecord, PublicUser } from '@/types';
 import {
-  formatCareActivitiesText, getWeekParityInfo, PONY_ABSENCE_LABELS,
+  formatCareActivitiesText, getWeekParityInfo, isFooterHorse,
+  PONY_ABSENCE_LABELS, PONY_CARE_MOOD_MAP,
 } from '@/lib/pony';
 import { formatDateYmd, parseYmd } from '@/lib/shifts';
 
@@ -288,19 +289,34 @@ export function PonyMobileView({
             (i) => i.userId === user._id || i.replacementUserId === user._id
           );
 
+          const isFooter = isFooterHorse(horse);
           return (
             <div
               key={horse._id}
               style={{ borderLeft: `6px solid ${horse.colorHex}` }}
-              className="rounded-2xl bg-[#EDEDED] dark:bg-[#2F333A] border border-[#BDBDBD] dark:border-[#464D58] shadow-sm overflow-hidden"
+              className={`rounded-2xl border shadow-sm overflow-hidden ${
+                isFooter
+                  ? 'bg-amber-50/70 dark:bg-amber-950/25 border-amber-500/50 mt-2'
+                  : 'bg-[#EDEDED] dark:bg-[#2F333A] border-[#BDBDBD] dark:border-[#464D58]'
+              }`}
             >
               {/* Pony-Kopfzeile */}
-              <div className="px-4 py-3 bg-[#E3E3E3] dark:bg-[#262A30] border-b border-[#CCCCCC] dark:border-[#3E444E] flex items-center justify-between gap-2">
+              <div
+                className={`px-4 py-3 border-b flex items-center justify-between gap-2 ${
+                  isFooter
+                    ? 'bg-amber-500/15 dark:bg-amber-950/45 border-amber-500/35'
+                    : 'bg-[#E3E3E3] dark:bg-[#262A30] border-[#CCCCCC] dark:border-[#3E444E]'
+                }`}
+              >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span
-                    className="h-3.5 w-3.5 rounded-full shrink-0"
-                    style={{ backgroundColor: horse.colorHex }}
-                  />
+                  {isFooter ? (
+                    <span className="text-lg leading-none" aria-hidden="true">🌾</span>
+                  ) : (
+                    <span
+                      className="h-3.5 w-3.5 rounded-full shrink-0"
+                      style={{ backgroundColor: horse.colorHex }}
+                    />
+                  )}
                   <h3 className="text-lg font-extrabold text-[#141414] dark:text-white truncate">
                     {horse.name}
                   </h3>
@@ -405,7 +421,12 @@ export function PonyMobileView({
                               </>
                             ) : item.careCompleted ? (
                               <>
-                                <CheckCircle2 className="h-4 w-4" /> Erledigt
+                                {item.careMood && PONY_CARE_MOOD_MAP[item.careMood] ? (
+                                  <span>{PONY_CARE_MOOD_MAP[item.careMood].emoji}</span>
+                                ) : (
+                                  <CheckCircle2 className="h-4 w-4" />
+                                )}{' '}
+                                Erledigt
                               </>
                             ) : (
                               <>
@@ -496,7 +517,11 @@ export function PonyMobileView({
                   >
                     <Plus className="h-4 w-4" />
                     <span>
-                      {canManage
+                      {isFooter
+                        ? canManage
+                          ? 'Jemanden für Fütterung eintragen'
+                          : 'Mich für Fütterung eintragen'
+                        : canManage
                         ? `Jemanden bei ${horse.name} eintragen`
                         : `Mich bei ${horse.name} eintragen`}
                     </span>

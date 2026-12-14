@@ -6,6 +6,7 @@ import {
   formatCareActivitiesText,
   getWeekParityInfo,
   PONY_ABSENCE_LABELS,
+  PONY_CARE_MOOD_MAP,
   PONY_TASK_META,
 } from '@/lib/pony';
 import { parseYmd } from '@/lib/shifts';
@@ -85,6 +86,7 @@ export async function GET(req: NextRequest) {
       'Status',
       'Dokumentiert',
       'Erledigte_Arbeiten',
+      'Stimmung',
       'Auffaelligkeit_Vorfall',
       'Pflege_Doku_Notiz',
       'Schicht_Notiz',
@@ -129,6 +131,7 @@ export async function GET(req: NextRequest) {
         statusLabel,
         e.careCompleted ? 'Ja' : 'Nein',
         formatCareActivitiesText(e.careActivities),
+        e.careMood ? PONY_CARE_MOOD_MAP[e.careMood]?.label || e.careMood : '',
         e.careHasIssue ? 'JA' : 'Nein',
         e.careNote || '',
         e.note || '',

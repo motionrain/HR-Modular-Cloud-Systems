@@ -72,7 +72,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
   {
     id: 'shifts',
     num: '6',
-    title: 'Schichtplaner (1/2/4/6 Wochen), Farben & Statistik',
+    title: 'Eventplaner (1/2/4/6 Wochen), Farben & Statistik',
     summary: 'Zeitskala 07:00–22:00 Uhr mit 2 parallelen Spalten pro Tag, 30-Min-Einrasten, Wiederholungen und Detail-Analyse.',
     bullets: [
       { lead: 'Ansichten 1, 2, 4 & 6 Wochen:', text: 'Alle Ansichten nutzen dasselbe scrollbare Zeitraster (07:00–22:00) mit klaren Tages-Trennlinien, 2 Spalten fuer ueberschneidende Schichten und 30-Min-Snap.' },

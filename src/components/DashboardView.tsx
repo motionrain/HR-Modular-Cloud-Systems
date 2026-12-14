@@ -50,8 +50,14 @@ export function DashboardView({ user, summary, onNavigate, onRefresh }: Dashboar
     {
       id: 'pony',
       title: 'Pony- & Pferde-Einteilungsplan',
-      desc: 'Pflege, Misten & Bewegen (Lotti, Gusti, Hummel, Bella, Murmel), Woche A/B, Wiederholung & Vertretung.',
+      desc: 'Tägliche Pferde-Betreuung & Fütterung, Woche A/B, Wiederholung, Pflege-Doku & Zeitraum-Vertretung.',
       icon: IconPony,
+    },
+    {
+      id: 'shifts',
+      title: 'Eventplaner & Statistik',
+      desc: 'Ponyfest, Turniere & Vereins-Events planen (1–6 Wochen), Selbst-Beitritt für Helfer & Team-Analyse.',
+      icon: IconShifts,
     },
     {
       id: 'files',
@@ -70,12 +76,6 @@ export function DashboardView({ user, summary, onNavigate, onRefresh }: Dashboar
       title: 'Team-Kalender & .ics Export',
       desc: 'Gemeinsame Termine fuer alle Mitglieder inkl. .ics-Download fuer Outlook, Apple & Google.',
       icon: IconCalendar,
-    },
-    {
-      id: 'shifts',
-      title: 'Schichtplaner & Statistik',
-      desc: '1/2/4/6-Wochen-Zeitskala (07–22 Uhr), 2 Spalten pro Tag, Farb-Taetigkeiten & Team-Analyse.',
-      icon: IconShifts,
     },
     {
       id: 'finance',
@@ -204,7 +204,7 @@ export function DashboardView({ user, summary, onNavigate, onRefresh }: Dashboar
           icon={IconMail}
           label="Ungelesene Mails"
           value={`${summary?.unreadMails ?? 0}`}
-          sub={`${summary?.upcomingShifts ?? 0} kommende Schichten`}
+          sub={`${summary?.upcomingShifts ?? 0} kommende Events`}
           accent="text-emerald-400"
           onClick={() => onNavigate('mail')}
         />

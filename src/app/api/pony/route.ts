@@ -7,8 +7,11 @@ import { canManagePonyPlan, getRoleRank } from '@/lib/roles';
 import { recordActivity } from '@/lib/activity';
 import {
   buildDefaultPonyHorses,
+  buildFooterFeedingRow,
   expandPonyAssignmentDates,
   formatYmdShortDe,
+  PONY_FOOTER_HORSE_ID,
+  sortPonyHorses,
   USER_ABSENCE_REASON_LABELS,
 } from '@/lib/pony';
 import { formatDateYmd } from '@/lib/shifts';
@@ -37,9 +40,19 @@ async function getOrSeedHorses(): Promise<PonyHorseRecord[]> {
   if (count === 0) {
     const defaults = buildDefaultPonyHorses();
     await ponyHorses.insertMany(defaults);
-    return defaults;
+    return sortPonyHorses(defaults);
   }
-  return ponyHorses.find({ active: true }).sort({ order: 1, createdAt: 1 }).toArray();
+
+  // Feste Fusszeile "Fuetterung" automatisch sicherstellen, falls noch nicht vorhanden
+  const existingFooter = await ponyHorses.findOne({
+    $or: [{ _id: PONY_FOOTER_HORSE_ID }, { isFooter: true }],
+  });
+  if (!existingFooter) {
+    await ponyHorses.insertOne(buildFooterFeedingRow());
+  }
+
+  const all = await ponyHorses.find({ active: true }).sort({ order: 1, createdAt: 1 }).toArray();
+  return sortPonyHorses(all);
 }
 
 export async function GET(req: NextRequest) {
@@ -73,7 +86,7 @@ export async function GET(req: NextRequest) {
           $or: [{ replacementUserId: null }, { replacementUserId: { $exists: false } }],
         })
         .sort({ date: 1, createdAt: 1 })
-        .limit(100)
+        .limit(500)
         .toArray(),
       users.find({ active: true }).toArray(),
       userAbsences.find({ endDate: { $gte: todayStr } }).sort({ startDate: 1 }).toArray(),

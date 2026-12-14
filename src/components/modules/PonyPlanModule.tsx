@@ -13,7 +13,7 @@ import {
 import { canManagePonyPlan, canViewPonyHistory } from '@/lib/roles';
 import {
   findAbsenceForUserOnDate, formatCareActivitiesText, formatYmdShortDe, getWeekParityInfo,
-  PONY_ABSENCE_LABELS, PONY_RECURRENCE_LABELS, USER_ABSENCE_REASON_LABELS,
+  isFooterHorse, PONY_ABSENCE_LABELS, PONY_CARE_MOOD_MAP, PONY_RECURRENCE_LABELS, USER_ABSENCE_REASON_LABELS,
 } from '@/lib/pony';
 import { formatDateYmd, getMondayOfWeek, hexToRgba, parseYmd } from '@/lib/shifts';
 import { IconPony } from '@/components/icons/HRIcons';
@@ -383,6 +383,75 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
     await loadPlan(true);
   };
 
+  const handleTakeoverRange = async (params: {
+    absentUserId: string;
+    absentUserName: string;
+    startDate?: string;
+    endDate?: string;
+    horseId?: string;
+  }) => {
+    const res = await fetch('/api/pony/takeover-range', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        absentUserId: params.absentUserId,
+        startDate: params.startDate,
+        endDate: params.endDate,
+        horseId: params.horseId,
+      }),
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      showToast('err', json.error || 'Zeitraum-Vertretung konnte nicht uebernommen werden.');
+      return;
+    }
+    setBookModalOpen(false);
+    const skipHint = json.skippedCount > 0 ? ` (${json.skippedCount} eigene Abwesenheitstage uebersprungen)` : '';
+    showToast(
+      'ok',
+      json.pendingParent
+        ? `${json.updatedCount} Vertretung(en) fuer ${params.absentUserName} als Geistereintrag vorgemerkt — wartet auf Eltern!${skipHint}`
+        : `Super! Du hast den kompletten Zeitraum fuer ${params.absentUserName} uebernommen (${json.updatedCount} Termine).${skipHint}`
+    );
+    window.dispatchEvent(new CustomEvent('hr-parent-approvals-changed'));
+    await loadPlan(true);
+  };
+
+  // Offene Abwesenheiten pro Person gruppieren (fuer 1-Klick Zeitraum-Vertretung!)
+  const groupedOpenAbsences = useMemo(() => {
+    const byUser = new Map<
+      string,
+      {
+        userId: string;
+        userDisplayName: string;
+        items: PonyAssignmentRecord[];
+        horses: string[];
+        firstDate: string;
+        lastDate: string;
+        reason?: PonyAbsenceReason | null;
+        note?: string | null;
+      }
+    >();
+    for (const ab of openAbsences) {
+      const cur = byUser.get(ab.userId) || {
+        userId: ab.userId,
+        userDisplayName: ab.userDisplayName,
+        items: [],
+        horses: [],
+        firstDate: ab.date,
+        lastDate: ab.date,
+        reason: ab.absenceReason,
+        note: ab.absenceNote,
+      };
+      cur.items.push(ab);
+      if (!cur.horses.includes(ab.horseName)) cur.horses.push(ab.horseName);
+      if (ab.date < cur.firstDate) cur.firstDate = ab.date;
+      if (ab.date > cur.lastDate) cur.lastDate = ab.date;
+      byUser.set(ab.userId, cur);
+    }
+    return Array.from(byUser.values()).sort((a, b) => a.firstDate.localeCompare(b.firstDate));
+  }, [openAbsences]);
+
   const handleCancelTakeover = async (entry: PonyAssignmentRecord) => {
     const res = await fetch(`/api/pony/${encodeURIComponent(entry._id)}`, {
       method: 'PATCH',
@@ -667,49 +736,83 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
         </div>
       )}
 
-      {/* OFFENE ABWESENHEITEN / ERSATZ-SUCHE BANNER */}
+      {/* OFFENE ABWESENHEITEN / ERSATZ-SUCHE BANNER (inkl. 1-Klick Zeitraum-Vertretung!) */}
       {openAbsences.length > 0 && (
-        <div className="rounded-2xl bg-rose-50 dark:bg-rose-950/45 border-2 border-rose-400 dark:border-rose-700 p-3.5 space-y-2 shadow-sm">
-          <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-rose-800 dark:text-rose-200">
+        <div className="rounded-2xl bg-rose-50 dark:bg-rose-950/45 border-2 border-rose-400 dark:border-rose-700 p-3.5 space-y-2.5 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold text-rose-800 dark:text-rose-200">
             <span className="flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 text-rose-500 animate-pulse shrink-0" />
-              Ersatz gesucht! ({openAbsences.length} offene Abwesenheit{openAbsences.length > 1 ? 'en' : ''})
+              Ersatz gesucht! ({openAbsences.length} offene{openAbsences.length > 1 ? ' Termine' : 'r Termin'})
             </span>
             <span className="text-[11px] font-medium opacity-80">
-              Klicke auf „Vertretung uebernehmen“, um einzuspringen
+              Bei mehrtägiger Abwesenheit kannst du mit 1 Klick den kompletten Zeitraum übernehmen
             </span>
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            {openAbsences.slice(0, 6).map((ab) => {
-              const dLabel = parseYmd(ab.date).toLocaleDateString('de-DE', {
-                weekday: 'short',
-                day: '2-digit',
-                month: '2-digit',
-              });
-              const parity = getWeekParityInfo(ab.date);
+          <div className="space-y-2">
+            {groupedOpenAbsences.map((grp) => {
+              const isMulti = grp.items.length > 1;
+              const isSelfGroup = grp.userId === user._id;
               return (
                 <div
-                  key={ab._id}
-                  className="rounded-xl bg-white dark:bg-[#23262B] border border-rose-300 dark:border-rose-700/80 px-3 py-2 flex items-center gap-3 text-xs shadow-sm"
+                  key={grp.userId}
+                  className="rounded-xl bg-white dark:bg-[#23262B] border border-rose-300 dark:border-rose-700/80 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs shadow-sm"
                 >
-                  <div>
-                    <div className="font-bold">
-                      {ab.horseName} • {dLabel} (Woche {parity.code})
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="font-extrabold text-sm flex flex-wrap items-center gap-1.5">
+                      <span>{grp.userDisplayName}</span>
+                      <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-rose-600 text-white">
+                        {grp.reason ? PONY_ABSENCE_LABELS[grp.reason] : 'Abwesend'}
+                      </span>
+                      <span className="text-[11px] font-bold text-[#1473e6] dark:text-[#60A5FA]">
+                        • {grp.horses.join(', ')}
+                      </span>
                     </div>
-                    <div className="text-[11px] text-rose-600 dark:text-rose-300">
-                      {ab.userDisplayName} faellt aus (
-                      {ab.absenceReason ? PONY_ABSENCE_LABELS[ab.absenceReason] : 'Abwesend'})
-                      {ab.absenceNote ? ` — „${ab.absenceNote}“` : ''}
+                    <div className="text-[11px] text-[#555555] dark:text-[#C4CBD4]">
+                      {isMulti ? (
+                        <>
+                          Zeitraum: <strong>{formatYmdShortDe(grp.firstDate)}</strong> bis{' '}
+                          <strong>{formatYmdShortDe(grp.lastDate)}</strong> ({grp.items.length} offene Termine)
+                        </>
+                      ) : (
+                        <>
+                          Termin: <strong>{parseYmd(grp.firstDate).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' })}</strong> (Woche {getWeekParityInfo(grp.firstDate).code})
+                        </>
+                      )}
+                      {grp.note ? ` — „${grp.note}“` : ''}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleTakeover(ab)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1.5 text-[11px] font-bold shrink-0 shadow-sm"
-                  >
-                    <HandHeart className="h-3.5 w-3.5" /> Vertretung uebernehmen
-                  </button>
+
+                  {!isSelfGroup && (
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      {isMulti ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleTakeoverRange({
+                              absentUserId: grp.userId,
+                              absentUserName: grp.userDisplayName,
+                              startDate: grp.firstDate,
+                              endDate: grp.lastDate,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 text-xs font-extrabold shadow-sm"
+                        >
+                          <HandHeart className="h-4 w-4 shrink-0" />
+                          Kompletten Zeitraum übernehmen ({grp.items.length} Termine)
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handleTakeover(grp.items[0])}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 text-xs font-extrabold shadow-sm"
+                        >
+                          <HandHeart className="h-4 w-4 shrink-0" />
+                          Vertretung übernehmen
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -813,7 +916,40 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                       </div>
                     </div>
 
-                    {canRemove && (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {ab.userId !== user._id &&
+                        openAbsences.some(
+                          (oa) =>
+                            oa.userId === ab.userId &&
+                            oa.date >= ab.startDate &&
+                            oa.date <= ab.endDate
+                        ) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleTakeoverRange({
+                                absentUserId: ab.userId,
+                                absentUserName: ab.userDisplayName,
+                                startDate: ab.startDate,
+                                endDate: ab.endDate,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 text-[10px] font-extrabold shadow-sm"
+                            title="Alle offenen Pony-Termine in diesem Abwesenheits-Zeitraum uebernehmen"
+                          >
+                            <HandHeart className="h-3 w-3" /> Zeitraum vertreten (
+                            {
+                              openAbsences.filter(
+                                (oa) =>
+                                  oa.userId === ab.userId &&
+                                  oa.date >= ab.startDate &&
+                                  oa.date <= ab.endDate
+                              ).length
+                            }
+                            )
+                          </button>
+                        )}
+                      {canRemove && (
                       <button
                         type="button"
                         onClick={async () => {
@@ -831,6 +967,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                         Aufheben
                       </button>
                     )}
+                    </div>
                   </div>
                 );
               })}
@@ -994,15 +1131,29 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                   </thead>
 
                   <tbody className="divide-y-2 divide-[#B4B4B4] dark:divide-[#4C4C4C]">
-                    {horses.map((horse) => (
-                      <tr key={horse._id} className="align-top">
-                        {/* Linke Pferde-Spalte (kompakt & klar) */}
+                    {horses.map((horse) => {
+                      const isFooter = isFooterHorse(horse);
+                      return (
+                      <tr
+                        key={horse._id}
+                        className={`align-top ${
+                          isFooter
+                            ? 'border-t-[3px] border-t-[#6E6E6E] dark:border-t-[#9CA3AF] bg-amber-500/[0.06] dark:bg-amber-950/20'
+                            : ''
+                        }`}
+                      >
+                        {/* Linke Pferde-Spalte (kompakt & klar; Fuetterung als feste Fusszeile) */}
                         <td
-                          className="py-2 px-2.5 border-r-[3px] border-[#6E6E6E] dark:border-[#8C8C8C] bg-[#E2E2E2] dark:bg-[#25282E] align-middle"
+                          className={`py-2 px-2.5 border-r-[3px] border-[#6E6E6E] dark:border-[#8C8C8C] align-middle ${
+                            isFooter
+                              ? 'bg-amber-500/15 dark:bg-amber-950/45'
+                              : 'bg-[#E2E2E2] dark:bg-[#25282E]'
+                          }`}
                           style={{ borderLeft: `5px solid ${horse.colorHex}` }}
                         >
-                          <div className="font-extrabold text-[15px] sm:text-base text-[#1E1E1E] dark:text-white leading-tight">
-                            {horse.name}
+                          <div className="font-extrabold text-[15px] sm:text-base text-[#1E1E1E] dark:text-white leading-tight flex items-center gap-1.5">
+                            {isFooter && <span aria-hidden="true">🌾</span>}
+                            <span>{horse.name}</span>
                           </div>
                           {horse.subtitle && horse.subtitle.trim().toLowerCase() !== 'misten & bewegen' && (
                             <div className="text-[10.5px] text-[#5A5A5A] dark:text-[#A0A8B2] mt-0.5 leading-tight">
@@ -1159,7 +1310,11 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                                                 </>
                                               ) : item.careCompleted ? (
                                                 <>
-                                                  <CheckCircle2 className="h-3 w-3 shrink-0" />
+                                                  {item.careMood && PONY_CARE_MOOD_MAP[item.careMood] ? (
+                                                    <span>{PONY_CARE_MOOD_MAP[item.careMood].emoji}</span>
+                                                  ) : (
+                                                    <CheckCircle2 className="h-3 w-3 shrink-0" />
+                                                  )}
                                                   <span>OK</span>
                                                 </>
                                               ) : (
@@ -1182,6 +1337,8 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                                             >
                                               {item.careHasIssue ? (
                                                 <AlertTriangle className="h-3 w-3" />
+                                              ) : item.careMood && PONY_CARE_MOOD_MAP[item.careMood] ? (
+                                                <span>{PONY_CARE_MOOD_MAP[item.careMood].emoji}</span>
                                               ) : (
                                                 <CheckCircle2 className="h-3 w-3" />
                                               )}
@@ -1277,7 +1434,8 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                           );
                         })}
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1378,14 +1536,37 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                       )}
 
                     {editingEntry.isAbsent &&
-                      !editingEntry.replacementUserId && (
-                        <button
-                          type="button"
-                          onClick={() => void handleTakeover(editingEntry)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 font-bold"
-                        >
-                          <HandHeart className="h-3.5 w-3.5" /> Vertretung uebernehmen
-                        </button>
+                      !editingEntry.replacementUserId &&
+                      editingEntry.userId !== user._id && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void handleTakeover(editingEntry)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 font-bold"
+                          >
+                            <HandHeart className="h-3.5 w-3.5" /> Nur diesen Tag vertreten
+                          </button>
+                          {openAbsences.filter((oa) => oa.userId === editingEntry.userId).length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const userOpen = openAbsences.filter(
+                                  (oa) => oa.userId === editingEntry.userId
+                                );
+                                void handleTakeoverRange({
+                                  absentUserId: editingEntry.userId,
+                                  absentUserName: editingEntry.userDisplayName,
+                                  startDate: userOpen[0]?.date,
+                                  endDate: userOpen[userOpen.length - 1]?.date,
+                                });
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white px-3 py-1.5 font-bold"
+                            >
+                              <HandHeart className="h-3.5 w-3.5" /> Kompletten Zeitraum (
+                              {openAbsences.filter((oa) => oa.userId === editingEntry.userId).length} Tage)
+                            </button>
+                          )}
+                        </>
                       )}
 
                     {editingEntry.isAbsent &&

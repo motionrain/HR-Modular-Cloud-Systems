@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { canViewPonyHistory, getRoleRank } from '@/lib/roles';
-import { formatCareActivitiesText, PONY_TASK_META } from '@/lib/pony';
+import { formatCareActivitiesText, PONY_CARE_MOOD_MAP, PONY_TASK_META, sortPonyHorses } from '@/lib/pony';
 import { formatDateYmd } from '@/lib/shifts';
 
 export const dynamic = 'force-dynamic';
@@ -53,7 +53,7 @@ export async function GET(req: NextRequest) {
         .sort({ date: -1, careLoggedAt: -1, createdAt: -1 })
         .limit(3000)
         .toArray(),
-      ponyHorses.find({ active: true }).sort({ order: 1, createdAt: 1 }).toArray(),
+      ponyHorses.find({ active: true }).sort({ order: 1, createdAt: 1 }).toArray().then(sortPonyHorses),
       users.find({ active: true }).toArray(),
     ]);
 
@@ -76,8 +76,9 @@ export async function GET(req: NextRequest) {
 
       if (q) {
         const actsText = formatCareActivitiesText(e.careActivities);
+        const moodLabel = e.careMood ? PONY_CARE_MOOD_MAP[e.careMood]?.label || '' : '';
         const taskLabel = PONY_TASK_META[e.taskKind]?.label || '';
-        const hay = `${e.horseName} ${e.userDisplayName} ${e.replacementUserDisplayName || ''} ${e.careLoggedByName || ''} ${e.careNote || ''} ${e.note || ''} ${actsText} ${taskLabel}`.toLowerCase();
+        const hay = `${e.horseName} ${e.userDisplayName} ${e.replacementUserDisplayName || ''} ${e.careLoggedByName || ''} ${e.careNote || ''} ${e.note || ''} ${actsText} ${moodLabel} ${taskLabel}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;

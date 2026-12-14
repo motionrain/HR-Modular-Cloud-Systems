@@ -72,7 +72,7 @@ const MOBILE_MODULE_TITLES: Record<ModuleId, string> = {
   files: 'Dateien',
   tasks: 'Aufgaben',
   calendar: 'Termine',
-  shifts: 'Schichten & Events',
+  shifts: 'Eventplaner',
   finance: 'Vereins-Finanzen',
   mail: 'Cloud-Mail',
   team: 'Mitglieder',
@@ -165,8 +165,8 @@ export function CloudShell({
     tileAccent: string;
   }> = [
     { id: 'pony', label: 'Start (Pony-Plan)', shortLabel: 'Ponys', icon: IconPony, visible: true, tileAccent: 'bg-amber-500/15 text-amber-500 border-amber-500/40' },
+    { id: 'shifts', label: 'Eventplaner', shortLabel: 'Events', icon: IconShifts, visible: true, tileAccent: 'bg-emerald-500/15 text-emerald-500 border-emerald-500/40' },
     { id: 'dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: IconDashboard, visible: true, tileAccent: 'bg-sky-500/15 text-sky-500 border-sky-500/40' },
-    { id: 'shifts', label: 'Schichtplaner', shortLabel: 'Schichten', icon: IconShifts, visible: true, tileAccent: 'bg-emerald-500/15 text-emerald-500 border-emerald-500/40' },
     { id: 'calendar', label: 'Kalender', shortLabel: 'Termine', icon: IconCalendar, visible: true, tileAccent: 'bg-violet-500/15 text-violet-500 border-violet-500/40' },
     { id: 'chat', label: 'Chat', shortLabel: 'Chat', icon: IconChat, visible: canChat, tileAccent: 'bg-indigo-500/15 text-indigo-500 border-indigo-500/40' },
     { id: 'files', label: 'Dateien', shortLabel: 'Dateien', icon: IconFiles, visible: true, tileAccent: 'bg-blue-500/15 text-blue-500 border-blue-500/40' },

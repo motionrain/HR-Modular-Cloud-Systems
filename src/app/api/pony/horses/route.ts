@@ -5,6 +5,7 @@ import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { canManagePonyPlan } from '@/lib/roles';
 import { recordActivity } from '@/lib/activity';
+import { isFooterHorse, PONY_FOOTER_HORSE_ID } from '@/lib/pony';
 import { PonyHorseRecord } from '@/types';
 
 export const dynamic = 'force-dynamic';
@@ -12,7 +13,7 @@ export const dynamic = 'force-dynamic';
 const saveHorseSchema = z.object({
   id: z.string().optional(),
   name: z.string().trim().min(1, 'Name des Pferdes / Ponys erforderlich').max(60),
-  subtitle: z.string().max(120).optional().default('Misten & Bewegen'),
+  subtitle: z.string().max(120).optional().default(''),
   colorHex: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#1473e6'),
 });
 
@@ -75,13 +76,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ horse: updated });
     }
 
-    const count = await ponyHorses.countDocuments({ active: true });
+    // Neues Pferd immer ueber der festen Fusszeile "Fuetterung" einsortieren!
+    const nonFooterCount = await ponyHorses.countDocuments({
+      active: true,
+      _id: { $ne: PONY_FOOTER_HORSE_ID },
+      isFooter: { $ne: true },
+    });
+
     const doc: PonyHorseRecord = {
       _id: crypto.randomUUID(),
       name: d.name,
       subtitle: d.subtitle.trim(),
       colorHex: d.colorHex,
-      order: count,
+      order: nonFooterCount,
+      isFooter: false,
       active: true,
       createdAt: now,
       updatedAt: now,
@@ -120,10 +128,20 @@ export async function PATCH(req: NextRequest) {
 
     const { ponyHorses } = await getCollections();
     const now = new Date().toISOString();
+
+    const regularIds = parsed.data.orderedIds.filter((id) => id !== PONY_FOOTER_HORSE_ID);
     await Promise.all(
-      parsed.data.orderedIds.map((id, idx) =>
-        ponyHorses.updateOne({ _id: id }, { $set: { order: idx, updatedAt: now } })
+      regularIds.map((id, idx) =>
+        ponyHorses.updateOne(
+          { _id: id, isFooter: { $ne: true } },
+          { $set: { order: idx, updatedAt: now } }
+        )
       )
+    );
+    // Fusszeile immer fest ganz unten belassen
+    await ponyHorses.updateMany(
+      { $or: [{ _id: PONY_FOOTER_HORSE_ID }, { isFooter: true }] },
+      { $set: { order: 999999, isFooter: true, updatedAt: now } }
     );
 
     return NextResponse.json({ ok: true });
@@ -148,6 +166,13 @@ export async function DELETE(req: NextRequest) {
     const { ponyHorses, ponyAssignments } = await getCollections();
     const existing = await ponyHorses.findOne({ _id: id });
     if (!existing) return NextResponse.json({ error: 'Pferd nicht gefunden' }, { status: 404 });
+
+    if (isFooterHorse(existing)) {
+      return NextResponse.json(
+        { error: 'Die feste Fußzeile „Fütterung“ bleibt immer ganz unten und kann nicht gelöscht werden.' },
+        { status: 400 }
+      );
+    }
 
     await ponyHorses.deleteOne({ _id: id });
     await ponyAssignments.deleteMany({ horseId: id });
