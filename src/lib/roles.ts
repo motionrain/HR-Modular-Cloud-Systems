@@ -106,3 +106,11 @@ export function canManageFinance(role: UserRole | string): boolean {
 export function canManagePonyPlan(role: UserRole | string): boolean {
   return role === 'admin' || role === 'manager' || role === 'verwaltung';
 }
+
+/**
+ * Pony- & Pferde-Pflege-Historie / Log-Uebersicht & Export:
+ * Strikt nur fuer Administrator und Manager sichtbar (nicht fuer Verwaltung oder Benutzer).
+ */
+export function canViewPonyHistory(role: UserRole | string): boolean {
+  return role === 'admin' || role === 'manager';
+}

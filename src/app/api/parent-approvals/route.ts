@@ -4,7 +4,7 @@ import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { canManagePonyPlan } from '@/lib/roles';
 import { recordActivity } from '@/lib/activity';
-import { formatYmdShortDe, PONY_TASK_META } from '@/lib/pony';
+import { formatYmdShortDe } from '@/lib/pony';
 import { formatDateYmd } from '@/lib/shifts';
 
 export const dynamic = 'force-dynamic';
@@ -103,7 +103,6 @@ export async function GET() {
     }> = [];
 
     for (const p of pendingPonyList) {
-      const taskLabel = PONY_TASK_META[p.taskKind]?.label || 'Misten & Bewegen';
       items.push({
         id: `pony_${p._id}`,
         kind: 'pony',
@@ -112,7 +111,7 @@ export async function GET() {
         childUserId: p.userId,
         childDisplayName: p.userDisplayName,
         isMyChild: myChildIds.has(p.userId),
-        title: `Pony-Plan: ${p.horseName} (${taskLabel})`,
+        title: `Pony-Plan: ${p.horseName}`, 
         subtitle: `${formatYmdShortDe(p.date)}${p.recurrence !== 'none' ? ' • Wiederkehrende Serie' : ''}${p.note ? ` • „${p.note}“` : ''}`,
         date: p.date,
         horseId: p.horseId,

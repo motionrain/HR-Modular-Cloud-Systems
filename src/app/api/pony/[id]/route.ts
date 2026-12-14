@@ -5,13 +5,13 @@ import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { canManagePonyPlan } from '@/lib/roles';
 import { recordActivity } from '@/lib/activity';
-import { formatYmdShortDe, PONY_ABSENCE_LABELS, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
+import { formatCareActivitiesText, formatYmdShortDe, PONY_ABSENCE_LABELS, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
 
 export const dynamic = 'force-dynamic';
 
 const patchAssignmentSchema = z.object({
   action: z
-    .enum(['edit', 'move', 'absent', 'cancel_absent', 'takeover', 'cancel_takeover', 'parent_approve', 'parent_takeover'])
+    .enum(['edit', 'move', 'absent', 'cancel_absent', 'takeover', 'cancel_takeover', 'parent_approve', 'parent_takeover', 'document'])
     .optional()
     .default('edit'),
   scope: z.enum(['single', 'series']).optional().default('single'),
@@ -25,6 +25,13 @@ const patchAssignmentSchema = z.object({
   absenceReason: z.enum(['krankheit', 'urlaub', 'schule_arbeit', 'sonstiges']).optional(),
   absenceNote: z.string().max(300).optional(),
   notifyChat: z.boolean().optional().default(true),
+  careCompleted: z.boolean().optional(),
+  careActivities: z
+    .array(z.enum(['gemistet', 'gefuettert', 'wasser', 'geputzt', 'hufe', 'bewegt', 'gesundheit_ok']))
+    .optional(),
+  careNote: z.string().max(400).optional(),
+  careHasIssue: z.boolean().optional().default(false),
+  notifyChatOnIssue: z.boolean().optional().default(true),
 });
 
 export async function PATCH(
@@ -350,6 +357,77 @@ export async function PATCH(
           },
         }
       );
+      const updated = await ponyAssignments.findOne({ _id: id });
+      return NextResponse.json({ assignment: updated });
+    }
+
+    // 5d. Schlichte Pflege-Dokumentation (auch fuer Kinder & Vertretungen!)
+    if (d.action === 'document') {
+      const isReplacement = existing.replacementUserId === user._id;
+      if (!isOwner && !isReplacement && !isParentOfEntry && !isManager) {
+        return NextResponse.json(
+          { error: 'Du kannst nur deine eigenen (oder vertretene) Schichten dokumentieren.' },
+          { status: 403 }
+        );
+      }
+
+      const cleanActivities = Array.from(new Set(d.careActivities || []));
+      const cleanCareNote = (d.careNote || '').trim();
+      const hasIssue = Boolean(d.careHasIssue);
+      const completed =
+        d.careCompleted !== undefined
+          ? d.careCompleted
+          : cleanActivities.length > 0 || cleanCareNote.length > 0 || hasIssue;
+
+      await ponyAssignments.updateOne(
+        { _id: id },
+        {
+          $set: {
+            careCompleted: completed,
+            careActivities: cleanActivities,
+            careNote: cleanCareNote || null,
+            careHasIssue: completed ? hasIssue : false,
+            careLoggedAt: completed ? now : null,
+            careLoggedBy: completed ? user._id : null,
+            careLoggedByName: completed ? actorName : null,
+            updatedAt: now,
+          },
+        }
+      );
+
+      const actList = formatCareActivitiesText(cleanActivities);
+      await recordActivity({
+        action: 'pony_documented',
+        actor: user,
+        targetUserId: existing.userId,
+        targetUsername: existing.username,
+        details: completed
+          ? `${hasIssue ? '[AUFFAELLIGKEIT] ' : ''}Pflege-Doku fuer ${existing.horseName} (${existing.date}) von ${actorName}: ${actList || 'Erledigt'}${cleanCareNote ? ` — „${cleanCareNote}“` : ''}`
+          : `Pflege-Doku fuer ${existing.horseName} (${existing.date}) zurueckgesetzt.`,
+      });
+
+      if (completed && hasIssue && d.notifyChatOnIssue) {
+        try {
+          const generalChannel = await channels.findOne({ isPublic: true });
+          if (generalChannel) {
+            await messages.insertOne({
+              _id: crypto.randomUUID(),
+              channelId: generalChannel._id,
+              senderId: user._id,
+              senderUsername: user.username,
+              senderDisplayName: actorName,
+              senderAvatarUrl: user.profile.avatarUrl || null,
+              content:
+                `⚠️ Besonderheit / Vorfall bei **${existing.horseName}** (${formatYmdShortDe(existing.date)}, gemeldet von ${actorName}): ` +
+                (cleanCareNote ? `„${cleanCareNote}“` : 'Bitte im Pony-Plan nachschauen!'),
+              createdAt: now,
+            });
+          }
+        } catch {
+          // Optionaler Chat-Hinweis
+        }
+      }
+
       const updated = await ponyAssignments.findOne({ _id: id });
       return NextResponse.json({ assignment: updated });
     }

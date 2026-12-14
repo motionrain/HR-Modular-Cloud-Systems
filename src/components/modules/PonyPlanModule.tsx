@@ -4,21 +4,23 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight,
   GripVertical, HandHeart, Plus, RefreshCw, Repeat, Settings2,
-  Trash2, UserMinus, UserPlus, X, XCircle, Ghost, Check,
+  Trash2, UserMinus, UserPlus, X, XCircle, Ghost, Check, ClipboardCheck, History,
 } from 'lucide-react';
 import {
   PonyAbsenceReason, PonyAssignmentRecord, PonyHorseRecord,
-  PonyRecurrenceMode, PonyTaskKind, PublicUser, UserAbsenceRecord,
+  PonyRecurrenceMode, PublicUser, UserAbsenceRecord,
 } from '@/types';
-import { canManagePonyPlan } from '@/lib/roles';
+import { canManagePonyPlan, canViewPonyHistory } from '@/lib/roles';
 import {
-  findAbsenceForUserOnDate, formatYmdShortDe, getWeekParityInfo,
-  PONY_ABSENCE_LABELS, PONY_RECURRENCE_LABELS, PONY_TASK_META, USER_ABSENCE_REASON_LABELS,
+  findAbsenceForUserOnDate, formatCareActivitiesText, formatYmdShortDe, getWeekParityInfo,
+  PONY_ABSENCE_LABELS, PONY_RECURRENCE_LABELS, USER_ABSENCE_REASON_LABELS,
 } from '@/lib/pony';
 import { formatDateYmd, getMondayOfWeek, hexToRgba, parseYmd } from '@/lib/shifts';
 import { IconPony } from '@/components/icons/HRIcons';
 import { PonyHorsesModal } from '@/components/pony/PonyHorsesModal';
 import { UserAbsenceModal } from '@/components/pony/UserAbsenceModal';
+import { PonyCareDocModal } from '@/components/pony/PonyCareDocModal';
+import { PonyHistoryView } from '@/components/pony/PonyHistoryView';
 
 interface MemberItem {
   _id: string;
@@ -35,6 +37,9 @@ const WEEKDAYS_SHORT = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 
 export function PonyPlanModule({ user }: { user: PublicUser }) {
   const canManage = canManagePonyPlan(user.role);
+  const canViewHistory = canViewPonyHistory(user.role);
+  const [activeTab, setActiveTab] = useState<'plan' | 'history'>('plan');
+  const [careDocTarget, setCareDocTarget] = useState<PonyAssignmentRecord | null>(null);
   const today = useMemo(() => new Date(), []);
   const todayYmd = formatDateYmd(today);
 
@@ -68,8 +73,6 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
   const [bHorseId, setBHorseId] = useState<string>('');
   const [bDate, setBDate] = useState<string>(todayYmd);
   const [bUserId, setBUserId] = useState<string>(user._id);
-  const [bTaskKind, setBTaskKind] = useState<PonyTaskKind>('misten_bewegen');
-  const [bNote, setBNote] = useState<string>('');
   const [bRecurrence, setBRecurrence] = useState<PonyRecurrenceMode>('none');
   const [bWeekdays, setBWeekdays] = useState<number[]>([]);
   const [bWeeksSpan, setBWeeksSpan] = useState<string>('8');
@@ -191,8 +194,6 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
     setBHorseId(targetHorse);
     setBDate(targetDate);
     setBUserId(user._id);
-    setBTaskKind('misten_bewegen');
-    setBNote('');
     setBRecurrence('none');
     setBWeekdays([wd]);
     setBWeeksSpan('8');
@@ -205,8 +206,6 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
     setBHorseId(entry.horseId);
     setBDate(entry.date);
     setBUserId(entry.userId);
-    setBTaskKind(entry.taskKind);
-    setBNote(entry.note || '');
     setBRecurrence(entry.recurrence || 'none');
     setBWeekdays([(parseYmd(entry.date).getDay() + 6) % 7]);
     setBWeeksSpan('8');
@@ -229,8 +228,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
             horseId: canManage ? bHorseId : undefined,
             date: canManage ? bDate : undefined,
             userId: canManage ? bUserId : undefined,
-            taskKind: bTaskKind,
-            note: bNote,
+            taskKind: 'misten_bewegen',
           }),
         });
         const json = await res.json();
@@ -251,8 +249,8 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
           horseId: bHorseId,
           date: bDate,
           userId: canManage ? bUserId : user._id,
-          taskKind: bTaskKind,
-          note: bNote,
+          taskKind: 'misten_bewegen',
+          note: '',
           recurrence: bRecurrence,
           weekdays: bRecurrence !== 'none' ? bWeekdays : undefined,
           weeksCount: bRecurrence !== 'none' ? Number(bWeeksSpan) || 8 : 1,
@@ -462,12 +460,42 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
               </span>
             </div>
             <p className="text-xs text-[#555555] dark:text-[#B0B8C2] mt-0.5">
-              Taegliche Pflege, Misten &amp; Bewegen • Selbst eintragen (inkl. Woechentlicher Wiederholung) • Abwesenheit &amp; Vertretung
+              Taegliche Pferde-Betreuung • Selbst eintragen (inkl. Wiederholung) • Pflege-Doku &amp; Vertretung
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Ansicht-Umschalter: Plan | Historie & Log (STRIKT nur Admin & Manager!) */}
+          {canViewHistory && (
+            <div className="inline-flex rounded-xl bg-[#D6D6D6] dark:bg-[#242424] p-0.5 border border-[#B4B4B4] dark:border-[#444444]">
+              <button
+                type="button"
+                onClick={() => setActiveTab('plan')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                  activeTab === 'plan'
+                    ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
+                    : 'text-[#3A3A3A] dark:text-[#CCCCCC]'
+                }`}
+              >
+                <IconPony className="h-3.5 w-3.5" /> Plan
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('history')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                  activeTab === 'history'
+                    ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
+                    : 'text-[#3A3A3A] dark:text-[#CCCCCC]'
+                }`}
+              >
+                <History className="h-3.5 w-3.5" /> Historie &amp; Log
+              </button>
+            </div>
+          )}
+
+          {activeTab === 'plan' && (
+            <>
           {/* Wochen-Auswahl 1 bis 6 Wochen */}
           <div
             className="inline-flex rounded-xl bg-[#D6D6D6] dark:bg-[#242424] p-0.5 border border-[#B4B4B4] dark:border-[#444444]"
@@ -557,8 +585,16 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
           >
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
+            </>
+          )}
         </div>
       </div>
+
+      {/* HISTORIE & LOG ANSICHT (NUR ADMIN & MANAGER) */}
+      {canViewHistory && activeTab === 'history' && <PonyHistoryView user={user} />}
+
+      {activeTab === 'plan' && (
+        <>
 
       {/* Toast Meldung */}
       {toast && (
@@ -755,7 +791,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
       {/* ====================================================================
           WOCHEN-MATRIZEN (1 bis 6 Wochen, jeweils Woche A [Gerade] & Woche B [Ungerade])
          ==================================================================== */}
-      <div className="space-y-5">
+      <div className="space-y-3.5">
         {visibleWeeks.map((weekDays) => {
           const parity = getWeekParityInfo(weekDays[0]);
           const isA = parity.code === 'A';
@@ -779,7 +815,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
             >
               {/* Farbiges Woche-A / Woche-B Banner */}
               <div
-                className={`px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-white ${
+                className={`px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-white ${
                   isA
                     ? 'bg-gradient-to-r from-[#1473e6] to-[#0284c7]'
                     : 'bg-gradient-to-r from-[#6d28d9] to-[#9333ea]'
@@ -815,7 +851,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                           : 'bg-violet-500/[0.08] dark:bg-violet-950/35'
                       }`}
                     >
-                      <th className="w-[155px] py-2.5 px-3 text-left border-r-[3px] border-[#6E6E6E] dark:border-[#8C8C8C]">
+                      <th className="w-[130px] py-2 px-2.5 text-left border-r-[3px] border-[#6E6E6E] dark:border-[#8C8C8C]">
                         <div className="text-xs font-extrabold uppercase tracking-wider text-[#333333] dark:text-[#E5E5E5]">
                           Pferd / Pony
                         </div>
@@ -830,7 +866,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                         return (
                           <th
                             key={ymd}
-                            className={`py-2 px-2.5 text-left border-r-[3px] last:border-r-0 border-[#6E6E6E] dark:border-[#8C8C8C] ${
+                            className={`py-1.5 px-2 text-left border-r-[3px] last:border-r-0 border-[#6E6E6E] dark:border-[#8C8C8C] ${
                               isToday ? 'bg-[#1473e6]/20' : ''
                             }`}
                           >
@@ -863,16 +899,16 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                   <tbody className="divide-y-2 divide-[#B4B4B4] dark:divide-[#4C4C4C]">
                     {horses.map((horse) => (
                       <tr key={horse._id} className="align-top">
-                        {/* Linke Pferde-Spalte */}
+                        {/* Linke Pferde-Spalte (kompakt & klar) */}
                         <td
-                          className="py-3 px-3 border-r-[3px] border-[#6E6E6E] dark:border-[#8C8C8C] bg-[#E2E2E2] dark:bg-[#25282E]"
+                          className="py-2 px-2.5 border-r-[3px] border-[#6E6E6E] dark:border-[#8C8C8C] bg-[#E2E2E2] dark:bg-[#25282E] align-middle"
                           style={{ borderLeft: `5px solid ${horse.colorHex}` }}
                         >
-                          <div className="font-extrabold text-sm sm:text-base text-[#1E1E1E] dark:text-white">
+                          <div className="font-extrabold text-[15px] sm:text-base text-[#1E1E1E] dark:text-white leading-tight">
                             {horse.name}
                           </div>
-                          {horse.subtitle && (
-                            <div className="text-[11px] text-[#5A5A5A] dark:text-[#A0A8B2] mt-0.5 leading-snug">
+                          {horse.subtitle && horse.subtitle.trim().toLowerCase() !== 'misten & bewegen' && (
+                            <div className="text-[10.5px] text-[#5A5A5A] dark:text-[#A0A8B2] mt-0.5 leading-tight">
                               {horse.subtitle}
                             </div>
                           )}
@@ -907,7 +943,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                                   ? hexToRgba('#1473e6', 0.2)
                                   : undefined,
                               }}
-                              className={`group p-2 min-h-[84px] border-r-[3px] last:border-r-0 border-[#6E6E6E] dark:border-[#8C8C8C] transition cursor-pointer ${
+                              className={`group p-1.5 align-top border-r-[3px] last:border-r-0 border-[#6E6E6E] dark:border-[#8C8C8C] transition cursor-pointer ${
                                 isToday
                                   ? 'bg-[#1473e6]/[0.07]'
                                   : dIdx % 2 === 1
@@ -915,7 +951,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                                   : ''
                               } hover:bg-[#1473e6]/[0.08]`}
                             >
-                              <div className="space-y-1.5 min-h-[68px] flex flex-col">
+                              <div className="space-y-1 min-h-[42px] flex flex-col">
                                 {cellItems.map((item) => {
                                   const isMine =
                                     item.userId === user._id ||
@@ -926,9 +962,14 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                                     item.isAbsent && !item.replacementUserId;
                                   const hasReplacement =
                                     item.isAbsent && Boolean(item.replacementUserId);
-                                  const taskMeta =
-                                    PONY_TASK_META[item.taskKind] ||
-                                    PONY_TASK_META.misten_bewegen;
+                                  const canDoc =
+                                    !needsReplacement &&
+                                    (isMine || isMyChildsEntry || canManage);
+                                  const docTooltip = item.careCompleted
+                                    ? `${formatCareActivitiesText(item.careActivities) || 'Erledigt'}${
+                                        item.careNote ? ` • Notiz: ${item.careNote}` : ''
+                                      }`
+                                    : 'Pflege dokumentieren';
 
                                   return (
                                     <div
@@ -947,30 +988,35 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                                         e.stopPropagation();
                                         openEditModal(item);
                                       }}
-                                      className={`rounded-xl p-2 border-2 transition shadow-sm ${
+                                      className={`rounded-lg px-2 py-1.5 border transition shadow-sm ${
                                         canManage ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
                                       } ${
                                         isGhostPending
                                           ? 'border-dashed border-amber-500 bg-amber-500/10 opacity-85'
+                                          : item.careHasIssue
+                                          ? 'bg-amber-500/15 border-amber-500'
                                           : needsReplacement
                                           ? 'bg-rose-500/15 border-rose-500 text-rose-950 dark:text-rose-100'
                                           : hasReplacement
                                           ? 'bg-emerald-500/15 border-emerald-500/80'
+                                          : item.careCompleted
+                                          ? 'bg-emerald-500/10 border-emerald-500/70'
                                           : isMine
                                           ? 'bg-[#1473e6]/20 border-[#1473e6]'
                                           : 'bg-white dark:bg-[#23262C] border-[#B8B8B8] dark:border-[#4A505A] hover:border-[#1473e6]'
                                       }`}
                                     >
-                                      <div className="flex items-center justify-between gap-1">
-                                        <div className="flex items-center gap-1 min-w-0">
+                                      {/* Kompakte Hauptzeile: Grosser Name links + kompakter Doku-Button rechts */}
+                                      <div className="flex items-center justify-between gap-1.5">
+                                        <div className="flex items-center gap-1 min-w-0 flex-1">
                                           {canManage && (
-                                            <GripVertical className="h-3 w-3 opacity-50 shrink-0" />
+                                            <GripVertical className="h-3.5 w-3.5 opacity-45 shrink-0" />
                                           )}
                                           {isGhostPending && (
                                             <Ghost className="h-3.5 w-3.5 text-amber-500 shrink-0" />
                                           )}
                                           <span
-                                            className={`text-xs font-extrabold truncate ${
+                                            className={`text-sm font-extrabold tracking-tight truncate text-[#141414] dark:text-white ${
                                               needsReplacement ? 'line-through opacity-75' : ''
                                             }`}
                                           >
@@ -978,41 +1024,92 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                                           </span>
                                         </div>
 
-                                        {item.recurrence !== 'none' && (
-                                          <span
-                                            title={PONY_RECURRENCE_LABELS[item.recurrence]}
-                                            className="inline-flex items-center gap-0.5 text-[9px] font-extrabold px-1 py-0.2 rounded bg-black/10 dark:bg-white/15 shrink-0"
-                                          >
-                                            <Repeat className="h-2.5 w-2.5" />
-                                            {item.recurrence === 'weekly_a'
-                                              ? 'A'
-                                              : item.recurrence === 'weekly_b'
-                                              ? 'B'
-                                              : 'A/B'}
-                                          </span>
-                                        )}
+                                        <div className="flex items-center gap-1 shrink-0">
+                                          {item.recurrence !== 'none' && (
+                                            <span
+                                              title={PONY_RECURRENCE_LABELS[item.recurrence]}
+                                              className="inline-flex items-center text-[9px] font-extrabold px-1 py-0.5 rounded bg-black/10 dark:bg-white/15"
+                                            >
+                                              <Repeat className="h-2.5 w-2.5" />
+                                            </span>
+                                          )}
+
+                                          {canDoc && (
+                                            <button
+                                              type="button"
+                                              title={docTooltip}
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                setCareDocTarget(item);
+                                              }}
+                                              className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-extrabold transition ${
+                                                item.careHasIssue
+                                                  ? 'bg-amber-600 hover:bg-amber-700 text-white shadow-sm'
+                                                  : item.careCompleted
+                                                  ? 'bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-700 dark:text-emerald-300 border border-emerald-500/50'
+                                                  : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm'
+                                              }`}
+                                            >
+                                              {item.careHasIssue ? (
+                                                <>
+                                                  <AlertTriangle className="h-3 w-3 shrink-0" />
+                                                  <span>Info</span>
+                                                </>
+                                              ) : item.careCompleted ? (
+                                                <>
+                                                  <CheckCircle2 className="h-3 w-3 shrink-0" />
+                                                  <span>OK</span>
+                                                </>
+                                              ) : (
+                                                <>
+                                                  <ClipboardCheck className="h-3 w-3 shrink-0" />
+                                                  <span>Doku</span>
+                                                </>
+                                              )}
+                                            </button>
+                                          )}
+
+                                          {!canDoc && item.careCompleted && (
+                                            <span
+                                              title={docTooltip}
+                                              className={`inline-flex items-center gap-0.5 text-[10px] font-extrabold px-1.5 py-0.5 rounded-md ${
+                                                item.careHasIssue
+                                                  ? 'bg-amber-500 text-white'
+                                                  : 'bg-emerald-600/20 text-emerald-700 dark:text-emerald-300'
+                                              }`}
+                                            >
+                                              {item.careHasIssue ? (
+                                                <AlertTriangle className="h-3 w-3" />
+                                              ) : (
+                                                <CheckCircle2 className="h-3 w-3" />
+                                              )}
+                                            </span>
+                                          )}
+                                        </div>
                                       </div>
 
-                                      {/* Tätigkeit */}
-                                      <div className="mt-1">
-                                        <span
-                                          className={`inline-block text-[10px] font-bold px-1.5 py-0.2 rounded border ${taskMeta.badgeCls}`}
+                                      {/* Kurze Doku-Notiz / Vorfall-Hinweis (nur wenn ausgefuellt) */}
+                                      {item.careNote && (
+                                        <div
+                                          title={item.careNote}
+                                          className={`mt-1 text-[10.5px] leading-tight truncate flex items-center gap-1 ${
+                                            item.careHasIssue
+                                              ? 'font-extrabold text-amber-700 dark:text-amber-300'
+                                              : 'opacity-80 italic'
+                                          }`}
                                         >
-                                          {taskMeta.short}
-                                        </span>
-                                      </div>
-
-                                      {item.note && (
-                                        <div className="text-[10px] opacity-80 mt-0.5 truncate">
-                                          {item.note}
+                                          {item.careHasIssue && (
+                                            <AlertTriangle className="h-3 w-3 text-amber-500 shrink-0" />
+                                          )}
+                                          <span className="truncate">{item.careNote}</span>
                                         </div>
                                       )}
 
                                       {isGhostPending && (
-                                        <div className="mt-1.5 pt-1 border-t border-dashed border-amber-500/40 space-y-1">
-                                          <div className="text-[10px] font-extrabold text-amber-700 dark:text-amber-300">
-                                            Geistereintrag • Wartet auf Eltern
-                                          </div>
+                                        <div className="mt-1 pt-1 border-t border-dashed border-amber-500/40 flex items-center justify-between gap-1">
+                                          <span className="text-[10px] font-extrabold text-amber-700 dark:text-amber-300 truncate">
+                                            Wartet auf Eltern
+                                          </span>
                                           {(isMyChildsEntry || canManage) && (
                                             <button
                                               type="button"
@@ -1029,9 +1126,9 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                                                   window.dispatchEvent(new CustomEvent('hr-parent-approvals-changed'));
                                                 }
                                               }}
-                                              className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white py-1 px-2 text-[10px] font-extrabold flex items-center justify-center gap-1"
+                                              className="rounded bg-emerald-600 hover:bg-emerald-700 text-white py-0.5 px-1.5 text-[10px] font-extrabold inline-flex items-center gap-0.5 shrink-0"
                                             >
-                                              <Check className="h-3 w-3" /> Bestaetigen
+                                              <Check className="h-2.5 w-2.5" /> OK
                                             </button>
                                           )}
                                         </div>
@@ -1039,29 +1136,27 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
 
                                       {/* Abwesenheits- / Ersatz-Anzeige */}
                                       {needsReplacement && (
-                                        <div className="mt-1.5 pt-1 border-t border-rose-500/30 space-y-1">
-                                          <div className="text-[10px] font-extrabold text-rose-600 dark:text-rose-300">
-                                            Abwesend (
+                                        <div className="mt-1 pt-1 border-t border-rose-500/30 flex items-center justify-between gap-1">
+                                          <span className="text-[10px] font-extrabold text-rose-600 dark:text-rose-300 truncate">
                                             {item.absenceReason
                                               ? PONY_ABSENCE_LABELS[item.absenceReason]
                                               : 'Ausfall'}
-                                            ) — Ersatz gesucht!
-                                          </div>
+                                          </span>
                                           <button
                                             type="button"
                                             onClick={(e) => {
                                               e.stopPropagation();
                                               void handleTakeover(item);
                                             }}
-                                            className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white py-1 px-2 text-[10px] font-extrabold flex items-center justify-center gap-1 shadow-sm"
+                                            className="rounded bg-emerald-600 hover:bg-emerald-700 text-white py-0.5 px-1.5 text-[10px] font-extrabold inline-flex items-center gap-0.5 shrink-0"
                                           >
-                                            <HandHeart className="h-3 w-3" /> Uebernehmen
+                                            <HandHeart className="h-2.5 w-2.5" /> Vertreten
                                           </button>
                                         </div>
                                       )}
 
                                       {hasReplacement && (
-                                        <div className="mt-1 pt-1 border-t border-emerald-500/30 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                                        <div className="mt-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 truncate">
                                           Vertretung: {item.replacementUserDisplayName}
                                         </div>
                                       )}
@@ -1070,9 +1165,9 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                                 })}
 
                                 {/* Dezenter "+ Eintragen"-Hinweis beim Ueberfahren */}
-                                <div className="mt-auto pt-0.5 opacity-0 group-hover:opacity-100 transition flex justify-end">
-                                  <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#1473e6]/15 text-[#1473e6] dark:text-[#60A5FA]">
-                                    <Plus className="h-3 w-3" /> Eintragen
+                                <div className="opacity-0 group-hover:opacity-100 transition flex justify-end">
+                                  <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.2 rounded bg-[#1473e6]/15 text-[#1473e6] dark:text-[#60A5FA]">
+                                    <Plus className="h-2.5 w-2.5" /> Eintragen
                                   </span>
                                 </div>
                               </div>
@@ -1143,6 +1238,25 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
+                    {!(editingEntry.isAbsent && !editingEntry.replacementUserId) &&
+                      (editingEntry.userId === user._id ||
+                        editingEntry.replacementUserId === user._id ||
+                        myChildIds.includes(editingEntry.userId) ||
+                        canManage) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const target = editingEntry;
+                            setBookModalOpen(false);
+                            setCareDocTarget(target);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 font-bold"
+                        >
+                          <ClipboardCheck className="h-3.5 w-3.5" />
+                          {editingEntry.careCompleted ? 'Pflege-Doku bearbeiten' : 'Pflege dokumentieren'}
+                        </button>
+                      )}
+
                     {!editingEntry.isAbsent &&
                       (editingEntry.userId === user._id || canManage) && (
                         <button
@@ -1316,34 +1430,8 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                 })()}
               </div>
 
-              {/* Taetigkeit & Notiz */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold mb-1">Aufgabe / Pflege</label>
-                  <select
-                    disabled={editingEntry !== null && editingEntry.userId !== user._id && !canManage && !myChildIds.includes(editingEntry.userId)}
-                    value={bTaskKind}
-                    onChange={(e) => setBTaskKind(e.target.value as PonyTaskKind)}
-                    className="w-full rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#242424] px-3 py-1.5"
-                  >
-                    {(Object.keys(PONY_TASK_META) as PonyTaskKind[]).map((tk) => (
-                      <option key={tk} value={tk}>
-                        {PONY_TASK_META[tk].label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-semibold mb-1">Notiz / Uhrzeit (optional)</label>
-                  <input
-                    disabled={editingEntry !== null && editingEntry.userId !== user._id && !canManage && !myChildIds.includes(editingEntry.userId)}
-                    value={bNote}
-                    onChange={(e) => setBNote(e.target.value)}
-                    placeholder="z. B. Vormittags / Longieren..."
-                    className="w-full rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#242424] px-3 py-1.5"
-                  />
-                </div>
+              <div className="rounded-lg bg-[#E4E4E4] dark:bg-[#262A30] border border-[#C8C8C8] dark:border-[#424852] px-3 py-2 text-[11px] text-[#555555] dark:text-[#A8B0BA]">
+                <strong>Hinweis:</strong> Welche Pflegearbeiten erledigt wurden (Misten, Fuettern, Bewegen, Besonderheiten) traegst du spaeter einfach ueber den Button <strong>„Doku“</strong> ein.
               </div>
 
               {/* Woechentliche Wiederholung (z. B. Montag & Donnerstag, Woche A / B / Alle) */}
@@ -1576,11 +1664,34 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
         />
       )}
 
+        </>
+      )}
+
       {globalAbsenceModalOpen && (
         <UserAbsenceModal
           user={user}
           onChanged={() => void loadPlan(true)}
           onClose={() => setGlobalAbsenceModalOpen(false)}
+        />
+      )}
+
+      {careDocTarget && (
+        <PonyCareDocModal
+          entry={careDocTarget}
+          onSaved={(updated) => {
+            setCareDocTarget(null);
+            setAssignments((prev) =>
+              prev.map((a) => (a._id === updated._id ? updated : a))
+            );
+            showToast(
+              'ok',
+              updated.careCompleted
+                ? `Pflege-Doku fuer ${updated.horseName} gespeichert — super gemacht!`
+                : `Pflege-Doku fuer ${updated.horseName} zurueckgesetzt.`
+            );
+            void loadPlan(true);
+          }}
+          onClose={() => setCareDocTarget(null)}
         />
       )}
     </div>

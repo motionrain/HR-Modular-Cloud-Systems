@@ -299,7 +299,8 @@ export type ActivityAction =
   | 'shift_joined'
   | 'shift_left'
   | 'parent_approved'
-  | 'parent_rejected';
+  | 'parent_rejected'
+  | 'pony_documented';
 
 export interface ActivityLogRecord {
   _id: string;
@@ -544,6 +545,15 @@ export interface FinanceEntryRecord {
 
 export type PonyTaskKind = 'misten_bewegen' | 'misten' | 'bewegen' | 'fuettern' | 'pflege';
 
+export type PonyCareActivityKey =
+  | 'gemistet'
+  | 'gefuettert'
+  | 'wasser'
+  | 'geputzt'
+  | 'hufe'
+  | 'bewegt'
+  | 'gesundheit_ok';
+
 export type PonyRecurrenceMode = 'none' | 'weekly_all' | 'weekly_a' | 'weekly_b';
 
 export type PonyAbsenceReason = 'krankheit' | 'urlaub' | 'schule_arbeit' | 'sonstiges';
@@ -585,6 +595,14 @@ export interface PonyAssignmentRecord {
   replacementUserDisplayName?: string | null;
   replacementUsername?: string | null;
   replacedAt?: string | null;
+  // Schlichte, kindgerechte Pflege-Dokumentation
+  careCompleted?: boolean;
+  careActivities?: PonyCareActivityKey[];
+  careNote?: string | null;
+  careHasIssue?: boolean;
+  careLoggedAt?: string | null;
+  careLoggedBy?: string | null;
+  careLoggedByName?: string | null;
   createdBy: string;
   createdByName: string;
   createdAt: string;

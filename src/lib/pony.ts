@@ -1,8 +1,11 @@
 import {
   PonyAbsenceReason,
+  PonyCareActivityKey,
   PonyHorseRecord,
   PonyRecurrenceMode,
   PonyTaskKind,
+  UserAbsenceReason,
+  UserAbsenceRecord,
 } from '@/types';
 import { formatDateYmd, getIsoWeekNumber, parseYmd } from '@/lib/shifts';
 
@@ -37,6 +40,36 @@ export const PONY_TASK_META: Record<
   },
 };
 
+export interface PonyCareActivityMeta {
+  key: PonyCareActivityKey;
+  emoji: string;
+  label: string;
+  shortDesc: string;
+}
+
+export const PONY_CARE_ACTIVITIES: PonyCareActivityMeta[] = [
+  { key: 'gemistet', emoji: '🧹', label: 'Gemistet', shortDesc: 'Box / Paddock abgeaeppelt' },
+  { key: 'gefuettert', emoji: '🥕', label: 'Gefuettert', shortDesc: 'Heu / Futter gegeben' },
+  { key: 'wasser', emoji: '💧', label: 'Wasser', shortDesc: 'Traenke geprueft & aufgefuellt' },
+  { key: 'geputzt', emoji: '🪥', label: 'Geputzt', shortDesc: 'Fell sauber gebuerstet' },
+  { key: 'hufe', emoji: '🐴', label: 'Hufe', shortDesc: 'Hufe ausgekratzt & geprueft' },
+  { key: 'bewegt', emoji: '🏃', label: 'Bewegt', shortDesc: 'Geritten / Longiert / Spazieren' },
+  { key: 'gesundheit_ok', emoji: '💚', label: 'Alles OK', shortDesc: 'Pony munter & fit' },
+];
+
+export const PONY_CARE_ACTIVITY_MAP: Record<PonyCareActivityKey, PonyCareActivityMeta> =
+  PONY_CARE_ACTIVITIES.reduce((acc, item) => {
+    acc[item.key] = item;
+    return acc;
+  }, {} as Record<PonyCareActivityKey, PonyCareActivityMeta>);
+
+export function formatCareActivitiesText(keys?: PonyCareActivityKey[] | null): string {
+  if (!keys || keys.length === 0) return '';
+  return keys
+    .map((k) => PONY_CARE_ACTIVITY_MAP[k]?.label || k)
+    .join(', ');
+}
+
 export const PONY_RECURRENCE_LABELS: Record<PonyRecurrenceMode, string> = {
   none: 'Einmalig (nur dieser Tag)',
   weekly_all: 'Woechentlich (jede Woche — A & B)',
@@ -50,6 +83,31 @@ export const PONY_ABSENCE_LABELS: Record<PonyAbsenceReason, string> = {
   schule_arbeit: 'Schule / Arbeit',
   sonstiges: 'Sonstiger Grund',
 };
+
+export const USER_ABSENCE_REASON_LABELS: Record<UserAbsenceReason, string> = {
+  krankheit: 'Krank',
+  urlaub: 'Urlaub',
+  sonstiges: 'Sonstiges',
+};
+
+export function findAbsenceForUserOnDate(
+  absences: UserAbsenceRecord[],
+  userId: string,
+  ymd: string
+): UserAbsenceRecord | null {
+  for (const ab of absences) {
+    if (ab.userId === userId && ab.startDate <= ymd && ab.endDate >= ymd) {
+      return ab;
+    }
+  }
+  return null;
+}
+
+export function formatYmdShortDe(ymd: string): string {
+  if (!ymd || ymd.length < 10) return ymd;
+  const d = parseYmd(ymd);
+  return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
 
 /**
  * Bestimmt fuer ein Datum (YYYY-MM-DD) anhand der ISO-Kalenderwoche,
@@ -148,31 +206,4 @@ export function buildDefaultPonyHorses(): PonyHorseRecord[] {
     createdAt: now,
     updatedAt: now,
   }));
-}
-
-import { UserAbsenceReason, UserAbsenceRecord } from '@/types';
-
-export const USER_ABSENCE_REASON_LABELS: Record<UserAbsenceReason, string> = {
-  krankheit: 'Krank',
-  urlaub: 'Urlaub',
-  sonstiges: 'Sonstiges',
-};
-
-export function findAbsenceForUserOnDate(
-  absences: UserAbsenceRecord[],
-  userId: string,
-  ymd: string
-): UserAbsenceRecord | null {
-  for (const ab of absences) {
-    if (ab.userId === userId && ab.startDate <= ymd && ab.endDate >= ymd) {
-      return ab;
-    }
-  }
-  return null;
-}
-
-export function formatYmdShortDe(ymd: string): string {
-  if (!ymd || ymd.length < 10) return ymd;
-  const d = parseYmd(ymd);
-  return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
 }

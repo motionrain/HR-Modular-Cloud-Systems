@@ -4,8 +4,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   Check, Edit3, Ghost, HandHeart, RefreshCw, Trash2, X,
 } from 'lucide-react';
-import { PonyHorseRecord, PonyTaskKind, PublicUser } from '@/types';
-import { formatYmdShortDe, PONY_TASK_META } from '@/lib/pony';
+import { PonyHorseRecord, PublicUser } from '@/types';
+import { formatYmdShortDe } from '@/lib/pony';
 
 interface PendingApprovalItem {
   id: string;
@@ -50,8 +50,7 @@ export function ParentApprovalBanner({
   const [editingItem, setEditingItem] = useState<PendingApprovalItem | null>(null);
   const [editHorseId, setEditHorseId] = useState<string>('');
   const [editDate, setEditDate] = useState<string>('');
-  const [editTaskKind, setEditTaskKind] = useState<PonyTaskKind>('misten_bewegen');
-  const [editNote, setEditNote] = useState<string>('');
+
   const [editTargetShiftId, setEditTargetShiftId] = useState<string>('');
 
   const loadApprovals = useCallback(async () => {
@@ -83,8 +82,7 @@ export function ParentApprovalBanner({
     if (item.kind === 'pony') {
       setEditHorseId(item.horseId || horses[0]?._id || '');
       setEditDate(item.date);
-      setEditTaskKind((item.taskKind as PonyTaskKind) || 'misten_bewegen');
-      setEditNote(item.note || '');
+
     } else {
       const altShift = availableShifts.find((s) => s._id !== item.itemId) || availableShifts[0];
       setEditTargetShiftId(altShift?._id || item.itemId);
@@ -109,8 +107,7 @@ export function ParentApprovalBanner({
       if (action === 'edit_pony') {
         payload.horseId = editHorseId;
         payload.date = editDate;
-        payload.taskKind = editTaskKind;
-        payload.note = editNote;
+
       } else if (action === 'move_shift') {
         payload.targetShiftId = editTargetShiftId;
       }
@@ -303,29 +300,7 @@ export function ParentApprovalBanner({
                           className="rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#1E1E1E] px-2.5 py-1.5"
                         />
                       </div>
-                      <div>
-                        <label className="block font-semibold mb-1">Aufgabe</label>
-                        <select
-                          value={editTaskKind}
-                          onChange={(e) => setEditTaskKind(e.target.value as PonyTaskKind)}
-                          className="rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#1E1E1E] px-2.5 py-1.5"
-                        >
-                          {(Object.keys(PONY_TASK_META) as PonyTaskKind[]).map((tk) => (
-                            <option key={tk} value={tk}>
-                              {PONY_TASK_META[tk].label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="flex-1 min-w-[150px]">
-                        <label className="block font-semibold mb-1">Notiz</label>
-                        <input
-                          value={editNote}
-                          onChange={(e) => setEditNote(e.target.value)}
-                          placeholder="Notiz..."
-                          className="w-full rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#1E1E1E] px-2.5 py-1.5"
-                        />
-                      </div>
+
                       <button
                         type="button"
                         disabled={isBusy}

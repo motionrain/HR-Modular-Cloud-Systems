@@ -21,7 +21,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
     title: 'Anmeldung, Oberflaeche & Startseite',
     summary: 'Erster Login, Navigation, Hell-/Dunkel-Design, 6 Live-Kennzahlen und die interaktive Wetterstation.',
     bullets: [
-      { lead: 'Pony-Einteilungsplan & Dashboard:', text: 'Direkt nach dem Login siehst du auf der Startseite den Pony-Einteilungsplan (Woche A = gerade KW, Woche B = ungerade KW). Ueber den Tab „Dashboard“ oben wechselst du jederzeit zu den Kennzahlen, der Wetterstation und allen Modulen.' },
+      { lead: 'Pony-Einteilungsplan, Pflege-Doku & Historie:', text: 'Direkt nach dem Login siehst du auf der Startseite den Pony-Einteilungsplan (Woche A = gerade KW, Woche B = ungerade KW). Mit „Erledigt / Doku“ dokumentieren Benutzer & Kinder kinderleicht ihre erledigten Aufgaben (Gemistet, Gefuettert, Wasser, Geputzt, Hufe, Bewegt, Alles OK). Admin und Manager koennen ueber „Historie & Log“ alle Pflege-Nachweise filtern und als CSV oder PDF exportieren.' },
       { lead: 'Anmelden & Passwort:', text: 'Neue Konten legt der Admin an. Aendere nach dem ersten Login unter „Mein Profil -> Passwort aendern“ dein eigenes Passwort.' },
       { lead: 'Navigation & Design:', text: 'Ueber die linke Seitenleiste und die obere Leiste erreichst du alle Module. Der Schalter oben rechts wechselt dauerhaft zwischen Dark Mode (Standard) und Light Mode.' },
       { lead: 'Wetterstation Pro:', text: 'Zeigt aktuelles Wetter, Luftqualitaet (AQI/PM2.5/UV), Mondphase, 7-Tage-Kurve (jeder Tag fuer 24h-Details anklickbar), Windrose sowie zwei animierte Live-Wetterkarten (Wolkenzug, Wind & Regenradar).' },
