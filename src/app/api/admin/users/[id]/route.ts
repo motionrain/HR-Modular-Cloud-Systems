@@ -176,13 +176,23 @@ export async function PATCH(
       updateFields.passwordHash = await bcrypt.hash(data.newPassword, 12);
     }
 
+    let nextParentIds: string[] | null = null;
     if (data.parentUserIds !== undefined) {
-      updateFields.parentUserIds = Array.from(
+      nextParentIds = Array.from(
         new Set(data.parentUserIds.filter((pid) => pid && pid !== target._id))
       );
+      updateFields.parentUserIds = nextParentIds;
     }
 
     await users.updateOne({ _id: target._id }, { $set: updateFields });
+
+    // Falls das Konto als Kind markiert wurde, etwaige eigene Kind-Verknuepfungen bereinigen
+    if (nextParentIds && nextParentIds.length > 0) {
+      await users.updateMany(
+        { parentUserIds: target._id },
+        { $pull: { parentUserIds: target._id }, $set: { updatedAt: new Date().toISOString() } }
+      );
+    }
 
     if (data.active !== undefined && data.active !== target.active) {
       await recordActivity({

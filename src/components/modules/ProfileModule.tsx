@@ -54,9 +54,19 @@ export function ProfileModule({ user, onUserChange, onRefresh }: ProfileModulePr
   const [childUserIds, setChildUserIds] = useState<string[]>([]);
   const [myParents, setMyParents] = useState<Array<{ _id: string; displayName: string; username: string }>>([]);
   const [allMembers, setAllMembers] = useState<
-    Array<{ _id: string; username: string; displayName: string; role: string; parentUserIds: string[] }>
+    Array<{
+      _id: string;
+      username: string;
+      displayName: string;
+      role: string;
+      parentUserIds: string[];
+      hasChildren?: boolean;
+    }>
   >([]);
+  const [familyLoaded, setFamilyLoaded] = useState(false);
   const [savingFamily, setSavingFamily] = useState(false);
+
+  const isChildAccount = (user.parentUserIds || []).length > 0 || myParents.length > 0;
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
@@ -71,6 +81,8 @@ export function ProfileModule({ user, onUserChange, onRefresh }: ProfileModulePr
       setAllMembers(json.allMembers || []);
     } catch {
       // ignore
+    } finally {
+      setFamilyLoaded(true);
     }
   }, []);
 
@@ -86,9 +98,12 @@ export function ProfileModule({ user, onUserChange, onRefresh }: ProfileModulePr
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ childUserIds }),
       });
+      const json = await res.json().catch(() => ({}));
       if (res.ok) {
         showToast('ok', 'Eltern-Kind-Zuordnung gespeichert.');
         await loadFamily();
+      } else {
+        showToast('err', json.error || 'Eltern-Kind-Zuordnung konnte nicht gespeichert werden.');
       }
     } finally {
       setSavingFamily(false);
@@ -338,6 +353,14 @@ export function ProfileModule({ user, onUserChange, onRefresh }: ProfileModulePr
               {user.permissions.canUseOffice && <PermBadge label="Office" />}
               {user.role === 'admin' && <PermBadge label="Admin-Vollzugriff" accent />}
             </div>
+            {isChildAccount && myParents.length > 0 && (
+              <div className="mt-2 pt-2.5 border-t border-[#CCCCCC] dark:border-[#444444]">
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-lg bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/40">
+                  <Ghost className="h-3.5 w-3.5 shrink-0" />
+                  <span>Eltern-Freigabe aktiv ({myParents.map((p) => p.displayName).join(', ')})</span>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -512,63 +535,65 @@ export function ProfileModule({ user, onUserChange, onRefresh }: ProfileModulePr
             </div>
           </form>
 
-          {/* Eltern-Kind-Verknuepfung & Freigabe-Steuerung */}
-      <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] p-5 shadow-sm space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Users className="h-4 w-4 text-amber-500" />
-            <h2 className="text-sm font-bold">Familie &amp; Eltern-Kind-Freigabe (Ponyplan &amp; Schichtplan)</h2>
-          </div>
-          {myParents.length > 0 && (
-            <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300">
-              <Ghost className="h-3 w-3" /> Zugewiesene Eltern: {myParents.map((p) => p.displayName).join(', ')}
-            </span>
-          )}
-        </div>
+          {/* Eltern-Kind-Verknuepfung: fuer Kinderkonten komplett ausgeblendet! */}
+          {familyLoaded && !isChildAccount && (
+            <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] p-5 shadow-sm space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Users className="h-4 w-4 text-amber-500" />
+                  <h2 className="text-sm font-bold">Familie &amp; Eltern-Kind-Freigabe (Ponyplan &amp; Schichtplan)</h2>
+                </div>
+                {childUserIds.length > 0 && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300">
+                    {childUserIds.length} Kind{childUserIds.length > 1 ? 'er' : ''} zugewiesen
+                  </span>
+                )}
+              </div>
 
-        <p className="text-xs text-[#5A5A5A] dark:text-[#A3A3A3] leading-relaxed">
-          Wenn du hier deine Kinder auswaehlst (z. B. Mutter <strong>Sarah</strong> waehlt Tochter <strong>Valentina</strong>), erscheinen Buchungen deiner Kinder im Ponyplan &amp; Schichtplan als <strong>Geistereintrag</strong> und du erhaeltst sofort eine Benachrichtigung zum Bestaetigen, Aendern, Uebernehmen oder Loeschen.
-        </p>
+              <p className="text-xs text-[#5A5A5A] dark:text-[#A3A3A3] leading-relaxed">
+                Wenn du hier deine Kinder auswaehlst (z. B. Mutter <strong>Sarah</strong> waehlt Tochter <strong>Valentina</strong>), erscheinen Buchungen deiner Kinder im Ponyplan &amp; Schichtplan als <strong>Geistereintrag</strong> und du erhaeltst sofort eine Benachrichtigung zum Bestaetigen, Aendern, Uebernehmen oder Loeschen. Bei ausgewaehlten Kindern wird diese Option automatisch ausgeblendet.
+              </p>
 
-        <div className="flex flex-wrap gap-1.5">
-          {allMembers
-            .filter((m) => m._id !== user._id)
-            .map((m) => {
-              const selected = childUserIds.includes(m._id);
-              return (
+              <div className="flex flex-wrap gap-1.5">
+                {allMembers
+                  .filter((m) => m._id !== user._id && m.role === 'user' && (!m.hasChildren || childUserIds.includes(m._id)))
+                  .map((m) => {
+                    const selected = childUserIds.includes(m._id);
+                    return (
+                      <button
+                        key={m._id}
+                        type="button"
+                        onClick={() =>
+                          setChildUserIds((prev) =>
+                            prev.includes(m._id) ? prev.filter((id) => id !== m._id) : [...prev, m._id]
+                          )
+                        }
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                          selected
+                            ? 'bg-amber-500 text-white border-amber-500 shadow-sm'
+                            : 'bg-white dark:bg-[#262626] border-[#B0B0B0] dark:border-[#505050] hover:border-amber-500'
+                        }`}
+                      >
+                        {selected ? '✓ Kind: ' : '+ '}
+                        {m.displayName} (@{m.username})
+                      </button>
+                    );
+                  })}
+              </div>
+
+              <div className="flex justify-end pt-1">
                 <button
-                  key={m._id}
                   type="button"
-                  onClick={() =>
-                    setChildUserIds((prev) =>
-                      prev.includes(m._id) ? prev.filter((id) => id !== m._id) : [...prev, m._id]
-                    )
-                  }
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
-                    selected
-                      ? 'bg-amber-500 text-white border-amber-500 shadow-sm'
-                      : 'bg-white dark:bg-[#262626] border-[#B0B0B0] dark:border-[#505050] hover:border-amber-500'
-                  }`}
+                  disabled={savingFamily}
+                  onClick={() => void handleSaveFamily()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#1473e6] hover:bg-[#0d66d0] disabled:opacity-60 text-white font-semibold px-4 py-2 text-xs shadow-sm"
                 >
-                  {selected ? '✓ Kind: ' : '+ '}
-                  {m.displayName} (@{m.username})
+                  <Save className="h-3.5 w-3.5" />
+                  {savingFamily ? 'Speichert...' : 'Eltern-Kind-Zuordnung speichern'}
                 </button>
-              );
-            })}
-        </div>
-
-        <div className="flex justify-end pt-1">
-          <button
-            type="button"
-            disabled={savingFamily}
-            onClick={() => void handleSaveFamily()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#1473e6] hover:bg-[#0d66d0] disabled:opacity-60 text-white font-semibold px-4 py-2 text-xs shadow-sm"
-          >
-            <Save className="h-3.5 w-3.5" />
-            {savingFamily ? 'Speichert...' : 'Eltern-Kind-Zuordnung speichern'}
-          </button>
-        </div>
-      </div>
+              </div>
+            </div>
+          )}
 
       {/* Passwort aendern */}
           <form
