@@ -32,7 +32,7 @@ if exist "src\app\deckcraft\[id]\page.tsx" (echo   [OK] DeckCraft + Dual-Export 
 if exist "src\app\api\fonts\route.ts" (echo   [OK] Zentrale Cloud-Schriftarten-API ^(/api/fonts^)) else (echo   [--] Font-API fehlt!)
 
 set "CLEANED=0"
-for %%D in ("plugins\collabora-office" "src\app\api\wopi" "src\app\office" "src\components\office") do (
+for %%D in ("plugins\collabora-office" "plugins\mailcraft-web" "public\mailcraft" "src\app\api\wopi" "src\app\office" "src\components\office") do (
     if exist "%%~D" (
         rmdir /s /q "%%~D" >nul 2>&1
         set "CLEANED=1"

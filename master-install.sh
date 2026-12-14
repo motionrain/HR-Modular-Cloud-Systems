@@ -16,7 +16,7 @@ if [ ! -f "package.json" ] || [ ! -d "src/app" ]; then
 fi
 
 echo "[1/8] Pruefe Module & bereinige Altlasten..."
-rm -rf plugins/collabora-office src/app/api/wopi src/app/office src/components/office \
+rm -rf plugins/collabora-office plugins/mailcraft-web public/mailcraft src/app/api/wopi src/app/office src/components/office \
        install.bat install.sh build-wordcraft.bat build-wordcraft.sh build-gridcraft.bat build-gridcraft.sh 2>/dev/null || true
 echo "  [OK] Collabora-/WOPI-Altlasten bereinigt."
 

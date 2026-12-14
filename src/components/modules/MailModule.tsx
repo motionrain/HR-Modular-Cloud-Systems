@@ -4,14 +4,13 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Mail, Inbox, Send, FileText, Trash2, Star, Plus, RefreshCw, Search,
   Reply, ReplyAll, Forward, Paperclip, Download, Server, X, CheckCircle2,
-  AlertCircle, MailOpen, Cpu, Globe, PenTool, PanelLeftClose, PanelLeftOpen,
+  AlertCircle, MailOpen, Globe, PenTool, PanelLeftClose, PanelLeftOpen,
   Columns3, Rows2, Maximize2, Minimize2, ChevronLeft, ChevronRight, Edit3,
 } from 'lucide-react';
 import {
   MailFolder, MailMessageRecord, MailSignatureRecord, PublicMailAccount, PublicUser,
 } from '@/types';
 import { formatBytesClient } from '@/lib/format';
-import { MailCraftFrame } from '@/components/mail/MailCraftFrame';
 import { MailHtmlViewer } from '@/components/mail/MailHtmlViewer';
 import { MailSignatureManagerModal } from '@/components/mail/MailSignatureManagerModal';
 import {
@@ -59,7 +58,6 @@ function buildQuoteBlock(header: string, msg: MailMessageRecord): string {
 }
 
 export function MailModule({ user }: { user: PublicUser }) {
-  const [mode, setMode] = useState<'hybrid' | 'mailcraft'>('hybrid');
   const [folder, setFolder] = useState<MailFolder | 'starred'>('inbox');
   const [accountFilter, setAccountFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
@@ -737,30 +735,12 @@ export function MailModule({ user }: { user: PublicUser }) {
       {/* Kopfleiste: Hybrid-Modus, Layout-Anpassung, Signaturen, Externe Konten & Neue E-Mail */}
       <div className="flex flex-wrap items-center justify-between gap-2 bg-[#E6E6E6] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] rounded-xl px-3.5 py-2.5 shadow-sm shrink-0">
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="inline-flex rounded-lg bg-[#D6D6D6] dark:bg-[#242424] p-0.5 border border-[#B4B4B4] dark:border-[#444444]">
-            <button
-              onClick={() => setMode('hybrid')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
-                mode === 'hybrid'
-                  ? 'bg-[#2E3238] text-white dark:bg-[#1473e6]'
-                  : 'text-[#3A3A3A] dark:text-[#CCCCCC]'
-              }`}
-            >
-              <Mail className="h-3.5 w-3.5" /> Cloud-Mail Pro (IMAP/SMTP)
-            </button>
-            <button
-              onClick={() => setMode('mailcraft')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
-                mode === 'mailcraft'
-                  ? 'bg-[#2E3238] text-white dark:bg-[#1473e6]'
-                  : 'text-[#3A3A3A] dark:text-[#CCCCCC]'
-              }`}
-            >
-              <Cpu className="h-3.5 w-3.5" /> MailCraft (JMAP)
-            </button>
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#2E3238] text-white dark:bg-[#1473e6] text-xs font-bold shadow-sm">
+            <Mail className="h-3.5 w-3.5" />
+            <span>Cloud-Mail Pro (Lokal &amp; IMAP/SMTP)</span>
           </div>
 
-          {mode === 'hybrid' && (
+          {(
             <div className="flex items-center gap-1.5">
               {/* Sidebar Ein-/Ausklappen */}
               <button
@@ -809,8 +789,7 @@ export function MailModule({ user }: { user: PublicUser }) {
           )}
         </div>
 
-        {mode === 'hybrid' && (
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setSignaturesModalOpen(true)}
@@ -841,7 +820,6 @@ export function MailModule({ user }: { user: PublicUser }) {
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
             </button>
           </div>
-        )}
       </div>
 
       {toast && (
@@ -861,11 +839,8 @@ export function MailModule({ user }: { user: PublicUser }) {
         </div>
       )}
 
-      {/* ANSICHT A: MailCraft Rust WASM (Optional) */}
-      {mode === 'mailcraft' && <MailCraftFrame />}
-
-      {/* ANSICHT B: FLEXIBLES CLOUD-MAIL PRO WORKSPACE (mit frei ziehbaren Trennlinien!) */}
-      {mode === 'hybrid' && (
+      {/* FLEXIBLES CLOUD-MAIL PRO WORKSPACE (mit frei ziehbaren Trennlinien!) */}
+      {(
         <div
           ref={workspaceRef}
           className="flex-1 min-h-0 flex flex-col lg:flex-row rounded-xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] shadow-sm overflow-hidden"

@@ -9,7 +9,7 @@ done
 
 echo "============================================================"
 echo "   HR Modular Cloud - Craft Office Suite Installer (Linux)"
-echo "   WordCraft + GridCraft + DeckCraft + MailCraft (WebAssembly)"
+echo "   WordCraft + GridCraft + DeckCraft (WebAssembly)"
 echo "============================================================"
 echo ""
 
@@ -110,12 +110,11 @@ FAILED=0
 install_craft_app "wordcraft" "storytold/wordcraft" "WordCraft (Textdokumente)" || FAILED=1
 install_craft_app "gridcraft" "storytold/gridcraft" "GridCraft (Tabellenkalkulation)" || FAILED=1
 install_craft_app "deckcraft" "storytold/deckcraft" "DeckCraft (Praesentationen)" || FAILED=1
-install_craft_app "mailcraft" "UCSLabs/mailcraft" "MailCraft (E-Mail / JMAP)" || FAILED=1
 
 echo ""
 echo "============================================================"
 if [ "$FAILED" -eq 0 ]; then
-  echo "   ALLE 4 CRAFT SUITE APPS BEREIT!"
+  echo "   ALLE 3 CRAFT OFFICE APPS BEREIT!"
 else
   echo "   Setup abgeschlossen (einzelne Apps ggf. manuell pruefen)."
 fi

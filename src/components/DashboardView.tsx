@@ -86,8 +86,8 @@ export function DashboardView({ user, summary, onNavigate, onRefresh }: Dashboar
     },
     {
       id: 'mail',
-      title: 'Mail & MailCraft (Lokal & Extern)',
-      desc: 'Interne Cloud-Postfaecher, externe IMAP/SMTP-Konten & MailCraft Web (JMAP-Bridge).',
+      title: 'Cloud-Mail Pro (Lokal & Extern)',
+      desc: 'Interne Cloud-Postfaecher, externe IMAP/SMTP-Konten, HTML-Signaturen & flexibles Layout.',
       icon: IconMail,
     },
     {
@@ -111,7 +111,7 @@ export function DashboardView({ user, summary, onNavigate, onRefresh }: Dashboar
     {
       id: 'plugins',
       title: 'Plugin-Engine',
-      desc: 'WordCraft, GridCraft, DeckCraft, MailCraft (WebAssembly), Wetter-Station, Python & Java.',
+      desc: 'WordCraft, GridCraft, DeckCraft (WebAssembly), Wetter-Station, Python & Java.',
       icon: IconPlugins,
     },
     {

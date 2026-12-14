@@ -8,15 +8,14 @@ Set-Location $ProjectRoot
 
 Write-Host "============================================================"
 Write-Host "   HR Modular Cloud - Craft Office Suite Installer (Windows)"
-Write-Host "   WordCraft + GridCraft + DeckCraft + MailCraft (WebAssembly)"
+Write-Host "   WordCraft + GridCraft + DeckCraft (WebAssembly)"
 Write-Host "============================================================"
 Write-Host ""
 
 $apps = @(
     @{ Key = 'wordcraft'; Repo = 'storytold/wordcraft'; Label = 'WordCraft (Textdokumente)' },
     @{ Key = 'gridcraft'; Repo = 'storytold/gridcraft'; Label = 'GridCraft (Tabellenkalkulation)' },
-    @{ Key = 'deckcraft'; Repo = 'storytold/deckcraft'; Label = 'DeckCraft (Praesentationen)' },
-    @{ Key = 'mailcraft'; Repo = 'UCSLabs/mailcraft'; Label = 'MailCraft (E-Mail / JMAP)' }
+    @{ Key = 'deckcraft'; Repo = 'storytold/deckcraft'; Label = 'DeckCraft (Praesentationen)' }
 )
 
 $headers = @{ 'User-Agent' = 'HR-Modular-Cloud-Installer' }
@@ -90,6 +89,5 @@ Write-Host "   CRAFT OFFICE SUITE SETUP ABGESCHLOSSEN" -ForegroundColor Green
 Write-Host "   - WordCraft: public\wordcraft\"
 Write-Host "   - GridCraft: public\gridcraft\"
 Write-Host "   - DeckCraft: public\deckcraft\"
-Write-Host "   - MailCraft: public\mailcraft\"
 Write-Host "============================================================"
 exit 0
