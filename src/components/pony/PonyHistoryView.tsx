@@ -271,7 +271,14 @@ export function PonyHistoryView({ user }: { user: PublicUser }) {
   .warn-text { color: #92400e; font-weight: 600; }
   .mood-warn { color: #b45309; font-weight: 700; }
   .print-btn { padding: 7px 14px; background: #1f2937; color: #fff; border: 0; border-radius: 6px; font-weight: 700; cursor: pointer; font-size: 11px; }
-  @media print { body { padding: 0; } .no-print { display: none !important; } }
+  .footer-spacer td { border: 0 !important; height: 28px; padding: 0 !important; background: transparent !important; }
+  .print-footer { margin-top: 18px; padding-top: 6px; border-top: 1px solid #cbd5e1; text-align: center; font-size: 8.8px; color: #4b5563; letter-spacing: 0.01em; background: #ffffff; }
+  .print-footer strong { color: #1f2937; }
+  @media print {
+    body { padding: 0; }
+    .no-print { display: none !important; }
+    .print-footer { position: fixed; bottom: 0; left: 0; right: 0; margin-top: 0; padding: 5px 0 1px; background: #ffffff; }
+  }
 </style></head><body>
 <div class="head">
   <div>
@@ -301,7 +308,12 @@ export function PonyHistoryView({ user }: { user: PublicUser }) {
     </tr>
   </thead>
   <tbody>${rowsHtml || '<tr><td colspan="7" style="text-align:center;padding:14px">Keine Einträge im ausgewählten Zeitraum.</td></tr>'}</tbody>
+  <tfoot><tr class="footer-spacer"><td colspan="7"></td></tr></tfoot>
 </table>
+
+<div class="print-footer">
+  <strong>HR Modular Cloud System &copy; Hans Richter</strong> &nbsp;&ndash;&nbsp; Support E-Mail: hgr3dsm@googlemail.com / hgr3d@mail.de &nbsp;&ndash;&nbsp; Mobile: 0176 867 269 49 &nbsp;&middot;&nbsp; Kontaktieren Sie mich für Verbesserungsvorschläge
+</div>
 </body></html>`);
     w.document.close();
   };
