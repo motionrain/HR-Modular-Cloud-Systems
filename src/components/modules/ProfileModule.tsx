@@ -51,20 +51,8 @@ export function ProfileModule({ user, onUserChange, onRefresh }: ProfileModulePr
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
-  const [childUserIds, setChildUserIds] = useState<string[]>([]);
+  const [myChildren, setMyChildren] = useState<Array<{ _id: string; displayName: string; username: string }>>([]);
   const [myParents, setMyParents] = useState<Array<{ _id: string; displayName: string; username: string }>>([]);
-  const [allMembers, setAllMembers] = useState<
-    Array<{
-      _id: string;
-      username: string;
-      displayName: string;
-      role: string;
-      parentUserIds: string[];
-      hasChildren?: boolean;
-    }>
-  >([]);
-  const [familyLoaded, setFamilyLoaded] = useState(false);
-  const [savingFamily, setSavingFamily] = useState(false);
 
   const isChildAccount = Boolean(user.isChild) || (user.parentUserIds || []).length > 0 || myParents.length > 0;
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -76,39 +64,16 @@ export function ProfileModule({ user, onUserChange, onRefresh }: ProfileModulePr
       const res = await fetch('/api/profile', { cache: 'no-store' });
       if (!res.ok) return;
       const json = await res.json();
-      setChildUserIds((json.myChildren || []).map((c: { _id: string }) => c._id));
+      setMyChildren(json.myChildren || []);
       setMyParents(json.myParents || []);
-      setAllMembers(json.allMembers || []);
     } catch {
       // ignore
-    } finally {
-      setFamilyLoaded(true);
     }
   }, []);
 
   useEffect(() => {
     void loadFamily();
   }, [loadFamily]);
-
-  const handleSaveFamily = async () => {
-    setSavingFamily(true);
-    try {
-      const res = await fetch('/api/profile', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ childUserIds }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (res.ok) {
-        showToast('ok', 'Eltern-Kind-Zuordnung gespeichert.');
-        await loadFamily();
-      } else {
-        showToast('err', json.error || 'Eltern-Kind-Zuordnung konnte nicht gespeichert werden.');
-      }
-    } finally {
-      setSavingFamily(false);
-    }
-  };
 
   const showToast = (type: 'ok' | 'err', text: string) => {
     setToast({ type, text });
@@ -535,63 +500,47 @@ export function ProfileModule({ user, onUserChange, onRefresh }: ProfileModulePr
             </div>
           </form>
 
-          {/* Eltern-Kind-Verknuepfung: fuer Kinderkonten komplett ausgeblendet! */}
-          {familyLoaded && !isChildAccount && (
-            <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] p-5 shadow-sm space-y-3">
+          {/* Schreibgeschuetzte Familien-Uebersicht (Verwaltung nur durch Administrator im Admin-Center) */}
+          {(isChildAccount || myChildren.length > 0) && (
+            <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] p-5 shadow-sm space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Users className="h-4 w-4 text-amber-500" />
-                  <h2 className="text-sm font-bold">Familie &amp; Eltern-Kind-Freigabe (Ponyplan &amp; Schichtplan)</h2>
+                  <h2 className="text-sm font-bold">Familie &amp; Eltern-Kind-Zuordnung</h2>
                 </div>
-                {childUserIds.length > 0 && (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300">
-                    {childUserIds.length} Kind{childUserIds.length > 1 ? 'er' : ''} zugewiesen
+                <span className="text-[11px] font-semibold text-[#666666] dark:text-[#A3A3A3]">
+                  Verwaltung nur durch den Administrator
+                </span>
+              </div>
+
+              {isChildAccount ? (
+                <div className="rounded-xl bg-amber-500/15 border border-amber-500/40 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2 font-semibold">
+                  <Ghost className="h-4 w-4 text-amber-500 shrink-0" />
+                  <span>
+                    Kind-Konto aktiv —{' '}
+                    {myParents.length > 0
+                      ? `Elternteile: ${myParents.map((p) => p.displayName).join(', ')}`
+                      : 'Noch kein Elternteil durch den Administrator zugewiesen'}
                   </span>
-                )}
-              </div>
-
-              <p className="text-xs text-[#5A5A5A] dark:text-[#A3A3A3] leading-relaxed">
-                Wenn du hier deine Kinder auswaehlst (z. B. Mutter <strong>Sarah</strong> waehlt Tochter <strong>Valentina</strong>), erscheinen Buchungen deiner Kinder im Ponyplan &amp; Schichtplan als <strong>Geistereintrag</strong> und du erhaeltst sofort eine Benachrichtigung zum Bestaetigen, Aendern, Uebernehmen oder Loeschen. Bei ausgewaehlten Kindern wird diese Option automatisch ausgeblendet.
-              </p>
-
-              <div className="flex flex-wrap gap-1.5">
-                {allMembers
-                  .filter((m) => m._id !== user._id && m.role === 'user' && (!m.hasChildren || childUserIds.includes(m._id)))
-                  .map((m) => {
-                    const selected = childUserIds.includes(m._id);
-                    return (
-                      <button
-                        key={m._id}
-                        type="button"
-                        onClick={() =>
-                          setChildUserIds((prev) =>
-                            prev.includes(m._id) ? prev.filter((id) => id !== m._id) : [...prev, m._id]
-                          )
-                        }
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
-                          selected
-                            ? 'bg-amber-500 text-white border-amber-500 shadow-sm'
-                            : 'bg-white dark:bg-[#262626] border-[#B0B0B0] dark:border-[#505050] hover:border-amber-500'
-                        }`}
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <p className="text-xs text-[#5A5A5A] dark:text-[#A3A3A3]">
+                    Du bist als Elternteil fuer folgende Kinderkonten hinterlegt und erhaeltst Freigabe-Nachrichten bei Buchungen im Pony- und Schichtplan:
+                  </p>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {myChildren.map((c) => (
+                      <span
+                        key={c._id}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold bg-amber-500/20 text-amber-800 dark:text-amber-200 border border-amber-500/40"
                       >
-                        {selected ? '✓ Kind: ' : '+ '}
-                        {m.displayName} (@{m.username})
-                      </button>
-                    );
-                  })}
-              </div>
-
-              <div className="flex justify-end pt-1">
-                <button
-                  type="button"
-                  disabled={savingFamily}
-                  onClick={() => void handleSaveFamily()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#1473e6] hover:bg-[#0d66d0] disabled:opacity-60 text-white font-semibold px-4 py-2 text-xs shadow-sm"
-                >
-                  <Save className="h-3.5 w-3.5" />
-                  {savingFamily ? 'Speichert...' : 'Eltern-Kind-Zuordnung speichern'}
-                </button>
-              </div>
+                        <Users className="h-3.5 w-3.5 text-amber-500" />
+                        {c.displayName} (@{c.username})
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

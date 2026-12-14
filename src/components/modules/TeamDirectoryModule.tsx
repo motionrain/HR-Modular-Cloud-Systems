@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Mail, Phone, MapPin, Globe, MessageSquare, Crown, RefreshCw,
-  Search, XCircle, AlertTriangle, UserMinus, Trash2,
+  Search, XCircle, AlertTriangle, UserMinus, Trash2, Users,
 } from 'lucide-react';
 import { PublicUser, UserAbsenceRecord, UserRole } from '@/types';
 import { formatRelativeLastSeen, getInitials, isUserOnline } from '@/lib/format';
@@ -27,6 +27,9 @@ interface TeamMember {
   statusMessage: string;
   lastSeenAt: string | null;
   isLoggedIn: boolean;
+  isChild?: boolean;
+  parents?: Array<{ _id: string; username: string; displayName: string }>;
+  children?: Array<{ _id: string; username: string; displayName: string }>;
   activeAbsence?: UserAbsenceRecord | null;
   upcomingAbsences?: UserAbsenceRecord[];
 }
@@ -108,7 +111,9 @@ export function TeamDirectoryModule({
       m.displayName.toLowerCase().includes(q) ||
       m.username.toLowerCase().includes(q) ||
       m.email.toLowerCase().includes(q) ||
-      m.location.toLowerCase().includes(q)
+      m.location.toLowerCase().includes(q) ||
+      (m.parents || []).some((p) => p.displayName.toLowerCase().includes(q)) ||
+      (m.children || []).some((c) => c.displayName.toLowerCase().includes(q))
     );
   });
 
@@ -324,6 +329,11 @@ export function TeamDirectoryModule({
                           {member.role === 'admin' && <Crown className="h-2.5 w-2.5" />}
                           {roleMeta.label}
                         </span>
+                        {member.isChild && (
+                          <span className="inline-flex items-center text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/40">
+                            Kind
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11px] text-[#5C5C5C] dark:text-[#A0A0A0] truncate">
                         @{member.username}
@@ -351,6 +361,36 @@ export function TeamDirectoryModule({
                       )}
                     </div>
                   </div>
+
+                  {/* Eltern-Anzeige bei Kinderkonten (sofort sichtbar in der Benutzer-Uebersicht) */}
+                  {member.isChild && (
+                    <div className="rounded-lg bg-amber-500/15 border border-amber-500/40 px-2.5 py-2 text-xs text-amber-950 dark:text-amber-200 flex items-start gap-2">
+                      <Users className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
+                      <div className="min-w-0 leading-snug">
+                        <span className="font-bold">Eltern: </span>
+                        {member.parents && member.parents.length > 0 ? (
+                          <span className="font-semibold">
+                            {member.parents.map((p) => p.displayName).join(', ')}
+                          </span>
+                        ) : (
+                          <span className="italic opacity-80">Noch nicht zugewiesen</span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Kinder-Anzeige bei Elternteilen */}
+                  {!member.isChild && member.children && member.children.length > 0 && (
+                    <div className="rounded-lg bg-sky-500/10 border border-sky-500/30 px-2.5 py-1.5 text-xs text-sky-900 dark:text-sky-200 flex items-start gap-2">
+                      <Users className="h-3.5 w-3.5 text-sky-500 shrink-0 mt-0.5" />
+                      <div className="min-w-0 leading-snug">
+                        <span className="font-bold">Kinder: </span>
+                        <span className="font-semibold">
+                          {member.children.map((c) => c.displayName).join(', ')}
+                        </span>
+                      </div>
+                    </div>
+                  )}
 
                   {member.bio && (
                     <p className="text-xs text-[#444444] dark:text-[#CCCCCC] bg-[#E3E3E3] dark:bg-[#2A2A2A] rounded-lg p-2.5 line-clamp-2">

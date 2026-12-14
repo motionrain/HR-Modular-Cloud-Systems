@@ -29,6 +29,8 @@ export async function GET() {
       );
     });
 
+    const userById = new Map(list.map((u) => [u._id, u]));
+
     return NextResponse.json(
       {
         today: todayStr,
@@ -37,6 +39,28 @@ export async function GET() {
           const userAbs = absences.filter((ab) => ab.userId === u._id);
           const activeNow =
             userAbs.find((ab) => ab.startDate <= todayStr && ab.endDate >= todayStr) || null;
+
+          const parents = (u.parentUserIds || [])
+            .map((pid) => userById.get(pid))
+            .filter((p): p is NonNullable<typeof p> => Boolean(p))
+            .map((p) => ({
+              _id: p._id,
+              username: p.username,
+              displayName: p.profile.displayName || p.username,
+            }));
+
+          const isChild = Boolean(u.isChild) || parents.length > 0;
+
+          const children = isChild
+            ? []
+            : list
+                .filter((other) => (other.parentUserIds || []).includes(u._id))
+                .map((c) => ({
+                  _id: c._id,
+                  username: c.username,
+                  displayName: c.profile.displayName || c.username,
+                }));
+
           return {
             _id: u._id,
             username: u.username,
@@ -53,6 +77,9 @@ export async function GET() {
             lastSeenAt: u.lastSeenAt || null,
             isLoggedIn: Boolean(u.isLoggedIn),
             createdAt: u.createdAt,
+            isChild,
+            parents,
+            children,
             activeAbsence: activeNow,
             upcomingAbsences: userAbs,
           };

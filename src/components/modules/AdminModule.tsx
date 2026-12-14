@@ -458,10 +458,12 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
                             {roleMeta.label}
                           </span>
                           {(Boolean(u.isChild) || (u.parentUserIds || []).length > 0) && (
-                            <span className="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/40">
-                              Kind{(u.parentUserIds || []).length > 0 ? ` (${(u.parentUserIds || [])
-                                .map((pid) => users.find((x) => x._id === pid)?.profile.displayName || 'Elternteil')
-                                .join(', ')})` : ' (Eltern-Freigabe)'}
+                            <span className="ml-1.5 inline-flex items-center text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/40">
+                              {(u.parentUserIds || []).length > 0
+                                ? `Kind • Eltern: ${(u.parentUserIds || [])
+                                    .map((pid) => users.find((x) => x._id === pid)?.profile.displayName || 'Elternteil')
+                                    .join(', ')}`
+                                : 'Kind-Konto • Kein Elternteil'}
                             </span>
                           )}
                         </td>

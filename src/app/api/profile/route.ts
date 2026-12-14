@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser, sanitizeUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
-import { recordActivity } from '@/lib/activity';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,7 +16,6 @@ const updateProfileSchema = z.object({
   statusMessage: z.string().max(120).optional(),
   theme: z.enum(['light', 'dark']).optional(),
   language: z.enum(['de', 'en']).optional(),
-  childUserIds: z.array(z.string()).optional(),
 });
 
 export async function GET() {
@@ -38,52 +36,23 @@ export async function GET() {
 
   const isChildAccount = Boolean(user.isChild) || myParents.length > 0;
 
-  if (isChildAccount) {
-    return NextResponse.json(
-      {
-        user: sanitizeUser(user),
-        isChildAccount: true,
-        myChildren: [],
-        myParents,
-        allMembers: [],
-      },
-      { headers: { 'Cache-Control': 'no-store' } }
-    );
-  }
-
-  const parentIdSet = new Set<string>();
-  for (const u of activeUsers) {
-    for (const pid of u.parentUserIds || []) {
-      parentIdSet.add(pid);
-    }
-  }
-
-  const myChildren = activeUsers
-    .filter((u) => (u.parentUserIds || []).includes(user._id))
-    .map((u) => ({
-      _id: u._id,
-      username: u.username,
-      displayName: u.profile.displayName || u.username,
-      avatarUrl: u.profile.avatarUrl || null,
-    }));
-
-  return NextResponse.json(
-    {
-      user: sanitizeUser(user),
-      isChildAccount: false,
-      myChildren,
-      myParents: [],
-      allMembers: activeUsers
-        .filter((u) => u._id !== user._id && u.role === 'user')
+  const myChildren = isChildAccount
+    ? []
+    : activeUsers
+        .filter((u) => (u.parentUserIds || []).includes(user._id))
         .map((u) => ({
           _id: u._id,
           username: u.username,
           displayName: u.profile.displayName || u.username,
-          role: u.role,
           avatarUrl: u.profile.avatarUrl || null,
-          parentUserIds: u.parentUserIds || [],
-          hasChildren: parentIdSet.has(u._id),
-        })),
+        }));
+
+  return NextResponse.json(
+    {
+      user: sanitizeUser(user),
+      isChildAccount,
+      myParents,
+      myChildren,
     },
     { headers: { 'Cache-Control': 'no-store' } }
   );
@@ -95,6 +64,22 @@ export async function PATCH(req: NextRequest) {
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
 
     const body = await req.json();
+
+    // Strikte Sperre: Kinder-Modus & Eltern-Zuweisung duerfen NUR durch den Admin im Admin-Center geaendert werden!
+    if (
+      body &&
+      typeof body === 'object' &&
+      ('childUserIds' in body || 'parentUserIds' in body || 'isChild' in body)
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            'Nur der Administrator darf im Admin-Center den Kinder-Modus aktivieren und Elternteile zuweisen.',
+        },
+        { status: 403 }
+      );
+    }
+
     const parsed = updateProfileSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
@@ -105,16 +90,6 @@ export async function PATCH(req: NextRequest) {
 
     const d = parsed.data;
     const now = new Date().toISOString();
-    const { users } = await getCollections();
-
-    // Kinderkonten duerfen niemals andere Benutzer als Kind auswaehlen
-    if (d.childUserIds !== undefined && (Boolean(user.isChild) || (user.parentUserIds || []).length > 0)) {
-      return NextResponse.json(
-        { error: 'Kinderkonten duerfen keine Eltern-Kind-Zuordnungen aendern.' },
-        { status: 403 }
-      );
-    }
-
     const setFields: Record<string, unknown> = {
       updatedAt: now,
     };
@@ -130,52 +105,8 @@ export async function PATCH(req: NextRequest) {
     if (d.theme !== undefined) setFields['profile.theme'] = d.theme;
     if (d.language !== undefined) setFields['profile.language'] = d.language;
 
+    const { users } = await getCollections();
     await users.updateOne({ _id: user._id }, { $set: setFields });
-
-    // Eltern-Kind-Verknuepfung aktualisieren (nur fuer Nicht-Kinderkonten)
-    if (d.childUserIds !== undefined) {
-      const requestedIds = Array.from(
-        new Set(d.childUserIds.filter((cid) => cid && cid !== user._id))
-      );
-
-      // Nur regulaere Benutzerkonten (role: 'user') duerfen als Kind verknuepft werden
-      const eligibleChildren =
-        requestedIds.length > 0
-          ? await users
-              .find({
-                _id: { $in: requestedIds },
-                active: true,
-                role: 'user',
-              })
-              .toArray()
-          : [];
-      const cleanChildIds = eligibleChildren.map((c) => c._id);
-
-      // 1. Bei Kindern, die nicht mehr in der Liste sind, diesen Elternteil entfernen
-      await users.updateMany(
-        { parentUserIds: user._id, _id: { $nin: cleanChildIds } },
-        { $pull: { parentUserIds: user._id }, $set: { updatedAt: now } }
-      );
-
-      // 2. Bei ausgewaehlten Kindern isChild=true + Elternteil setzen
-      //    und etwaige versehentliche umgekehrte Zuordnungen der Kinder automatisch bereinigen
-      if (cleanChildIds.length > 0) {
-        await users.updateMany(
-          { _id: { $in: cleanChildIds } },
-          { $addToSet: { parentUserIds: user._id }, $set: { isChild: true, updatedAt: now } }
-        );
-        await users.updateMany(
-          { parentUserIds: { $in: cleanChildIds } },
-          { $pull: { parentUserIds: { $in: cleanChildIds } }, $set: { updatedAt: now } }
-        );
-      }
-
-      await recordActivity({
-        action: 'user_updated',
-        actor: user,
-        details: `Eltern-Kind-Zuordnung im Profil von @${user.username} aktualisiert (${cleanChildIds.length} Kind(er) verknuepft).`,
-      });
-    }
 
     const updated = await users.findOne({ _id: user._id });
     return NextResponse.json({ user: sanitizeUser(updated!) });
