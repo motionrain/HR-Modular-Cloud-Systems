@@ -87,6 +87,7 @@ export async function GET(req: NextRequest) {
     let documentedCount = 0;
     let missingDocCount = 0;
     let absentCount = 0;
+    let issueCount = 0;
 
     const perHorseMap = new Map<
       string,
@@ -120,18 +121,18 @@ export async function GET(req: NextRequest) {
 
     for (const e of filtered) {
       if (e.careCompleted) documentedCount += 1;
+      if (e.careHasIssue) issueCount += 1;
       if (e.isAbsent) absentCount += 1;
       if (!e.careCompleted && e.date <= todayStr && !(e.isAbsent && !e.replacementUserId)) {
         missingDocCount += 1;
       }
 
       const effectiveCarerId =
-        e.careLoggedBy || (e.isAbsent && e.replacementUserId ? e.replacementUserId : e.userId);
+        e.isAbsent && e.replacementUserId ? e.replacementUserId : e.userId;
       const effectiveCarerName =
-        e.careLoggedByName ||
-        (e.isAbsent && e.replacementUserDisplayName
+        e.isAbsent && e.replacementUserDisplayName
           ? e.replacementUserDisplayName
-          : e.userDisplayName);
+          : e.userDisplayName;
 
       const hRec = perHorseMap.get(e.horseId) || {
         horseId: e.horseId,
@@ -180,6 +181,7 @@ export async function GET(req: NextRequest) {
           documentedCount,
           missingDocCount,
           absentCount,
+          issueCount,
           perHorse: Array.from(perHorseMap.values()),
           perUser: Array.from(perUserMap.values()).sort(
             (a, b) => b.documented - a.documented || b.total - a.total

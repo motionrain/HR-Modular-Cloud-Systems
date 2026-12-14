@@ -97,12 +97,11 @@ export async function GET(req: NextRequest) {
       const weekday = dObj.toLocaleDateString('de-DE', { weekday: 'long' });
       const parity = getWeekParityInfo(e.date);
       const effectiveCarer =
-        e.careLoggedByName ||
-        (e.isAbsent && e.replacementUserDisplayName
+        e.isAbsent && e.replacementUserDisplayName
           ? e.replacementUserDisplayName
           : e.isAbsent
           ? '— (Ausfall ohne Vertretung)'
-          : e.userDisplayName);
+          : e.userDisplayName;
 
       let statusLabel = 'Aktiv';
       if (e.approvalStatus === 'pending_parent') statusLabel = 'Geistereintrag (wartet auf Eltern)';

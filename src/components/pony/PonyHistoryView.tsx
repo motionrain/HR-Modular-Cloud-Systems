@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { PonyAssignmentRecord, PonyHorseRecord, PublicUser } from '@/types';
 import {
-  formatCareActivitiesText, formatYmdShortDe, getWeekParityInfo,
+  formatYmdShortDe, getWeekParityInfo,
   PONY_ABSENCE_LABELS, PONY_CARE_ACTIVITY_MAP,
 } from '@/lib/pony';
 import { addDaysToYmd, formatDateYmd, parseYmd } from '@/lib/shifts';
@@ -35,6 +35,7 @@ interface HistoryStats {
   documentedCount: number;
   missingDocCount: number;
   absentCount: number;
+  issueCount?: number;
   perHorse: HorseHistoryStat[];
   perUser: Array<{ userId: string; displayName: string; total: number; documented: number }>;
 }
@@ -130,61 +131,180 @@ export function PonyHistoryView({ user }: { user: PublicUser }) {
   };
 
   const handlePrintReport = () => {
-    const w = window.open('', '_blank', 'width=1020,height=780');
+    const w = window.open('', '_blank', 'width=1160,height=820');
     if (!w) return;
+
+    const esc = (str: string) =>
+      String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
 
     const rangeLabel =
       fromDate && toDate
         ? `${formatYmdShortDe(fromDate)} bis ${formatYmdShortDe(toDate)}`
         : 'Gesamter Zeitraum';
 
+    const issueTotal = entries.filter((x) => x.careHasIssue).length;
+    const docTotal = entries.filter((x) => x.careCompleted).length;
+    const missingTotal = entries.filter(
+      (x) => !x.careCompleted && x.date <= todayStr && !(x.isAbsent && !x.replacementUserId)
+    ).length;
+    const absentTotal = entries.filter((x) => x.isAbsent).length;
+
     const rowsHtml = entries
       .map((e) => {
+        const parity = getWeekParityInfo(e.date);
         const wd = parseYmd(e.date).toLocaleDateString('de-DE', { weekday: 'short' });
-        const carer =
-          e.careLoggedByName ||
-          (e.isAbsent && e.replacementUserDisplayName
-            ? `${e.replacementUserDisplayName} (Vertretung fuer ${e.userDisplayName})`
-            : e.userDisplayName);
-        const acts = formatCareActivitiesText(e.careActivities) || (e.careCompleted ? 'Erledigt' : '—');
-        const statusTxt = e.careCompleted
-          ? 'Dokumentiert'
-          : e.isAbsent && !e.replacementUserId
-          ? `Abwesend (${e.absenceReason ? PONY_ABSENCE_LABELS[e.absenceReason] : 'Ausfall'})`
-          : 'Offen';
-        return `<tr>
-          <td style="white-space:nowrap">${wd}, ${formatYmdShortDe(e.date)}</td>
-          <td><strong>${e.horseName}</strong></td>
-          <td>${carer}</td>
-          <td>${acts}</td>
-          <td>${e.careNote || e.note || '—'}</td>
-          <td>${statusTxt}</td>
+        const horseColor = horses.find((h) => h._id === e.horseId)?.colorHex || '#1473e6';
+        const isUnreplacedAbsence = Boolean(e.isAbsent && !e.replacementUserId);
+        const isPastUndoc = !e.careCompleted && e.date <= todayStr && !isUnreplacedAbsence;
+        const isIssue = Boolean(e.careHasIssue);
+
+        // Exakt derselbe Pfleger / Benutzer wie in der Historie-Uebersicht
+        let carerHtml = `<div style="font-weight:700;color:#0f172a">${esc(e.userDisplayName)}</div>`;
+        if (e.isAbsent && e.replacementUserDisplayName) {
+          carerHtml += `<div style="font-size:10.5px;font-weight:700;color:#047857;margin-top:2px">🔄 Vertreten durch: ${esc(e.replacementUserDisplayName)}</div>`;
+        } else if (isUnreplacedAbsence) {
+          const reasonTxt = e.absenceReason ? PONY_ABSENCE_LABELS[e.absenceReason] : 'Abwesend';
+          carerHtml += `<div style="font-size:10.5px;font-weight:700;color:#be123c;margin-top:2px">✖ Ausfall (${esc(reasonTxt)})</div>`;
+        }
+
+        // Erledigte Arbeiten als kompakte farbige Chips mit Symbolen
+        let actsHtml = '<span style="color:#64748b;font-style:italic;font-size:11px">Noch nicht dokumentiert</span>';
+        if (e.careActivities && e.careActivities.length > 0) {
+          actsHtml = `<div style="display:flex;flex-wrap:wrap;gap:3px">${e.careActivities
+            .map((ak) => {
+              const meta = PONY_CARE_ACTIVITY_MAP[ak];
+              return `<span style="display:inline-flex;align-items:center;gap:2px;font-size:10px;font-weight:700;padding:2px 6px;border-radius:999px;background:#ecfdf5;color:#065f46;border:1px solid #6ee7b7">${meta?.emoji || '✓'} ${esc(meta?.label || ak)}</span>`;
+            })
+            .join('')}</div>`;
+        } else if (e.careCompleted) {
+          actsHtml = '<span style="color:#047857;font-weight:700;font-size:11px">✓ Als erledigt markiert</span>';
+        }
+
+        // Doku / Notiz + deutliche Vorfall-/Besonderheiten-Markierung mit Symbol & Farbe
+        let noteHtml = '<span style="color:#94a3b8">—</span>';
+        if (isIssue) {
+          noteHtml =
+            `<div style="display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:800;padding:2px 7px;border-radius:999px;background:#dc2626;color:#ffffff;margin-bottom:4px">⚠️ VORFALL / BESONDERHEIT</div>` +
+            `<div style="font-weight:700;color:#991b1b;font-size:11.5px;line-height:1.35">„${esc(e.careNote || e.note || 'Auffaelligkeit gemeldet')}“</div>`;
+        } else if (e.careNote) {
+          noteHtml = `<div style="display:inline-block;background:#fffbeb;border:1px solid #f59e0b;border-left:3px solid #d97706;border-radius:6px;padding:3px 7px;color:#92400e;font-weight:700;font-size:11px">📝 „${esc(e.careNote)}“</div>`;
+        } else if (e.note) {
+          noteHtml = `<div style="color:#475569;font-size:11px">${esc(e.note)}</div>`;
+        }
+
+        // Status & Zeitstempel (inkl. wer die Doku eingetragen hat)
+        let statusHtml = '<span style="display:inline-block;font-size:10px;font-weight:700;padding:2px 7px;border-radius:999px;background:#f1f5f9;color:#475569;border:1px solid #cbd5e1">📅 Geplant</span>';
+        if (e.careCompleted) {
+          const ts = e.careLoggedAt
+            ? new Date(e.careLoggedAt).toLocaleString('de-DE', {
+                dateStyle: 'short',
+                timeStyle: 'short',
+              })
+            : '';
+          const by = e.careLoggedByName ? ` • ${esc(e.careLoggedByName)}` : '';
+          const badgeStyle = isIssue
+            ? 'background:#d97706;color:#ffffff'
+            : 'background:#059669;color:#ffffff';
+          const badgeText = isIssue ? '⚠️ Vorfall dok.' : '✓ Dokumentiert';
+          statusHtml =
+            `<span style="display:inline-block;font-size:10px;font-weight:800;padding:2px 7px;border-radius:999px;${badgeStyle}">${badgeText}</span>` +
+            (ts ? `<div style="font-size:10px;color:#475569;margin-top:3px">${esc(ts)}${by}</div>` : '');
+        } else if (isPastUndoc) {
+          statusHtml =
+            '<span style="display:inline-block;font-size:10px;font-weight:800;padding:2px 7px;border-radius:999px;background:#fef3c7;color:#92400e;border:1px solid #f59e0b">⏳ Keine Doku</span>';
+        } else if (isUnreplacedAbsence) {
+          statusHtml =
+            '<span style="display:inline-block;font-size:10px;font-weight:800;padding:2px 7px;border-radius:999px;background:#ffe4e6;color:#be123c;border:1px solid #fb7185">✖ Ausfall</span>';
+        }
+
+        // Zeilen-Hintergrund bei Vorfaellen, Notizen oder Ausfaellen
+        const rowStyle = isIssue
+          ? 'background:#fef2f2;box-shadow:inset 4px 0 0 #dc2626;'
+          : isUnreplacedAbsence
+          ? 'background:#fff1f2;box-shadow:inset 4px 0 0 #e11d48;'
+          : e.careNote
+          ? 'background:#fffdf2;box-shadow:inset 3px 0 0 #f59e0b;'
+          : '';
+
+        return `<tr style="${rowStyle}">
+          <td style="white-space:nowrap">
+            <div style="font-weight:700">${esc(wd)}, ${esc(formatYmdShortDe(e.date))}</div>
+            <div style="font-size:10px;color:#64748b">${esc(parity.shortLabel)}</div>
+          </td>
+          <td style="white-space:nowrap">
+            <span style="display:inline-block;font-weight:800;font-size:11px;padding:2px 8px;border-radius:6px;background:${esc(horseColor)};color:#ffffff">${esc(e.horseName)}</span>
+          </td>
+          <td>${carerHtml}</td>
+          <td>${actsHtml}</td>
+          <td>${noteHtml}</td>
+          <td style="white-space:nowrap">${statusHtml}</td>
         </tr>`;
       })
       .join('');
 
     w.document.write(`<!DOCTYPE html>
-<html lang="de"><head><meta charset="utf-8"><title>Pony-Pflege-Historie & Log</title>
+<html lang="de"><head><meta charset="utf-8"><title>Pony-Pflege-Historie &amp; Stall-Logbuch</title>
 <style>
-  body { font-family: 'Segoe UI', Arial, sans-serif; color: #1e293b; padding: 24px; font-size: 12px; }
-  h1 { margin: 0 0 4px; font-size: 19px; }
-  table { width: 100%; border-collapse: collapse; margin-top: 14px; }
+  @page { size: landscape; margin: 12mm; }
+  * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; box-sizing: border-box; }
+  body { font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; padding: 20px; font-size: 11.5px; margin: 0; background: #ffffff; }
+  h1 { margin: 0 0 3px; font-size: 19px; color: #0f172a; }
+  .meta { color: #475569; font-size: 11.5px; }
+  .kpis { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0 10px; }
+  .kpi { border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px 11px; background: #f8fafc; font-size: 11px; }
+  .kpi strong { font-size: 14px; display: block; margin-top: 1px; }
+  .kpi-issue { border-color: #ef4444; background: #fef2f2; color: #991b1b; }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 10.5px; color: #475569; margin-bottom: 10px; }
+  table { width: 100%; border-collapse: collapse; }
   th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; vertical-align: top; }
-  th { background: #f1f5f9; font-weight: 700; }
-  @media print { button { display: none; } }
+  th { background: #e2e8f0; font-weight: 800; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.03em; color: #334155; }
+  tr { break-inside: avoid; }
+  .print-btn { padding: 8px 16px; background: #1473e6; color: #fff; border: 0; border-radius: 8px; font-weight: 700; cursor: pointer; font-size: 12px; }
+  @media print {
+    body { padding: 0; }
+    .no-print { display: none !important; }
+  }
 </style></head><body>
-<div style="display:flex;justify-content:space-between;align-items:center">
+<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
   <div>
     <h1>Pony- &amp; Pferde-Pflege-Historie (Stall-Logbuch)</h1>
-    <div>Zeitraum: ${rangeLabel} • Erstellt am ${new Date().toLocaleString('de-DE')} von ${user.profile.displayName || user.username}</div>
+    <div class="meta">Zeitraum: <strong>${esc(rangeLabel)}</strong> • Erstellt am ${esc(new Date().toLocaleString('de-DE'))} von ${esc(user.profile.displayName || user.username)}</div>
   </div>
-  <button onclick="window.print()" style="padding:8px 14px;background:#1473e6;color:#fff;border:0;border-radius:6px;font-weight:bold;cursor:pointer">Drucken / Als PDF speichern</button>
+  <button class="print-btn no-print" onclick="window.print()">🖨️ Drucken / Als PDF speichern</button>
 </div>
+
+<div class="kpis">
+  <div class="kpi">Eintraege gesamt<strong>${entries.length}</strong></div>
+  <div class="kpi" style="border-color:#6ee7b7;background:#ecfdf5;color:#065f46">Dokumentiert<strong>${docTotal}</strong></div>
+  <div class="kpi ${issueTotal > 0 ? 'kpi-issue' : ''}">⚠️ Vorfaelle / Besonderheiten<strong>${issueTotal}</strong></div>
+  <div class="kpi" style="border-color:#fcd34d;background:#fffbeb;color:#92400e">⏳ Ohne Doku (bis heute)<strong>${missingTotal}</strong></div>
+  <div class="kpi" style="border-color:#fda4af;background:#fff1f2;color:#be123c">✖ Ausfaelle / Abwesend<strong>${absentTotal}</strong></div>
+</div>
+
+<div class="legend">
+  <span><strong>Legende:</strong></span>
+  <span><strong style="color:#dc2626">⚠️ Rot hinterlegt</strong> = Gemeldeter Vorfall / Besonderheit beim Pony</span>
+  <span><strong style="color:#b45309">📝 Gelb markiert</strong> = Allgemeine Pflege-Notiz</span>
+  <span><strong style="color:#be123c">✖ Rosa hinterlegt</strong> = Ausfall ohne Vertretung</span>
+  <span><strong style="color:#047857">🔄 Gruen</strong> = Vertretung uebernommen</span>
+</div>
+
 <table>
   <thead>
-    <tr><th>Datum</th><th>Pony</th><th>Pfleger / Benutzer</th><th>Erledigte Arbeiten</th><th>Doku / Notiz</th><th>Status</th></tr>
+    <tr>
+      <th>Datum &amp; Woche</th>
+      <th>Pony / Pferd</th>
+      <th>Pfleger / Benutzer</th>
+      <th>Erledigte Arbeiten (Doku)</th>
+      <th>Notiz / Besonderheiten</th>
+      <th>Status &amp; Zeitstempel</th>
+    </tr>
   </thead>
-  <tbody>${rowsHtml || '<tr><td colspan="6">Keine Eintraege im Zeitraum.</td></tr>'}</tbody>
+  <tbody>${rowsHtml || '<tr><td colspan="6" style="text-align:center;padding:16px">Keine Eintraege im ausgewaehlten Zeitraum.</td></tr>'}</tbody>
 </table>
 </body></html>`);
     w.document.close();
@@ -457,7 +577,15 @@ export function PonyHistoryView({ user }: { user: PublicUser }) {
                   return (
                     <tr
                       key={e._id}
-                      className="hover:bg-[#E2E2E2] dark:hover:bg-[#3A3A3A] transition align-top"
+                      className={`transition align-top ${
+                        e.careHasIssue
+                          ? 'bg-rose-500/10 hover:bg-rose-500/15 border-l-4 border-l-rose-600'
+                          : e.isAbsent && !e.replacementUserId
+                          ? 'bg-rose-500/[0.06] hover:bg-rose-500/10 border-l-4 border-l-rose-400'
+                          : e.careNote
+                          ? 'bg-amber-500/[0.07] hover:bg-amber-500/12 border-l-4 border-l-amber-500'
+                          : 'hover:bg-[#E2E2E2] dark:hover:bg-[#3A3A3A]'
+                      }`}
                     >
                       <td className="py-2.5 px-3 whitespace-nowrap">
                         <div className="font-bold">
@@ -522,8 +650,8 @@ export function PonyHistoryView({ user }: { user: PublicUser }) {
                           </span>
                         )}
                         {e.careNote ? (
-                          <div className={`text-xs font-medium ${e.careHasIssue ? 'text-rose-700 dark:text-rose-300 font-bold' : 'text-[#1E1E1E] dark:text-[#F0F0F0]'}`}>
-                            „{e.careNote}“
+                          <div className={`text-xs ${e.careHasIssue ? 'text-rose-700 dark:text-rose-300 font-extrabold' : 'font-semibold text-amber-800 dark:text-amber-300'}`}>
+                            {!e.careHasIssue && <span className="mr-1">📝</span>}„{e.careNote}“
                           </div>
                         ) : e.note ? (
                           <div className="text-[11px] opacity-75">{e.note}</div>
