@@ -6,6 +6,7 @@ import { getCollections } from '@/lib/db';
 import { canManagePonyPlan } from '@/lib/roles';
 import { recordActivity } from '@/lib/activity';
 import { formatCareActivitiesText, formatYmdShortDe, PONY_ABSENCE_LABELS, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
+import { notifyParentsDirectChat } from '@/lib/parent-notify';
 
 export const dynamic = 'force-dynamic';
 
@@ -230,6 +231,9 @@ export async function PATCH(
           { status: 409 }
         );
       }
+      const isChildTakeover =
+        !isManager && (Boolean(user.isChild) || (user.parentUserIds || []).length > 0);
+
       await ponyAssignments.updateOne(
         { _id: id },
         {
@@ -239,6 +243,7 @@ export async function PATCH(
             replacementUserDisplayName: actorName,
             replacementUsername: user.username,
             replacedAt: now,
+            approvalStatus: isChildTakeover ? 'pending_parent' : 'approved',
             updatedAt: now,
           },
         }
@@ -249,11 +254,20 @@ export async function PATCH(
         actor: user,
         targetUserId: existing.userId,
         targetUsername: existing.username,
-        details: `${actorName} uebernimmt Vertretung fuer ${existing.userDisplayName} bei ${existing.horseName} am ${existing.date}.`,
+        details: isChildTakeover
+          ? `${actorName} moechte als Vertretung fuer ${existing.userDisplayName} bei ${existing.horseName} am ${existing.date} einspringen (Geistereintrag — wartet auf Eltern).`
+          : `${actorName} uebernimmt Vertretung fuer ${existing.userDisplayName} bei ${existing.horseName} am ${existing.date}.`,
       });
 
+      if (isChildTakeover) {
+        await notifyParentsDirectChat({
+          child: user,
+          text: `👻 Eltern-Bestaetigung im Pony-Plan erforderlich: **${actorName}** moechte am ${formatYmdShortDe(existing.date)} als Vertretung bei **${existing.horseName}** einspringen. Bitte oben in der Cloud bestaetigen oder ablehnen.`,
+        });
+      }
+
       const updated = await ponyAssignments.findOne({ _id: id });
-      return NextResponse.json({ assignment: updated });
+      return NextResponse.json({ assignment: updated, pendingParent: isChildTakeover });
     }
 
     // 5. Vertretung wieder freigeben
@@ -361,13 +375,27 @@ export async function PATCH(
       return NextResponse.json({ assignment: updated });
     }
 
-    // 5d. Schlichte Pflege-Dokumentation (auch fuer Kinder & Vertretungen!)
+    // 5d. Schlichte Pflege-Dokumentation — STRIKT nur eigene Schicht (oder Admin / Manager / Verwaltung)!
     if (d.action === 'document') {
-      const isReplacement = existing.replacementUserId === user._id;
-      if (!isOwner && !isReplacement && !isParentOfEntry && !isManager) {
+      const isEffectiveCarer =
+        existing.isAbsent && existing.replacementUserId
+          ? existing.replacementUserId === user._id
+          : !existing.isAbsent && existing.userId === user._id;
+
+      if (!isEffectiveCarer && !isManager) {
         return NextResponse.json(
-          { error: 'Du kannst nur deine eigenen (oder vertretene) Schichten dokumentieren.' },
+          {
+            error:
+              'Du darfst nur deine eigenen Pflege-Dokus eintragen (fuer fremde Eintraege nur Admin, Manager oder Verwaltung).',
+          },
           { status: 403 }
+        );
+      }
+
+      if (!isManager && existing.approvalStatus === 'pending_parent') {
+        return NextResponse.json(
+          { error: 'Dieser Geistereintrag muss zuerst von deinen Eltern bestaetigt werden.' },
+          { status: 409 }
         );
       }
 

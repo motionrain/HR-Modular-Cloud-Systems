@@ -53,6 +53,8 @@ export interface UserRecord {
   quotaBytes: number;
   usedBytes: number;
   permissions: UserPermissions;
+  /** Expliziter Kinder-Modus (Buchungen erzeugen immer einen Geistereintrag zur Eltern-Bestaetigung) */
+  isChild?: boolean;
   /** Zugewiesene Eltern-IDs (wenn gesetzt, erzeugen Buchungen des Kindes einen Geistereintrag zur Eltern-Bestaetigung) */
   parentUserIds?: string[];
   profile: UserProfile;

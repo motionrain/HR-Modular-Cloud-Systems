@@ -5,33 +5,70 @@
 @layer base {
   html {
     font-size: 16px;
+    -webkit-text-size-adjust: 100%;
   }
   body {
     @apply bg-[#D6D6D6] text-[#242424] antialiased dark:bg-[#262626] dark:text-[#E5E5E5] text-[15px] leading-relaxed;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-tap-highlight-color: transparent;
+  }
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    touch-action: manipulation;
   }
 }
 
-/* Praezise Photoshop-Style Scrollbars */
-::-webkit-scrollbar {
-  width: 9px;
-  height: 9px;
+/* Verhindert automatisches Heranzoomen in iOS Safari beim Antippen von Feldern */
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
 }
-::-webkit-scrollbar-track {
-  background: #CFCFCF;
+
+/* Safe-Area Abstand fuer Smartphones mit Home-Balken (iPhone / Android Gesten) */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
-.dark ::-webkit-scrollbar-track {
-  background: #2B2B2B;
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
 }
-::-webkit-scrollbar-thumb {
-  background: #A3A3A3;
-  border-radius: 4px;
-  border: 2px solid #CFCFCF;
+
+/* Unauffaellige horizontale Scroll-Leisten (z. B. Tages-Auswahl auf dem Handy) */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
-.dark ::-webkit-scrollbar-thumb {
-  background: #555555;
-  border-color: #2B2B2B;
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
-::-webkit-scrollbar-thumb:hover {
-  background: #888888;
+
+/* Praezise Photoshop-Style Scrollbars (Desktop) */
+@media (min-width: 768px) {
+  ::-webkit-scrollbar {
+    width: 9px;
+    height: 9px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #CFCFCF;
+  }
+  .dark ::-webkit-scrollbar-track {
+    background: #2B2B2B;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #A3A3A3;
+    border-radius: 4px;
+    border: 2px solid #CFCFCF;
+  }
+  .dark ::-webkit-scrollbar-thumb {
+    background: #555555;
+    border-color: #2B2B2B;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #888888;
+  }
 }

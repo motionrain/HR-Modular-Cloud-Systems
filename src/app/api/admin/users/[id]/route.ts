@@ -17,6 +17,7 @@ const updateUserSchema = z.object({
   unlimited: z.boolean().optional(),
   quotaGb: z.number().min(0.1).max(100000).optional(),
   newPassword: z.string().min(6, 'Passwort muss mindestens 6 Zeichen lang sein').max(128).optional().or(z.literal('')),
+  isChild: z.boolean().optional(),
   parentUserIds: z.array(z.string()).optional(),
   permissions: z
     .object({
@@ -74,6 +75,7 @@ export async function PATCH(
         data.unlimited !== undefined ||
         data.quotaGb !== undefined ||
         (data.newPassword !== undefined && data.newPassword !== '') ||
+        data.isChild !== undefined ||
         data.parentUserIds !== undefined ||
         data.permissions !== undefined;
 
@@ -183,15 +185,33 @@ export async function PATCH(
       );
       updateFields.parentUserIds = nextParentIds;
     }
+    if (data.isChild !== undefined) {
+      updateFields.isChild = data.isChild;
+      if (!data.isChild && data.parentUserIds === undefined) {
+        updateFields.parentUserIds = [];
+        nextParentIds = [];
+      }
+    } else if (nextParentIds !== null) {
+      updateFields.isChild = nextParentIds.length > 0;
+    }
 
     await users.updateOne({ _id: target._id }, { $set: updateFields });
 
-    // Falls das Konto als Kind markiert wurde, etwaige eigene Kind-Verknuepfungen bereinigen
-    if (nextParentIds && nextParentIds.length > 0) {
+    // Selbstheilung: Falls das Konto als Kind markiert wurde, etwaige falsche Rueckverknuepfungen
+    // (z. B. Kind hatte zuvor ein Elternteil als Kind ausgewaehlt) sofort bereinigen!
+    const effectiveChildNow = Boolean(updateFields.isChild) || Boolean(nextParentIds && nextParentIds.length > 0);
+    if (effectiveChildNow) {
+      const healNow = new Date().toISOString();
       await users.updateMany(
         { parentUserIds: target._id },
-        { $pull: { parentUserIds: target._id }, $set: { updatedAt: new Date().toISOString() } }
+        { $pull: { parentUserIds: target._id }, $set: { updatedAt: healNow } }
       );
+      if (nextParentIds && nextParentIds.length > 0) {
+        await users.updateMany(
+          { _id: { $in: nextParentIds } },
+          { $set: { isChild: false, updatedAt: healNow } }
+        );
+      }
     }
 
     if (data.active !== undefined && data.active !== target.active) {

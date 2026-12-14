@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ChevronLeft, ChevronRight, Plus, Calendar as CalIcon, BarChart3, Clock,
   Repeat, Trash2, X, RefreshCw, Download, FileSpreadsheet, Lock,
-  Palette, CheckCircle2, AlertCircle, Columns2, Award, Handshake, Flame, XCircle, Ghost, UserPlus, UserMinus, Check, HandHeart,
+  Palette, CheckCircle2, AlertCircle, Columns2, Award, Handshake, Flame, XCircle, Ghost, UserPlus, UserMinus, Check, HandHeart, Smartphone, Table2,
 } from 'lucide-react';
 import {
   PublicUser, ShiftCategoryRecord, ShiftRecord, ShiftRecurrence, ShiftType, UserAbsenceRecord,
@@ -20,6 +20,7 @@ import {
 import { IconShifts } from '@/components/icons/HRIcons';
 import { ShiftCategoriesModal } from '@/components/shifts/ShiftCategoriesModal';
 import { ShiftTimelineGrid } from '@/components/shifts/ShiftTimelineGrid';
+import { ShiftMobileView } from '@/components/shifts/ShiftMobileView';
 import { findAbsenceForUserOnDate, formatYmdShortDe, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
 
 interface MemberItem {
@@ -137,6 +138,7 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
   const [userAbsences, setUserAbsences] = useState<UserAbsenceRecord[]>([]);
   const [myChildIds, setMyChildIds] = useState<string[]>([]);
   const [joiningShift, setJoiningShift] = useState<boolean>(false);
+  const [mobileShiftMode, setMobileShiftMode] = useState<'cards' | 'grid'>('cards');
   const [parentMoveShiftId, setParentMoveShiftId] = useState<string>('');
   const [stats, setStats] = useState<ShiftStatsData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -743,6 +745,29 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
             >
               <Plus className="h-4 w-4" /> Schicht planen
             </button>
+          )}
+
+          {viewMode !== 'stats' && (
+            <div className="inline-flex md:hidden rounded-lg bg-[#D6D6D6] dark:bg-[#242424] p-0.5 border border-[#B4B4B4] dark:border-[#444444]">
+              <button
+                type="button"
+                onClick={() => setMobileShiftMode('cards')}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-bold ${
+                  mobileShiftMode === 'cards' ? 'bg-[#1473e6] text-white' : ''
+                }`}
+              >
+                <Smartphone className="h-3.5 w-3.5" /> Karten
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileShiftMode('grid')}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-bold ${
+                  mobileShiftMode === 'grid' ? 'bg-[#1473e6] text-white' : ''
+                }`}
+              >
+                <Table2 className="h-3.5 w-3.5" /> Raster
+              </button>
+            </div>
           )}
 
           <button onClick={() => void loadShifts()} className="p-1.5 rounded-lg border border-[#B0B0B0] dark:border-[#505050] bg-[#F2F2F2] dark:bg-[#3B3B3B]">

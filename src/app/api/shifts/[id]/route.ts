@@ -70,7 +70,7 @@ export async function PATCH(
         );
       }
 
-      const isChild = (user.parentUserIds || []).length > 0 && !canManageShifts(user.role);
+      const isChild = (Boolean(user.isChild) || (user.parentUserIds || []).length > 0) && !canManageShifts(user.role);
       const nextAssignees = Array.from(new Set([...(existing.assigneeIds || []), user._id]));
       const nextPending = isChild
         ? Array.from(new Set([...(existing.pendingAssigneeIds || []), user._id]))

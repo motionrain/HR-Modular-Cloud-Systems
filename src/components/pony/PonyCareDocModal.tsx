@@ -123,9 +123,9 @@ export function PonyCareDocModal({ entry, onSaved, onClose }: Props) {
       : entry.userDisplayName;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div
-        className={`w-full max-w-lg max-h-[92vh] rounded-2xl bg-[#EDEDED] dark:bg-[#2E3238] border-2 shadow-2xl flex flex-col overflow-hidden ${
+        className={`w-full max-w-lg max-h-[92dvh] rounded-t-3xl sm:rounded-2xl bg-[#EDEDED] dark:bg-[#2E3238] border-2 shadow-2xl flex flex-col overflow-hidden pb-safe ${
           careHasIssue ? 'border-amber-500' : 'border-emerald-500/70'
         }`}
       >

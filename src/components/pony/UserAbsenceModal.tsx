@@ -138,8 +138,8 @@ export function UserAbsenceModal({ user, onChanged, onClose }: Props) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-4">
-      <div className="w-full max-w-2xl max-h-[92vh] rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border-2 border-rose-500/80 shadow-2xl flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="w-full max-w-2xl max-h-[92dvh] rounded-t-3xl sm:rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border-2 border-rose-500/80 shadow-2xl flex flex-col overflow-hidden pb-safe">
         {/* Kopfzeile */}
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#DFDFDF] dark:bg-[#242424] border-b border-[#BDBDBD] dark:border-[#444444]">
           <div className="flex items-center gap-2.5">

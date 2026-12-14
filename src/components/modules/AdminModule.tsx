@@ -457,11 +457,11 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
                             {u.role === 'admin' && <Crown className="h-3 w-3" />}
                             {roleMeta.label}
                           </span>
-                          {(u.parentUserIds || []).length > 0 && (
+                          {(Boolean(u.isChild) || (u.parentUserIds || []).length > 0) && (
                             <span className="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/40">
-                              Kind ({(u.parentUserIds || [])
+                              Kind{(u.parentUserIds || []).length > 0 ? ` (${(u.parentUserIds || [])
                                 .map((pid) => users.find((x) => x._id === pid)?.profile.displayName || 'Elternteil')
-                                .join(', ')})
+                                .join(', ')})` : ' (Eltern-Freigabe)'}
                             </span>
                           )}
                         </td>

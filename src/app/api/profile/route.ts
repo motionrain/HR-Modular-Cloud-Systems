@@ -36,7 +36,7 @@ export async function GET() {
       avatarUrl: u.profile.avatarUrl || null,
     }));
 
-  const isChildAccount = myParents.length > 0;
+  const isChildAccount = Boolean(user.isChild) || myParents.length > 0;
 
   if (isChildAccount) {
     return NextResponse.json(
@@ -108,7 +108,7 @@ export async function PATCH(req: NextRequest) {
     const { users } = await getCollections();
 
     // Kinderkonten duerfen niemals andere Benutzer als Kind auswaehlen
-    if (d.childUserIds !== undefined && (user.parentUserIds || []).length > 0) {
+    if (d.childUserIds !== undefined && (Boolean(user.isChild) || (user.parentUserIds || []).length > 0)) {
       return NextResponse.json(
         { error: 'Kinderkonten duerfen keine Eltern-Kind-Zuordnungen aendern.' },
         { status: 403 }
@@ -157,12 +157,12 @@ export async function PATCH(req: NextRequest) {
         { $pull: { parentUserIds: user._id }, $set: { updatedAt: now } }
       );
 
-      // 2. Bei ausgewaehlten Kindern diesen Elternteil hinzufuegen
+      // 2. Bei ausgewaehlten Kindern isChild=true + Elternteil setzen
       //    und etwaige versehentliche umgekehrte Zuordnungen der Kinder automatisch bereinigen
       if (cleanChildIds.length > 0) {
         await users.updateMany(
           { _id: { $in: cleanChildIds } },
-          { $addToSet: { parentUserIds: user._id }, $set: { updatedAt: now } }
+          { $addToSet: { parentUserIds: user._id }, $set: { isChild: true, updatedAt: now } }
         );
         await users.updateMany(
           { parentUserIds: { $in: cleanChildIds } },

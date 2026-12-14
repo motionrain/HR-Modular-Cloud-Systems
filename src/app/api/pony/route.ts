@@ -95,6 +95,12 @@ export async function GET(req: NextRequest) {
         openAbsences,
         userAbsences: userAbsenceList,
         canManage: canManagePonyPlan(user.role),
+        isCurrentUserChild:
+          !canManagePonyPlan(user.role) &&
+          (Boolean(user.isChild) || (user.parentUserIds || []).length > 0),
+        myParentNames: activeUsers
+          .filter((u) => (user.parentUserIds || []).includes(u._id))
+          .map((u) => u.profile.displayName || u.username),
         members: activeUsers.map((u) => ({
           _id: u._id,
           username: u.username,
@@ -219,7 +225,7 @@ export async function POST(req: NextRequest) {
     const requiresParentApproval =
       targetUser._id === user._id &&
       !isManager &&
-      (targetUser.parentUserIds || []).length > 0;
+      (Boolean(targetUser.isChild) || (targetUser.parentUserIds || []).length > 0);
 
     const docs: PonyAssignmentRecord[] = newDates.map((dt) => ({
       _id: crypto.randomUUID(),

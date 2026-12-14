@@ -66,7 +66,7 @@ export function ProfileModule({ user, onUserChange, onRefresh }: ProfileModulePr
   const [familyLoaded, setFamilyLoaded] = useState(false);
   const [savingFamily, setSavingFamily] = useState(false);
 
-  const isChildAccount = (user.parentUserIds || []).length > 0 || myParents.length > 0;
+  const isChildAccount = Boolean(user.isChild) || (user.parentUserIds || []).length > 0 || myParents.length > 0;
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const avatarInputRef = useRef<HTMLInputElement | null>(null);

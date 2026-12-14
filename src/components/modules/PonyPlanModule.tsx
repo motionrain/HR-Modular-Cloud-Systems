@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight,
   GripVertical, HandHeart, Plus, RefreshCw, Repeat, Settings2,
-  Trash2, UserMinus, UserPlus, X, XCircle, Ghost, Check, ClipboardCheck, History,
+  Trash2, UserMinus, UserPlus, X, XCircle, Ghost, Check, ClipboardCheck, History, Smartphone, Table2,
 } from 'lucide-react';
 import {
   PonyAbsenceReason, PonyAssignmentRecord, PonyHorseRecord,
@@ -21,6 +21,7 @@ import { PonyHorsesModal } from '@/components/pony/PonyHorsesModal';
 import { UserAbsenceModal } from '@/components/pony/UserAbsenceModal';
 import { PonyCareDocModal } from '@/components/pony/PonyCareDocModal';
 import { PonyHistoryView } from '@/components/pony/PonyHistoryView';
+import { PonyMobileView } from '@/components/pony/PonyMobileView';
 
 interface MemberItem {
   _id: string;
@@ -46,6 +47,8 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
   // Einstellbare Wochenanzahl: 1 bis 6 Wochen
   const [weeksCount, setWeeksCount] = useState<number>(2);
   const [cursorDate, setCursorDate] = useState<Date>(() => new Date());
+  const [mobileSelectedDate, setMobileSelectedDate] = useState<string>(todayYmd);
+  const [mobileDisplayMode, setMobileDisplayMode] = useState<'cards' | 'table'>('cards');
   const [filterMode, setFilterMode] = useState<'all' | 'mine' | 'absent'>('all');
 
   const [horses, setHorses] = useState<PonyHorseRecord[]>([]);
@@ -53,6 +56,8 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
   const [openAbsences, setOpenAbsences] = useState<PonyAssignmentRecord[]>([]);
   const [userAbsences, setUserAbsences] = useState<UserAbsenceRecord[]>([]);
   const [myChildIds, setMyChildIds] = useState<string[]>([]);
+  const [isCurrentUserChild, setIsCurrentUserChild] = useState<boolean>(Boolean(user.isChild) || (user.parentUserIds || []).length > 0);
+  const [myParentNames, setMyParentNames] = useState<string[]>([]);
   const [showAbsentPeopleList, setShowAbsentPeopleList] = useState<boolean>(false);
   const [globalAbsenceModalOpen, setGlobalAbsenceModalOpen] = useState<boolean>(false);
   const [members, setMembers] = useState<MemberItem[]>([]);
@@ -135,6 +140,8 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
         setOpenAbsences(json.openAbsences || []);
         setUserAbsences(json.userAbsences || []);
         setMembers(json.members || []);
+        if (typeof json.isCurrentUserChild === 'boolean') setIsCurrentUserChild(json.isCurrentUserChild);
+        if (Array.isArray(json.myParentNames)) setMyParentNames(json.myParentNames);
         if (pRes.ok) {
           const pJson = await pRes.json();
           setMyChildIds((pJson.myChildren || []).map((c: { _id: string }) => c._id));
@@ -181,6 +188,8 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
     setCursorDate((prev) => {
       const next = new Date(prev);
       next.setDate(prev.getDate() + dir * 7);
+      const nextMon = getMondayOfWeek(next);
+      setMobileSelectedDate(formatDateYmd(nextMon));
       return next;
     });
   };
@@ -366,8 +375,11 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
     setBookModalOpen(false);
     showToast(
       'ok',
-      `Super! Du hast die Vertretung fuer ${entry.userDisplayName} bei ${entry.horseName} uebernommen.`
+      json.pendingParent
+        ? `Vertretung bei ${entry.horseName} als Geistereintrag vorgemerkt — wartet auf Bestaetigung deiner Eltern!`
+        : `Super! Du hast die Vertretung fuer ${entry.userDisplayName} bei ${entry.horseName} uebernommen.`
     );
+    window.dispatchEvent(new CustomEvent('hr-parent-approvals-changed'));
     await loadPlan(true);
   };
 
@@ -496,9 +508,35 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
 
           {activeTab === 'plan' && (
             <>
-          {/* Wochen-Auswahl 1 bis 6 Wochen */}
+          {/* Handy-Umschalter: Tages-Karten (Stall-Modus) vs. Wochentabelle */}
+          <div className="inline-flex md:hidden rounded-xl bg-[#D6D6D6] dark:bg-[#242424] p-0.5 border border-[#B4B4B4] dark:border-[#444444]">
+            <button
+              type="button"
+              onClick={() => setMobileDisplayMode('cards')}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold transition ${
+                mobileDisplayMode === 'cards'
+                  ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
+                  : 'text-[#3A3A3A] dark:text-[#CCCCCC]'
+              }`}
+            >
+              <Smartphone className="h-3.5 w-3.5" /> Karten
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileDisplayMode('table')}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold transition ${
+                mobileDisplayMode === 'table'
+                  ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
+                  : 'text-[#3A3A3A] dark:text-[#CCCCCC]'
+              }`}
+            >
+              <Table2 className="h-3.5 w-3.5" /> Tabelle
+            </button>
+          </div>
+
+          {/* Wochen-Auswahl 1 bis 6 Wochen (Desktop / Tabellen-Ansicht) */}
           <div
-            className="inline-flex rounded-xl bg-[#D6D6D6] dark:bg-[#242424] p-0.5 border border-[#B4B4B4] dark:border-[#444444]"
+            className="hidden md:inline-flex rounded-xl bg-[#D6D6D6] dark:bg-[#242424] p-0.5 border border-[#B4B4B4] dark:border-[#444444]"
             title="Anzahl angezeigter Wochen (1 bis 6 Wochen)"
           >
             {[1, 2, 3, 4, 5, 6].map((num) => (
@@ -517,8 +555,8 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
             ))}
           </div>
 
-          {/* Wochen-Navigation */}
-          <div className="flex items-center rounded-xl border border-[#B0B0B0] dark:border-[#505050] bg-[#F2F2F2] dark:bg-[#3B3B3B] overflow-hidden">
+          {/* Wochen-Navigation (Desktop / Tabellen-Ansicht) */}
+          <div className="hidden md:flex items-center rounded-xl border border-[#B0B0B0] dark:border-[#505050] bg-[#F2F2F2] dark:bg-[#3B3B3B] overflow-hidden">
             <button
               type="button"
               onClick={() => stepWeeks(-1)}
@@ -540,8 +578,11 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
 
           <button
             type="button"
-            onClick={() => setCursorDate(new Date())}
-            className="rounded-xl border border-[#B0B0B0] dark:border-[#505050] bg-[#F2F2F2] dark:bg-[#3B3B3B] px-3 py-1.5 text-xs font-semibold hover:border-[#1473e6]"
+            onClick={() => {
+              setCursorDate(new Date());
+              setMobileSelectedDate(todayYmd);
+            }}
+            className="hidden md:inline-flex rounded-xl border border-[#B0B0B0] dark:border-[#505050] bg-[#F2F2F2] dark:bg-[#3B3B3B] px-3 py-1.5 text-xs font-semibold hover:border-[#1473e6]"
           >
             Heute
           </button>
@@ -613,6 +654,16 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
       {error && (
         <div className="rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-300 text-rose-800 dark:text-rose-200 text-xs px-4 py-2.5">
           {error}
+        </div>
+      )}
+
+      {/* KINDER-MODUS HINWEIS (sofort sichtbar fuer Kinder & zur Kontrolle) */}
+      {isCurrentUserChild && (
+        <div className="rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-400 dark:border-amber-700 px-3.5 py-2 text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2 font-semibold">
+          <Ghost className="h-4 w-4 text-amber-500 shrink-0" />
+          <span>
+            Kinder-Modus aktiv{myParentNames.length > 0 ? ` (Eltern: ${myParentNames.join(', ')})` : ''}: Neue Eintragungen erscheinen zunaechst als Geistereintrag, bis deine Eltern bestaetigen.
+          </span>
         </div>
       )}
 
@@ -789,9 +840,55 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
       )}
 
       {/* ====================================================================
-          WOCHEN-MATRIZEN (1 bis 6 Wochen, jeweils Woche A [Gerade] & Woche B [Ungerade])
+          HANDY STALL-MODUS (Kindgerechte Tages-Karten, aktiv auf < md)
          ==================================================================== */}
-      <div className="space-y-3.5">
+      {mobileDisplayMode === 'cards' && (
+        <div className="md:hidden">
+          <PonyMobileView
+            user={user}
+            canManage={canManage}
+            todayYmd={todayYmd}
+            selectedDate={mobileSelectedDate}
+            onSelectDate={setMobileSelectedDate}
+            weekDays={visibleWeeks[0]}
+            onStepWeek={stepWeeks}
+            onJumpToday={() => {
+              setCursorDate(new Date());
+              setMobileSelectedDate(todayYmd);
+            }}
+            horses={horses}
+            allAssignments={assignments}
+            cellMap={cellMap}
+            myChildIds={myChildIds}
+            onOpenCreate={(hId, dYmd) => openCreateModal(hId, dYmd)}
+            onOpenEdit={openEditModal}
+            onOpenCareDoc={setCareDocTarget}
+            onOpenAbsenceForEntry={(entry) => {
+              setAbsenceTarget(entry);
+              setAbsReason('krankheit');
+              setAbsNote('');
+            }}
+            onTakeover={handleTakeover}
+            onParentApprove={async (item) => {
+              const res = await fetch(`/api/pony/${encodeURIComponent(item._id)}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'parent_approve', scope: 'single' }),
+              });
+              if (res.ok) {
+                showToast('ok', `Termin von ${item.userDisplayName} bestaetigt!`);
+                await loadPlan(true);
+                window.dispatchEvent(new CustomEvent('hr-parent-approvals-changed'));
+              }
+            }}
+          />
+        </div>
+      )}
+
+      {/* ====================================================================
+          WOCHEN-MATRIZEN (1 bis 6 Wochen, Desktop & optional Tabellen-Modus mobil)
+         ==================================================================== */}
+      <div className={`space-y-3.5 ${mobileDisplayMode === 'cards' ? 'hidden md:block' : 'block'}`}>
         {visibleWeeks.map((weekDays) => {
           const parity = getWeekParityInfo(weekDays[0]);
           const isA = parity.code === 'A';
@@ -962,9 +1059,14 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                                     item.isAbsent && !item.replacementUserId;
                                   const hasReplacement =
                                     item.isAbsent && Boolean(item.replacementUserId);
+                                  // STRIKT: Nur eigene Schicht (oder eigene Vertretung) oder Admin/Manager/Verwaltung!
+                                  const isEffectiveCarer =
+                                    item.isAbsent && item.replacementUserId
+                                      ? item.replacementUserId === user._id
+                                      : !item.isAbsent && item.userId === user._id;
                                   const canDoc =
-                                    !needsReplacement &&
-                                    (isMine || isMyChildsEntry || canManage);
+                                    canManage ||
+                                    (!needsReplacement && !isGhostPending && isEffectiveCarer);
                                   const docTooltip = item.careCompleted
                                     ? `${formatCareActivitiesText(item.careActivities) || 'Erledigt'}${
                                         item.careNote ? ` • Notiz: ${item.careNote}` : ''
@@ -1188,8 +1290,8 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
           MODAL 1: EINTRAGEN / BEARBEITEN / WOECHENTLICHE WIEDERHOLUNG
          ==================================================================== */}
       {bookModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4">
-          <div className="w-full max-w-xl max-h-[92vh] rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#A8A8A8] dark:border-[#4A4A4A] shadow-2xl flex flex-col overflow-hidden">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="w-full max-w-xl max-h-[92dvh] rounded-t-3xl sm:rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#A8A8A8] dark:border-[#4A4A4A] shadow-2xl flex flex-col overflow-hidden pb-safe">
             <div className="flex items-center justify-between px-5 py-3.5 bg-[#DFDFDF] dark:bg-[#262626] border-b border-[#BDBDBD] dark:border-[#444444]">
               <div className="flex items-center gap-2">
                 <IconPony className="h-4 w-4 text-[#1473e6]" />
@@ -1238,11 +1340,12 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {!(editingEntry.isAbsent && !editingEntry.replacementUserId) &&
-                      (editingEntry.userId === user._id ||
-                        editingEntry.replacementUserId === user._id ||
-                        myChildIds.includes(editingEntry.userId) ||
-                        canManage) && (
+                    {(canManage ||
+                      (!(editingEntry.isAbsent && !editingEntry.replacementUserId) &&
+                        editingEntry.approvalStatus !== 'pending_parent' &&
+                        (editingEntry.isAbsent && editingEntry.replacementUserId
+                          ? editingEntry.replacementUserId === user._id
+                          : !editingEntry.isAbsent && editingEntry.userId === user._id))) && (
                         <button
                           type="button"
                           onClick={() => {

@@ -47,7 +47,12 @@ export async function GET() {
     }
 
     const allChildUsers = isAdminOrMgr
-      ? await users.find({ active: true, 'parentUserIds.0': { $exists: true } }).toArray()
+      ? await users
+          .find({
+            active: true,
+            $or: [{ isChild: true }, { 'parentUserIds.0': { $exists: true } }],
+          })
+          .toArray()
       : myChildren;
     const childMap = new Map(allChildUsers.map((c) => [c._id, c]));
     const allowedChildIds = Array.from(childMap.keys());
@@ -65,7 +70,10 @@ export async function GET() {
       ponyAssignments
         .find({
           approvalStatus: 'pending_parent',
-          userId: { $in: allowedChildIds },
+          $or: [
+            { userId: { $in: allowedChildIds } },
+            { replacementUserId: { $in: allowedChildIds } },
+          ],
         })
         .sort({ date: 1, createdAt: 1 })
         .limit(200)
@@ -103,15 +111,18 @@ export async function GET() {
     }> = [];
 
     for (const p of pendingPonyList) {
+      const isPendingRep = Boolean(p.isAbsent && p.replacementUserId && childMap.has(p.replacementUserId));
+      const cId = isPendingRep && p.replacementUserId ? p.replacementUserId : p.userId;
+      const cName = isPendingRep && p.replacementUserDisplayName ? p.replacementUserDisplayName : p.userDisplayName;
       items.push({
         id: `pony_${p._id}`,
         kind: 'pony',
         itemId: p._id,
         seriesId: p.seriesId || null,
-        childUserId: p.userId,
-        childDisplayName: p.userDisplayName,
-        isMyChild: myChildIds.has(p.userId),
-        title: `Pony-Plan: ${p.horseName}`, 
+        childUserId: cId,
+        childDisplayName: cName,
+        isMyChild: myChildIds.has(cId),
+        title: isPendingRep ? `Pony-Plan (Vertretung): ${p.horseName}` : `Pony-Plan: ${p.horseName}`,
         subtitle: `${formatYmdShortDe(p.date)}${p.recurrence !== 'none' ? ' • Wiederkehrende Serie' : ''}${p.note ? ` • „${p.note}“` : ''}`,
         date: p.date,
         horseId: p.horseId,
@@ -331,13 +342,29 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ ok: true, count: res.deletedCount });
         }
 
-        await ponyAssignments.deleteOne({ _id: entry._id });
+        if (entry.isAbsent && entry.replacementUserId === childUser._id) {
+          await ponyAssignments.updateOne(
+            { _id: entry._id },
+            {
+              $set: {
+                replacementUserId: null,
+                replacementUserDisplayName: null,
+                replacementUsername: null,
+                replacedAt: null,
+                approvalStatus: 'approved',
+                updatedAt: now,
+              },
+            }
+          );
+        } else {
+          await ponyAssignments.deleteOne({ _id: entry._id });
+        }
         await recordActivity({
           action: 'parent_rejected',
           actor: user,
           targetUserId: childUser._id,
           targetUsername: childUser.username,
-          details: `${actorName} hat den Pony-Termin von ${childName} (${entry.horseName} am ${entry.date}) geloescht.`,
+          details: `${actorName} hat den Pony-Termin von ${childName} (${entry.horseName} am ${entry.date}) abgelehnt/geloescht.`,
         });
         return NextResponse.json({ ok: true, count: 1 });
       }

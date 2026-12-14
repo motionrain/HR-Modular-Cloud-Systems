@@ -63,6 +63,7 @@ export function UserEditorModal({
     initialUser ? initialUser.quotaBytes < 0 : false
   );
   const [quotaGb, setQuotaGb] = useState<string>(String(initialGb || 10));
+  const [isChild, setIsChild] = useState<boolean>(Boolean(initialUser?.isChild) || (initialUser?.parentUserIds || []).length > 0);
   const [parentUserIds, setParentUserIds] = useState<string[]>(initialUser?.parentUserIds || []);
   const [permissions, setPermissions] = useState<UserPermissions>(
     { ...DEFAULT_USER_PERMISSIONS, ...(initialUser?.permissions || {}) }
@@ -112,6 +113,7 @@ export function UserEditorModal({
               role,
               unlimited,
               quotaGb: unlimited ? 10 : parsedGb,
+              isChild: isChild || parentUserIds.length > 0,
               parentUserIds,
               permissions,
             }
@@ -123,7 +125,8 @@ export function UserEditorModal({
               unlimited,
               quotaGb: unlimited ? undefined : parsedGb,
               newPassword: password || '',
-              parentUserIds,
+              isChild: isChild || parentUserIds.length > 0,
+              parentUserIds: isChild || parentUserIds.length > 0 ? parentUserIds : [],
               permissions,
             };
 
@@ -360,35 +363,57 @@ export function UserEditorModal({
                 <Users className="h-4 w-4 text-amber-500" />
                 Eltern-Kind-Zuordnung (Optional fuer Kinderkonten)
               </div>
-              {parentUserIds.length > 0 && (
+              {(isChild || parentUserIds.length > 0) && (
                 <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300">
-                  Kind-Konto ({parentUserIds.length} Elternteil{parentUserIds.length > 1 ? 'e' : ''})
+                  Kind-Konto ({parentUserIds.length} Elternteil{parentUserIds.length === 1 ? '' : 'e'})
                 </span>
               )}
             </div>
+
+            <label className="flex items-center gap-2.5 cursor-pointer pt-0.5">
+              <input
+                type="checkbox"
+                checked={isChild}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setIsChild(next);
+                  if (!next) setParentUserIds([]);
+                }}
+                className="h-4 w-4 rounded accent-amber-500"
+              />
+              <span className="text-xs font-bold text-[#1E1E1E] dark:text-[#F0F0F0]">
+                Als Kind-Konto fuehren (Buchungen im Ponyplan &amp; Schichtplan werden Geistereintraege zur Eltern-Bestaetigung)
+              </span>
+            </label>
+
             <p className="text-[11px] text-[#5A5A5A] dark:text-[#A3A3A3] leading-relaxed">
-              Wenn hier Eltern ausgewaehlt sind (z. B. Mutter <strong>Sarah</strong> fuer Tochter <strong>Valentina</strong>), erscheinen Buchungen dieses Kindes im Ponyplan &amp; Schichtplan zunaechst als <strong>Geistereintrag</strong> und die Eltern erhalten eine Nachricht zum Bestaetigen, Aendern, Uebernehmen oder Loeschen.
+              Waehle hier die Eltern fuer dieses Kind aus (z. B. Mutter <strong>Sarah</strong> fuer Tochter <strong>Valentina</strong>). Etwaige alte Fehlzuordnungen werden beim Speichern automatisch bereinigt.
             </p>
             <div className="flex flex-wrap gap-1.5 pt-1">
               {allUsers
-                .filter((u) => u._id !== initialUser?._id && (u.parentUserIds || []).length === 0)
+                .filter((u) => u._id !== initialUser?._id)
                 .map((u) => {
                   const selected = parentUserIds.includes(u._id);
                   return (
                     <button
                       key={u._id}
                       type="button"
-                      onClick={() =>
-                        setParentUserIds((prev) =>
-                          prev.includes(u._id) ? prev.filter((id) => id !== u._id) : [...prev, u._id]
-                        )
-                      }
+                      onClick={() => {
+                        setParentUserIds((prev) => {
+                          const next = prev.includes(u._id)
+                            ? prev.filter((id) => id !== u._id)
+                            : [...prev, u._id];
+                          if (next.length > 0) setIsChild(true);
+                          return next;
+                        });
+                      }}
                       className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
                         selected
                           ? 'bg-amber-500 text-white border-amber-500 shadow-sm'
                           : 'bg-[#F4F4F4] dark:bg-[#363636] border-[#B0B0B0] dark:border-[#505050] hover:border-amber-500'
                       }`}
                     >
+                      {selected ? '✓ Elternteil: ' : ''}
                       {u.profile.displayName || u.username} (@{u.username})
                     </button>
                   );
