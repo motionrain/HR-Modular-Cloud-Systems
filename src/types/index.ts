@@ -57,6 +57,8 @@ export interface UserRecord {
   isChild?: boolean;
   /** Zugewiesene Eltern-IDs (wenn gesetzt, erzeugen Buchungen des Kindes einen Geistereintrag zur Eltern-Bestaetigung) */
   parentUserIds?: string[];
+  /** Frei vom Admin angelegte Zusatz-Rollen (z. B. Event-Team, Ponyfuehrer, Vorstand) */
+  customRoleIds?: string[];
   profile: UserProfile;
   lastSeenAt?: string | null;
   lastLoginAt?: string | null;
@@ -149,6 +151,9 @@ export interface ChatMessage {
   senderDisplayName: string;
   senderAvatarUrl: string | null;
   senderRole?: UserRole;
+  senderRoleLabel?: string;
+  senderRoleColor?: string | null;
+  senderCustomRoles?: Array<{ id: string; name: string; colorHex: string }>;
   senderIsChild?: boolean;
   content: string;
   gifUrl?: string | null;
@@ -311,7 +316,8 @@ export type ActivityAction =
   | 'backup_created'
   | 'backup_restored'
   | 'backup_deleted'
-  | 'gif_settings_updated';
+  | 'gif_settings_updated'
+  | 'roles_updated';
 
 export interface ActivityLogRecord {
   _id: string;
@@ -727,6 +733,34 @@ export interface GifSettingsPublicResponse {
   contentFilter: GifContentFilterLevel;
   includeCloudAndBuiltin: boolean;
   providers: GifProviderPublicConfig[];
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
+/* ============================================================================
+   Rollenmanager (System-Rollenfarben & Eigene Zusatz-Rollen fuer Events/Chat)
+   ============================================================================ */
+
+export interface SystemRoleStyleConfig {
+  label: string;
+  colorHex: string;
+}
+
+export interface CustomRoleDefinition {
+  id: string;
+  name: string;
+  colorHex: string;
+  description: string;
+  showInChat: boolean;
+  canManageShifts: boolean;
+  canManagePonyPlan: boolean;
+  order: number;
+  createdAt: string;
+}
+
+export interface RoleManagerSettings {
+  systemRoles: Record<UserRole, SystemRoleStyleConfig>;
+  customRoles: CustomRoleDefinition[];
   updatedAt: string | null;
   updatedBy: string | null;
 }

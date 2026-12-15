@@ -37,7 +37,7 @@ const WEEKDAYS_FULL = [
 const WEEKDAYS_SHORT = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 
 export function PonyPlanModule({ user }: { user: PublicUser }) {
-  const canManage = canManagePonyPlan(user.role);
+  const [canManage, setCanManage] = useState<boolean>(() => canManagePonyPlan(user.role));
   const canViewHistory = canViewPonyHistory(user.role);
   const [activeTab, setActiveTab] = useState<'plan' | 'history'>('plan');
   const [careDocTarget, setCareDocTarget] = useState<PonyAssignmentRecord | null>(null);
@@ -141,6 +141,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
         setOpenAbsences(json.openAbsences || []);
         setUserAbsences(json.userAbsences || []);
         setMembers(json.members || []);
+        if (typeof json.canManage === 'boolean') setCanManage(json.canManage);
         if (typeof json.isCurrentUserChild === 'boolean') setIsCurrentUserChild(json.isCurrentUserChild);
         if (Array.isArray(json.myParentNames)) setMyParentNames(json.myParentNames);
         if (pRes.ok) {

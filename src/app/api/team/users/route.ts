@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { getRoleRank } from '@/lib/roles';
+import { getRoleManagerSettings } from '@/lib/role-manager';
 import { formatDateYmd } from '@/lib/shifts';
 
 export const dynamic = 'force-dynamic';
@@ -15,9 +16,10 @@ export async function GET() {
 
     const todayStr = formatDateYmd(new Date());
     const { users, userAbsences } = await getCollections();
-    const [list, absences] = await Promise.all([
+    const [list, absences, roleSettings] = await Promise.all([
       users.find({ active: true }).toArray(),
       userAbsences.find({ endDate: { $gte: todayStr } }).sort({ startDate: 1 }).toArray(),
+      getRoleManagerSettings(),
     ]);
 
     list.sort((a, b) => {
@@ -35,6 +37,7 @@ export async function GET() {
       {
         today: todayStr,
         absences,
+        roleSettings,
         members: list.map((u) => {
           const userAbs = absences.filter((ab) => ab.userId === u._id);
           const activeNow =
@@ -65,6 +68,7 @@ export async function GET() {
             _id: u._id,
             username: u.username,
             role: u.role,
+            customRoleIds: u.customRoleIds || [],
             displayName: u.profile.displayName || u.username,
             email: u.profile.email || '',
             phone: u.profile.phone || '',

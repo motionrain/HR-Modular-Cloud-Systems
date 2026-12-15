@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
-import { canManagePonyPlan } from '@/lib/roles';
+import { canUserManagePonyPlanEffective } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
 import { isFooterHorse, PONY_FOOTER_HORSE_ID } from '@/lib/pony';
 import { PonyHorseRecord } from '@/types';
@@ -25,7 +25,7 @@ export async function POST(req: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (!canManagePonyPlan(user.role)) {
+    if (!(await canUserManagePonyPlanEffective(user))) {
       return NextResponse.json(
         { error: 'Nur Admin, Manager und Verwaltung duerfen Pferde anlegen oder umbenennen.' },
         { status: 403 }
@@ -116,7 +116,7 @@ export async function PATCH(req: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (!canManagePonyPlan(user.role)) {
+    if (!(await canUserManagePonyPlanEffective(user))) {
       return NextResponse.json({ error: 'Keine Berechtigung.' }, { status: 403 });
     }
 
@@ -155,7 +155,7 @@ export async function DELETE(req: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (!canManagePonyPlan(user.role)) {
+    if (!(await canUserManagePonyPlanEffective(user))) {
       return NextResponse.json({ error: 'Keine Berechtigung.' }, { status: 403 });
     }
 

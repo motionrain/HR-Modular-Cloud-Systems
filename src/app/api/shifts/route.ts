@@ -3,7 +3,8 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
-import { canManageShifts, getRoleRank } from '@/lib/roles';
+import { getRoleRank } from '@/lib/roles';
+import { canUserManageShiftsEffective, getRoleManagerSettings } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
 import {
   buildDefaultShiftCategories,
@@ -149,6 +150,7 @@ export async function GET(req: NextRequest) {
       };
     };
 
+    const roleSettings = await getRoleManagerSettings();
     const todayStr = formatDateYmd(new Date());
 
     // 1. Pro-Benutzer-Statistik
@@ -458,12 +460,14 @@ export async function GET(req: NextRequest) {
         shifts: shiftList.map(enrichShift),
         userAbsences: activeUserAbsences,
         categories,
-        canManage: canManageShifts(user.role),
+        canManage: await canUserManageShiftsEffective(user, roleSettings),
+        roleSettings,
         members: activeUsers.map((u) => ({
           _id: u._id,
           username: u.username,
           displayName: u.profile.displayName || u.username,
           role: u.role,
+          customRoleIds: u.customRoleIds || [],
           avatarUrl: u.profile.avatarUrl || null,
         })),
         stats: {
@@ -489,7 +493,7 @@ export async function POST(req: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (!canManageShifts(user.role)) {
+    if (!(await canUserManageShiftsEffective(user))) {
       return NextResponse.json(
         { error: 'Nur Admin, Manager oder Verwaltung duerfen Schichten einplanen.' },
         { status: 403 }

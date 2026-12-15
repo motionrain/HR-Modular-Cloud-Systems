@@ -7,10 +7,10 @@ import {
   Palette, CheckCircle2, AlertCircle, Columns2, Award, Handshake, Flame, XCircle, Ghost, UserPlus, UserMinus, Check, HandHeart, Smartphone, Table2, SlidersHorizontal,
 } from 'lucide-react';
 import {
-  PublicUser, ShiftCategoryRecord, ShiftRecord, ShiftRecurrence, ShiftType, UserAbsenceRecord,
+  PublicUser, RoleManagerSettings, ShiftCategoryRecord, ShiftRecord, ShiftRecurrence, ShiftType, UserAbsenceRecord,
 } from '@/types';
 import { getInitials } from '@/lib/format';
-import { canManageShifts, getRoleLabel } from '@/lib/roles';
+import { canManageShifts, getRoleBadgeStyle, getRoleLabel } from '@/lib/roles';
 import {
   computeDurationMinutes, formatDateYmd, formatMinutesAsHours,
   getIsoWeekNumber, getMondayOfWeek, hexToRgba, minutesToTime,
@@ -28,6 +28,7 @@ interface MemberItem {
   username: string;
   displayName: string;
   role: string;
+  customRoleIds?: string[];
   avatarUrl: string | null;
 }
 
@@ -131,6 +132,8 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
   const [statsPeriod, setStatsPeriod] = useState<StatsPeriod>('month');
   const [filterMemberId, setFilterMemberId] = useState<string>('all');
   const [filterCategoryId, setFilterCategoryId] = useState<string>('all');
+  const [filterRoleId, setFilterRoleId] = useState<string>('all');
+  const [roleSettings, setRoleSettings] = useState<RoleManagerSettings | null>(null);
 
   const [shifts, setShifts] = useState<ShiftRecord[]>([]);
   const [categories, setCategories] = useState<ShiftCategoryRecord[]>([]);
@@ -146,7 +149,7 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  const canManage = canManageShifts(user.role);
+  const [canManage, setCanManage] = useState<boolean>(() => canManageShifts(user.role));
   const [categoriesModalOpen, setCategoriesModalOpen] = useState(false);
 
   // Schicht-Modal State
@@ -253,6 +256,8 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
       setShifts(json.shifts || []);
       setCategories(json.categories || []);
       setMembers(json.members || []);
+      if (typeof json.canManage === 'boolean') setCanManage(json.canManage);
+      if (json.roleSettings) setRoleSettings(json.roleSettings as RoleManagerSettings);
       setUserAbsences(json.userAbsences || []);
       setStats(json.stats || null);
       if (pRes.ok) {
@@ -293,9 +298,15 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
         return false;
       }
       if (filterCategoryId !== 'all' && s.categoryId !== filterCategoryId) return false;
+      if (filterRoleId !== 'all') {
+        const hasRoleMember = (s.assigneeIds || []).some((uid) =>
+          (memberMap.get(uid)?.customRoleIds || []).includes(filterRoleId)
+        );
+        if (!hasRoleMember) return false;
+      }
       return true;
     });
-  }, [filterCategoryId, filterMemberId, shifts, user._id]);
+  }, [filterCategoryId, filterMemberId, filterRoleId, memberMap, shifts, user._id]);
 
   const shiftsByDate = useMemo(() => {
     const map = new Map<string, ShiftRecord[]>();
@@ -699,7 +710,7 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
             type="button"
             onClick={() => setMobileFiltersOpen((v) => !v)}
             className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-extrabold min-h-[44px] shrink-0 ${
-              mobileFiltersOpen || filterMemberId !== 'all' || filterCategoryId !== 'all'
+              mobileFiltersOpen || filterMemberId !== 'all' || filterCategoryId !== 'all' || filterRoleId !== 'all'
                 ? 'bg-[#1473e6] text-white border-[#1473e6]'
                 : 'border-[#B0B0B0] dark:border-[#4E5460] bg-[#EDEDED] dark:bg-[#2F333B]'
             }`}
@@ -796,6 +807,21 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
                 </option>
               ))}
             </select>
+
+            {(roleSettings?.customRoles || []).length > 0 && (
+              <select
+                value={filterRoleId}
+                onChange={(e) => setFilterRoleId(e.target.value)}
+                className="w-full rounded-xl border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#22262C] px-3 py-2 text-xs font-semibold"
+              >
+                <option value="all">Alle Rollen</option>
+                {(roleSettings?.customRoles || []).map((cr) => (
+                  <option key={cr.id} value={cr.id}>
+                    Rolle: {cr.name}
+                  </option>
+                ))}
+              </select>
+            )}
 
             <div className="flex flex-wrap gap-1.5">
               <button
@@ -1022,6 +1048,21 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
                 </option>
               ))}
             </select>
+
+            {(roleSettings?.customRoles || []).length > 0 && (
+              <select
+                value={filterRoleId}
+                onChange={(e) => setFilterRoleId(e.target.value)}
+                className="rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-[#EDEDED] dark:bg-[#323232] px-2.5 py-1.5 text-xs font-medium"
+              >
+                <option value="all">Alle Rollen</option>
+                {(roleSettings?.customRoles || []).map((cr) => (
+                  <option key={cr.id} value={cr.id}>
+                    Rolle: {cr.name}
+                  </option>
+                ))}
+              </select>
+            )}
 
             <div className="flex flex-wrap items-center gap-1.5">
               <button
@@ -1749,6 +1790,55 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
                 <label className="block font-semibold mb-1.5">
                   Eingeteilte Mitarbeiter ({assigneeIds.length} gewaehlt)
                 </label>
+
+                {/* 1-Klick-Einteilung nach eigener Zusatz-Rolle (z. B. Event-Team, Ponyfuehrer) */}
+                {canManage && (roleSettings?.customRoles || []).length > 0 && (
+                  <div className="mb-2.5 rounded-xl bg-[#E4E4E4] dark:bg-[#262930] border border-[#C4C4C4] dark:border-[#424854] p-2.5 space-y-1.5">
+                    <div className="text-[10.5px] font-extrabold uppercase tracking-wider opacity-75">
+                      Schnellauswahl nach Rolle (1 Klick teilt alle verfuegbaren Mitglieder ein):
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(roleSettings?.customRoles || []).map((cr) => {
+                        const eligible = members.filter(
+                          (m) =>
+                            (m.customRoleIds || []).includes(cr.id) &&
+                            !findAbsenceForUserOnDate(userAbsences, m._id, date)
+                        );
+                        const allSelected =
+                          eligible.length > 0 && eligible.every((m) => assigneeIds.includes(m._id));
+                        return (
+                          <button
+                            key={`quick_role_${cr.id}`}
+                            type="button"
+                            disabled={eligible.length === 0}
+                            onClick={() => {
+                              const ids = eligible.map((m) => m._id);
+                              setAssigneeIds((prev) =>
+                                allSelected
+                                  ? prev.filter((id) => !ids.includes(id))
+                                  : Array.from(new Set([...prev, ...ids]))
+                              );
+                            }}
+                            style={getRoleBadgeStyle(cr.colorHex)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold border shadow-sm disabled:opacity-40 transition active:scale-95"
+                            title={
+                              eligible.length === 0
+                                ? `Keine verfuegbaren Mitglieder in Rolle ${cr.name}`
+                                : allSelected
+                                ? `Rolle ${cr.name} wieder abwaehlen`
+                                : `${eligible.length} verfuegbare Mitglieder von ${cr.name} hinzufuegen`
+                            }
+                          >
+                            <span>{allSelected ? '✓' : '+'}</span>
+                            <span>{cr.name}</span>
+                            <span className="opacity-85">({eligible.length})</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex flex-wrap gap-1.5">
                   {members.map((m) => {
                     const selected = assigneeIds.includes(m._id);

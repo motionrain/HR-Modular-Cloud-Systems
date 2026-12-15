@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
-import { canManageShifts } from '@/lib/roles';
+import { canUserManageShiftsEffective } from '@/lib/role-manager';
 import { buildDefaultShiftCategories } from '@/lib/shifts';
 import { ShiftCategoryRecord } from '@/types';
 
@@ -44,7 +44,7 @@ export async function GET() {
 
     const categories = await ensureAndListCategories();
     return NextResponse.json(
-      { categories, canManage: canManageShifts(user.role) },
+      { categories, canManage: await canUserManageShiftsEffective(user) },
       { headers: { 'Cache-Control': 'no-store' } }
     );
   } catch (err) {
@@ -57,7 +57,7 @@ export async function POST(req: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (!canManageShifts(user.role)) {
+    if (!(await canUserManageShiftsEffective(user))) {
       return NextResponse.json({ error: 'Nur Admin, Manager oder Verwaltung duerfen Farben/Taetigkeiten anlegen.' }, { status: 403 });
     }
 
@@ -98,7 +98,7 @@ export async function PATCH(req: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (!canManageShifts(user.role)) {
+    if (!(await canUserManageShiftsEffective(user))) {
       return NextResponse.json({ error: 'Nur Admin, Manager oder Verwaltung duerfen Farben/Taetigkeiten aendern.' }, { status: 403 });
     }
 
@@ -146,7 +146,7 @@ export async function DELETE(req: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (!canManageShifts(user.role)) {
+    if (!(await canUserManageShiftsEffective(user))) {
       return NextResponse.json({ error: 'Nur Admin, Manager oder Verwaltung duerfen Farben/Taetigkeiten loeschen.' }, { status: 403 });
     }
 

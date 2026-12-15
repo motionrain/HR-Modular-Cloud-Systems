@@ -3,7 +3,8 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
-import { canManagePonyPlan, getRoleRank } from '@/lib/roles';
+import { getRoleRank } from '@/lib/roles';
+import { canUserManagePonyPlanEffective } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
 import {
   buildDefaultPonyHorses,
@@ -101,15 +102,17 @@ export async function GET(req: NextRequest) {
       );
     });
 
+    const canManageUser = await canUserManagePonyPlanEffective(user);
+
     return NextResponse.json(
       {
         horses,
         assignments,
         openAbsences,
         userAbsences: userAbsenceList,
-        canManage: canManagePonyPlan(user.role),
+        canManage: canManageUser,
         isCurrentUserChild:
-          !canManagePonyPlan(user.role) &&
+          !canManageUser &&
           (Boolean(user.isChild) || (user.parentUserIds || []).length > 0),
         myParentNames: activeUsers
           .filter((u) => (user.parentUserIds || []).includes(u._id))
@@ -148,7 +151,7 @@ export async function POST(req: NextRequest) {
     }
 
     const d = parsed.data;
-    const isManager = canManagePonyPlan(user.role);
+    const isManager = await canUserManagePonyPlanEffective(user);
     const targetUserId = d.userId && d.userId.trim() ? d.userId.trim() : user._id;
 
     const { ponyHorses, ponyAssignments, users, userAbsences } = await getCollections();

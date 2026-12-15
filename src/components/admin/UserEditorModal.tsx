@@ -10,20 +10,28 @@ import {
   KeyRound,
   Infinity as InfinityIcon,
   Users,
+  Sparkles,
 } from 'lucide-react';
 import {
   ADMIN_PERMISSIONS,
   DEFAULT_USER_PERMISSIONS,
   PublicUser,
+  RoleManagerSettings,
   UserPermissions,
   UserRole,
 } from '@/types';
-import { ALL_ROLES, ROLE_META } from '@/lib/roles';
+import {
+  ALL_ROLES,
+  getRoleBadgeStyle,
+  getSystemRoleVisual,
+  ROLE_META,
+} from '@/lib/roles';
 
 interface UserEditorModalProps {
   mode: 'create' | 'edit';
   initialUser?: PublicUser;
   allUsers?: PublicUser[];
+  roleSettings?: RoleManagerSettings | null;
   onClose: () => void;
   onSaved: () => Promise<void>;
 }
@@ -45,6 +53,7 @@ export function UserEditorModal({
   mode,
   initialUser,
   allUsers = [],
+  roleSettings = null,
   onClose,
   onSaved,
 }: UserEditorModalProps) {
@@ -65,6 +74,7 @@ export function UserEditorModal({
   const [quotaGb, setQuotaGb] = useState<string>(String(initialGb || 10));
   const [isChild, setIsChild] = useState<boolean>(Boolean(initialUser?.isChild) || (initialUser?.parentUserIds || []).length > 0);
   const [parentUserIds, setParentUserIds] = useState<string[]>(initialUser?.parentUserIds || []);
+  const [customRoleIds, setCustomRoleIds] = useState<string[]>(initialUser?.customRoleIds || []);
   const [permissions, setPermissions] = useState<UserPermissions>(
     { ...DEFAULT_USER_PERMISSIONS, ...(initialUser?.permissions || {}) }
   );
@@ -115,6 +125,7 @@ export function UserEditorModal({
               quotaGb: unlimited ? 10 : parsedGb,
               isChild: isChild || parentUserIds.length > 0,
               parentUserIds,
+              customRoleIds,
               permissions,
             }
           : {
@@ -127,6 +138,7 @@ export function UserEditorModal({
               newPassword: password || '',
               isChild: isChild || parentUserIds.length > 0,
               parentUserIds: isChild || parentUserIds.length > 0 ? parentUserIds : [],
+              customRoleIds,
               permissions,
             };
 
@@ -255,6 +267,7 @@ export function UserEditorModal({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {ALL_ROLES.map((r) => {
                 const meta = ROLE_META[r];
+                const visual = getSystemRoleVisual(r, roleSettings);
                 const selected = role === r;
                 return (
                   <button
@@ -268,9 +281,12 @@ export function UserEditorModal({
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-sm">{meta.label}</span>
-                      <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${meta.badgeClass}`}>
-                        {meta.label}
+                      <span className="font-bold text-sm">{visual.label}</span>
+                      <span
+                        style={visual.style}
+                        className="text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full border shadow-sm"
+                      >
+                        {visual.label}
                       </span>
                     </div>
                     <div className="text-[11px] text-[#5A5A5A] dark:text-[#A3A3A3] mt-1 leading-snug">
@@ -295,6 +311,47 @@ export function UserEditorModal({
               </label>
             )}
           </div>
+
+          {/* Eigene Zusatz-Rollen (Event-Team, Ponyfuehrer, Vorstand, etc.) */}
+          {(roleSettings?.customRoles || []).length > 0 && (
+            <div className="rounded-2xl bg-[#E4E4E4] dark:bg-[#2A2A2A] border border-[#C4C4C4] dark:border-[#484848] p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#5A5A5A] dark:text-[#A3A3A3]">
+                  <Sparkles className="h-4 w-4 text-pink-500" />
+                  Zusatz-Rollen ({customRoleIds.length} gewaehlt)
+                </div>
+                <span className="text-[11px] opacity-70">Mehrfachauswahl moeglich</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(roleSettings?.customRoles || []).map((cr) => {
+                  const selected = customRoleIds.includes(cr.id);
+                  return (
+                    <button
+                      key={cr.id}
+                      type="button"
+                      onClick={() =>
+                        setCustomRoleIds((prev) =>
+                          prev.includes(cr.id) ? prev.filter((id) => id !== cr.id) : [...prev, cr.id]
+                        )
+                      }
+                      style={selected ? getRoleBadgeStyle(cr.colorHex) : undefined}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-extrabold border transition ${
+                        selected
+                          ? 'shadow-sm'
+                          : 'bg-[#F4F4F4] dark:bg-[#383838] border-[#B0B0B0] dark:border-[#505050]'
+                      }`}
+                    >
+                      <span
+                        className="h-2.5 w-2.5 rounded-full shrink-0 border border-black/20"
+                        style={{ backgroundColor: selected ? 'currentColor' : cr.colorHex }}
+                      />
+                      <span>{cr.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Speicherlimit (Numerisch GB oder Unbegrenzt) */}
           <div className="rounded-2xl bg-[#E4E4E4] dark:bg-[#2A2A2A] border border-[#C4C4C4] dark:border-[#484848] p-4 space-y-3">

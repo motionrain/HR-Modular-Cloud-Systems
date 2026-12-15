@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
-import { canManagePonyPlan } from '@/lib/roles';
+import { canUserManagePonyPlanEffective } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
 import { formatYmdShortDe } from '@/lib/pony';
 import { formatDateYmd } from '@/lib/shifts';
@@ -90,7 +90,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const isManager = canManagePonyPlan(user.role);
+    const isManager = (await canUserManagePonyPlanEffective(user));
     const isChildTakeover =
       !isManager && (Boolean(user.isChild) || (user.parentUserIds || []).length > 0);
     const now = new Date().toISOString();

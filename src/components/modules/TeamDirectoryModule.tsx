@@ -5,9 +5,9 @@ import {
   Mail, Phone, MapPin, Globe, MessageSquare, Crown, RefreshCw,
   Search, XCircle, AlertTriangle, UserMinus, Trash2, Users,
 } from 'lucide-react';
-import { PublicUser, UserAbsenceRecord, UserRole } from '@/types';
+import { PublicUser, RoleManagerSettings, UserAbsenceRecord, UserRole } from '@/types';
 import { formatRelativeLastSeen, getInitials, isUserOnline } from '@/lib/format';
-import { canManagePonyPlan, ROLE_META } from '@/lib/roles';
+import { canManagePonyPlan, getRoleBadgeStyle, getSystemRoleVisual } from '@/lib/roles';
 import { formatYmdShortDe, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
 import { IconTeam } from '@/components/icons/HRIcons';
 import { UserAbsenceModal } from '@/components/pony/UserAbsenceModal';
@@ -16,6 +16,7 @@ interface TeamMember {
   _id: string;
   username: string;
   role: UserRole;
+  customRoleIds?: string[];
   displayName: string;
   email: string;
   phone: string;
@@ -50,6 +51,8 @@ export function TeamDirectoryModule({
   const [loading, setLoading] = useState(true);
   const [localFilter, setLocalFilter] = useState('');
   const [onlyAbsent, setOnlyAbsent] = useState(false);
+  const [selectedRoleFilter, setSelectedRoleFilter] = useState<string>('all');
+  const [roleSettings, setRoleSettings] = useState<RoleManagerSettings | null>(null);
   const [startingDmId, setStartingDmId] = useState<string | null>(null);
   const [absenceModalOpen, setAbsenceModalOpen] = useState(false);
 
@@ -62,6 +65,7 @@ export function TeamDirectoryModule({
         setMembers(json.members || []);
         setAbsences(json.absences || []);
         setTodayStr(json.today || '');
+        if (json.roleSettings) setRoleSettings(json.roleSettings as RoleManagerSettings);
       }
     } finally {
       setLoading(false);
@@ -104,6 +108,9 @@ export function TeamDirectoryModule({
   const q = (localFilter || searchQuery).trim().toLowerCase();
   const filtered = members.filter((m) => {
     if (onlyAbsent && !m.activeAbsence && !(m.upcomingAbsences && m.upcomingAbsences.length > 0)) {
+      return false;
+    }
+    if (selectedRoleFilter !== 'all' && !(m.customRoleIds || []).includes(selectedRoleFilter)) {
       return false;
     }
     if (!q) return true;
@@ -185,6 +192,45 @@ export function TeamDirectoryModule({
         </div>
       </div>
 
+      {/* Rollen-Filter-Chips (wenn eigene Zusatz-Rollen vorhanden) */}
+      {(roleSettings?.customRoles || []).length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 px-1">
+          <button
+            type="button"
+            onClick={() => setSelectedRoleFilter('all')}
+            className={`px-3 py-1 rounded-full text-xs font-bold border transition ${
+              selectedRoleFilter === 'all'
+                ? 'bg-[#2E3238] text-white border-[#2E3238] dark:bg-[#1473e6] dark:border-[#1473e6]'
+                : 'bg-[#EDEDED] dark:bg-[#323232] border-[#B8B8B8] dark:border-[#4A4A4A]'
+            }`}
+          >
+            Alle Rollen
+          </button>
+          {(roleSettings?.customRoles || []).map((cr) => {
+            const active = selectedRoleFilter === cr.id;
+            return (
+              <button
+                key={cr.id}
+                type="button"
+                onClick={() => setSelectedRoleFilter(active ? 'all' : cr.id)}
+                style={active ? getRoleBadgeStyle(cr.colorHex) : undefined}
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold border transition ${
+                  active
+                    ? 'shadow-sm'
+                    : 'bg-[#EDEDED] dark:bg-[#323232] border-[#B8B8B8] dark:border-[#4A4A4A]'
+                }`}
+              >
+                <span
+                  className="h-2.5 w-2.5 rounded-full shrink-0"
+                  style={{ backgroundColor: active ? 'currentColor' : cr.colorHex }}
+                />
+                <span>{cr.name}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* Uebersicht der abwesenden Mitglieder */}
       {absences.length > 0 && (
         <div className="rounded-xl bg-rose-50 dark:bg-rose-950/40 border-2 border-rose-500/70 p-3.5 space-y-2 shadow-sm">
@@ -262,7 +308,10 @@ export function TeamDirectoryModule({
               ? `Offline • Zuletzt ${formatRelativeLastSeen(member.lastSeenAt)}`
               : 'Offline • Noch nie angemeldet';
 
-            const roleMeta = ROLE_META[member.role] || ROLE_META.user;
+            const sysVisual = getSystemRoleVisual(member.role, roleSettings);
+            const memberCustomRoles = (roleSettings?.customRoles || []).filter((cr) =>
+              (member.customRoleIds || []).includes(cr.id)
+            );
             const isSelf = member._id === currentUser._id;
 
             return (
@@ -324,11 +373,21 @@ export function TeamDirectoryModule({
                           {member.displayName}
                         </h3>
                         <span
-                          className={`inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded ${roleMeta.badgeClass}`}
+                          style={sysVisual.style}
+                          className="inline-flex items-center gap-0.5 text-[10px] font-extrabold px-2 py-0.5 rounded-full border shadow-sm"
                         >
                           {member.role === 'admin' && <Crown className="h-2.5 w-2.5" />}
-                          {roleMeta.label}
+                          {sysVisual.label}
                         </span>
+                        {memberCustomRoles.map((cr) => (
+                          <span
+                            key={`${member._id}_${cr.id}`}
+                            style={getRoleBadgeStyle(cr.colorHex)}
+                            className="inline-flex items-center text-[10px] font-extrabold px-2 py-0.5 rounded-full border shadow-sm"
+                          >
+                            {cr.name}
+                          </span>
+                        ))}
                         {member.isChild && (
                           <span className="inline-flex items-center text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/40">
                             Kind

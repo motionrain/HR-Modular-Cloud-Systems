@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { ChatChannel, ChatMessage, CloudNode, PublicUser, UserRole } from '@/types';
 import { getInitials, isUserOnline } from '@/lib/format';
+import { DEFAULT_SYSTEM_ROLE_STYLES, getRoleBadgeStyle } from '@/lib/roles';
 import { AttachableFile, AttachFileModal } from '@/components/chat/AttachFileModal';
 import { ChatUserItem, NewChannelModal } from '@/components/chat/NewChannelModal';
 import { EmojiPickerPopover } from '@/components/chat/EmojiPickerPopover';
@@ -70,18 +71,21 @@ function formatDiscordTimestamp(iso: string): string {
   return `${d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' })} ${timeStr}`;
 }
 
-function getRoleTagMeta(role?: UserRole, isChild?: boolean): { label: string; cls: string } | null {
-  if (role === 'admin') {
-    return { label: 'ADMIN', cls: 'bg-[#1473e6]/20 text-[#1473e6] dark:text-[#60A5FA] border-[#1473e6]/40' };
-  }
-  if (role === 'manager') {
-    return { label: 'MANAGER', cls: 'bg-violet-500/20 text-violet-700 dark:text-violet-300 border-violet-500/40' };
-  }
-  if (role === 'verwaltung') {
-    return { label: 'VERWALTUNG', cls: 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/40' };
+function getSystemChatBadge(
+  role?: UserRole,
+  roleLabel?: string,
+  roleColor?: string | null,
+  isChild?: boolean
+): { label: string; colorHex: string } | null {
+  if (role === 'admin' || role === 'manager' || role === 'verwaltung') {
+    const def = DEFAULT_SYSTEM_ROLE_STYLES[role];
+    return {
+      label: (roleLabel || def.label).toUpperCase(),
+      colorHex: roleColor || def.colorHex,
+    };
   }
   if (isChild) {
-    return { label: 'KIND', cls: 'bg-amber-500/20 text-amber-800 dark:text-amber-300 border-amber-500/40' };
+    return { label: 'KIND', colorHex: '#D97706' };
   }
   return null;
 }
@@ -1046,7 +1050,8 @@ export function ChatModule({ user }: ChatModuleProps) {
                   const isMine = msg.senderId === user._id;
                   const canDelete = isMine || user.role === 'admin';
                   const isHighlighted = highlightedMsgId === msg._id;
-                  const roleTag = getRoleTagMeta(msg.senderRole, msg.senderIsChild);
+                  const roleTag = getSystemChatBadge(msg.senderRole, msg.senderRoleLabel, msg.senderRoleColor, msg.senderIsChild);
+                  const customBadges = msg.senderCustomRoles || [];
 
                   const attachmentInfo: ChatAttachmentInfo | null =
                     msg.attachedNodeId && msg.attachedNodeName
@@ -1226,11 +1231,21 @@ export function ChatModule({ user }: ChatModuleProps) {
                                 </span>
                                 {roleTag && (
                                   <span
-                                    className={`text-[9.5px] font-extrabold px-1.5 py-0.2 rounded border tracking-wide ${roleTag.cls}`}
+                                    style={getRoleBadgeStyle(roleTag.colorHex)}
+                                    className="text-[9.5px] font-extrabold px-1.5 py-0.5 rounded border tracking-wide shadow-sm"
                                   >
                                     {roleTag.label}
                                   </span>
                                 )}
+                                {customBadges.map((cb) => (
+                                  <span
+                                    key={`${msg._id}_cb_${cb.id}`}
+                                    style={getRoleBadgeStyle(cb.colorHex)}
+                                    className="text-[9.5px] font-extrabold px-1.5 py-0.5 rounded border tracking-wide shadow-sm"
+                                  >
+                                    {cb.name}
+                                  </span>
+                                ))}
                                 <span className="text-[11px] text-[#666666] dark:text-[#949BA4] font-medium">
                                   {formatDiscordTimestamp(msg.createdAt)}
                                 </span>

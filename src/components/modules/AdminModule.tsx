@@ -3,20 +3,21 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Shield, UserPlus, Users, HardDrive, FolderOpen, Search, Edit3, Trash2,
-  Lock, Unlock, RefreshCw, CheckCircle2, AlertCircle, Crown, Activity, Clock, Info, Globe, Save, Archive, Smartphone, Puzzle, Sparkles,
+  Lock, Unlock, RefreshCw, CheckCircle2, AlertCircle, Crown, Activity, Clock, Info, Globe, Save, Archive, Smartphone, Puzzle, Sparkles, Palette,
 } from 'lucide-react';
-import { ActivityLogRecord, GlobalFolderSettings, PublicUser, UserRole } from '@/types';
+import { ActivityLogRecord, GlobalFolderSettings, PublicUser, RoleManagerSettings, UserRole } from '@/types';
 import {
   formatBytesClient, formatRelativeLastSeen, getInitials, getQuotaPercent, isUserOnline,
 } from '@/lib/format';
 import {
-  canFullManageUsers, canToggleUserLock, getRoleLabel, ROLE_META,
+  canFullManageUsers, canToggleUserLock, getRoleBadgeStyle, getRoleLabel, getSystemRoleVisual,
 } from '@/lib/roles';
 import { UserEditorModal } from '@/components/admin/UserEditorModal';
 import { BackupCenterPanel } from '@/components/admin/BackupCenterPanel';
 import { LanPwaPanel } from '@/components/admin/LanPwaPanel';
 import { PluginsModule } from '@/components/modules/PluginsModule';
 import { GifSettingsPanel } from '@/components/admin/GifSettingsPanel';
+import { RoleManagerPanel } from '@/components/admin/RoleManagerPanel';
 
 export interface AdminModuleProps {
   currentUser: PublicUser;
@@ -62,10 +63,11 @@ const ACTION_BADGE: Record<string, { label: string; cls: string }> = {
   backup_restored: { label: 'Restore ausgefuehrt', cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300' },
   backup_deleted: { label: 'Backup geloescht', cls: 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300' },
   gif_settings_updated: { label: 'GIF-APIs geaendert', cls: 'bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300' },
+  roles_updated: { label: 'Rollen geaendert', cls: 'bg-pink-100 text-pink-800 dark:bg-pink-950/60 dark:text-pink-300' },
 };
 
 export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
-  const [tab, setTab] = useState<'users' | 'logs' | 'backups' | 'lan' | 'gifs' | 'plugins'>('users');
+  const [tab, setTab] = useState<'users' | 'roles' | 'logs' | 'backups' | 'lan' | 'gifs' | 'plugins'>('users');
   const [users, setUsers] = useState<PublicUser[]>([]);
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [logs, setLogs] = useState<ActivityLogRecord[]>([]);
@@ -80,6 +82,7 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
   const [globalItemCount, setGlobalItemCount] = useState<number>(0);
   const [globalNameInput, setGlobalNameInput] = useState<string>('Globaler Ordner');
   const [savingGlobal, setSavingGlobal] = useState<boolean>(false);
+  const [roleSettings, setRoleSettings] = useState<RoleManagerSettings | null>(null);
 
   const isFullAdmin = canFullManageUsers(currentUser.role);
 
@@ -91,10 +94,11 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [uRes, lRes, gRes] = await Promise.all([
+      const [uRes, lRes, gRes, rRes] = await Promise.all([
         fetch('/api/admin/users', { cache: 'no-store' }),
         fetch('/api/admin/logs', { cache: 'no-store' }),
         fetch('/api/admin/global-folder', { cache: 'no-store' }),
+        fetch('/api/admin/roles', { cache: 'no-store' }),
       ]);
       const uJson = await uRes.json();
       if (!uRes.ok) {
@@ -115,6 +119,12 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
           setGlobalFolder(gJson.settings);
           setGlobalNameInput(gJson.settings.folderName || 'Globaler Ordner');
           setGlobalItemCount(gJson.itemCount || 0);
+        }
+      }
+      if (rRes.ok) {
+        const rJson = await rRes.json();
+        if (rJson.settings) {
+          setRoleSettings(rJson.settings as RoleManagerSettings);
         }
       }
     } catch {
@@ -383,6 +393,20 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
           <Users className="h-4 w-4" />
           Benutzerkonten ({users.length})
         </button>
+        {isFullAdmin && (
+          <button
+            type="button"
+            onClick={() => setTab('roles')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition ${
+              tab === 'roles'
+                ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
+                : 'bg-[#E2E2E2] dark:bg-[#2C2C2C] text-[#333333] dark:text-[#CCCCCC] hover:bg-[#D4D4D4] dark:hover:bg-[#3A3A3A]'
+            }`}
+          >
+            <Palette className="h-4 w-4" />
+            Rollenmanager ({(roleSettings?.customRoles || []).length})
+          </button>
+        )}
         <button
           onClick={() => setTab('logs')}
           className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition ${
@@ -450,7 +474,16 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
         </button>
       </div>
 
-      {tab === 'gifs' && isFullAdmin ? (
+      {tab === 'roles' && isFullAdmin ? (
+        <RoleManagerPanel
+          users={users}
+          roleSettings={roleSettings}
+          onChanged={async () => {
+            await Promise.all([loadAll(), onRefresh()]);
+          }}
+          onToast={showToast}
+        />
+      ) : tab === 'gifs' && isFullAdmin ? (
         <GifSettingsPanel onToast={showToast} />
       ) : tab === 'plugins' ? (
         <PluginsModule user={currentUser} />
@@ -501,7 +534,10 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
                     const pct = getQuotaPercent(u.usedBytes, u.quotaBytes);
                     const isSelf = u._id === currentUser._id;
                     const online = isUserOnline(u.lastSeenAt, u.profile.status, u.isLoggedIn);
-                    const roleMeta = ROLE_META[u.role] || ROLE_META.user;
+                    const sysVisual = getSystemRoleVisual(u.role, roleSettings);
+                    const userCustomRoles = (roleSettings?.customRoles || []).filter((cr) =>
+                      (u.customRoleIds || []).includes(cr.id)
+                    );
                     const canLockThis = canToggleUserLock(currentUser.role, currentUser._id, u.role, u._id);
 
                     return (
@@ -538,10 +574,24 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
                         </td>
 
                         <td className="py-3.5 px-4">
-                          <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold ${roleMeta.badgeClass}`}>
-                            {u.role === 'admin' && <Crown className="h-3 w-3" />}
-                            {roleMeta.label}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span
+                              style={sysVisual.style}
+                              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-extrabold border shadow-sm"
+                            >
+                              {u.role === 'admin' && <Crown className="h-3 w-3" />}
+                              {sysVisual.label}
+                            </span>
+                            {userCustomRoles.map((cr) => (
+                              <span
+                                key={`${u._id}_${cr.id}`}
+                                style={getRoleBadgeStyle(cr.colorHex)}
+                                className="inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-extrabold border shadow-sm"
+                              >
+                                {cr.name}
+                              </span>
+                            ))}
+                          </div>
                           {(Boolean(u.isChild) || (u.parentUserIds || []).length > 0) && (
                             <span className="ml-1.5 inline-flex items-center text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/40">
                               {(u.parentUserIds || []).length > 0
@@ -670,7 +720,7 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
             <div className="divide-y divide-[#D4D4D4] dark:divide-[#424242]">
               {presence.map((p) => {
                 const online = isUserOnline(p.lastSeenAt, p.status, p.isLoggedIn);
-                const roleMeta = ROLE_META[p.role] || ROLE_META.user;
+                const sysVisual = getSystemRoleVisual(p.role, roleSettings);
                 return (
                   <div key={p._id} className="py-2.5 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -682,8 +732,11 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
                       <div className="min-w-0">
                         <div className="text-xs font-bold truncate flex items-center gap-1.5">
                           <span>{p.displayName}</span>
-                          <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${roleMeta.badgeClass}`}>
-                            {roleMeta.label}
+                          <span
+                            style={sysVisual.style}
+                            className="text-[10px] font-extrabold px-2 py-0.5 rounded-full border"
+                          >
+                            {sysVisual.label}
                           </span>
                           {!p.active && (
                             <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300">
@@ -738,7 +791,7 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
                             {entry.actorDisplayName} (@{entry.actorUsername})
                           </span>
                           <span className="text-[10px] text-[#666666] dark:text-[#969696]">
-                            [{getRoleLabel(entry.actorRole)}]
+                            [{getRoleLabel(entry.actorRole, roleSettings)}]
                           </span>
                         </div>
                         <p className="text-[#4A4A4A] dark:text-[#CCCCCC]">{entry.details}</p>
@@ -764,6 +817,7 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
         <UserEditorModal
           mode="create"
           allUsers={users}
+          roleSettings={roleSettings}
           onClose={() => setCreateOpen(false)}
           onSaved={async () => {
             showToast('ok', 'Neues Benutzerkonto erfolgreich angelegt.');
@@ -777,6 +831,7 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
           mode="edit"
           initialUser={editingUser}
           allUsers={users}
+          roleSettings={roleSettings}
           onClose={() => setEditingUser(null)}
           onSaved={async () => {
             showToast('ok', `Benutzer @${editingUser.username} wurde aktualisiert.`);

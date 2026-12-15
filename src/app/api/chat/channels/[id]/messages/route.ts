@@ -6,6 +6,7 @@ import { getCollections } from '@/lib/db';
 import { getNodeAccess } from '@/lib/access';
 import { isGlobalNode } from '@/lib/global-folder';
 import { ChatMessage, ChatReplySnapshot } from '@/types';
+import { getRoleManagerSettings, resolveUserCustomRoles } from '@/lib/role-manager';
 
 const sendMessageSchema = z.object({
   content: z.string().max(4000).optional().default(''),
@@ -55,9 +56,10 @@ export async function GET(
       new Set(allCombined.map((m) => m.attachedNodeId).filter((v): v is string => Boolean(v)))
     );
 
-    const [senderDocs, nodeDocs] = await Promise.all([
+    const [senderDocs, nodeDocs, roleSettings] = await Promise.all([
       senderIds.length > 0 ? users.find({ _id: { $in: senderIds } }).toArray() : Promise.resolve([]),
       attachedIds.length > 0 ? nodes.find({ _id: { $in: attachedIds } }).toArray() : Promise.resolve([]),
+      getRoleManagerSettings(),
     ]);
 
     const senderMap = new Map(senderDocs.map((u) => [u._id, u]));
@@ -71,6 +73,21 @@ export async function GET(
         senderDisplayName: u ? u.profile.displayName || u.username : m.senderDisplayName,
         senderAvatarUrl: u ? u.profile.avatarUrl || null : m.senderAvatarUrl,
         senderRole: u ? u.role : m.senderRole,
+        senderRoleLabel: u
+          ? roleSettings.systemRoles[u.role]?.label
+          : m.senderRole
+          ? roleSettings.systemRoles[m.senderRole]?.label
+          : undefined,
+        senderRoleColor: u
+          ? roleSettings.systemRoles[u.role]?.colorHex || null
+          : m.senderRole
+          ? roleSettings.systemRoles[m.senderRole]?.colorHex || null
+          : null,
+        senderCustomRoles: u
+          ? resolveUserCustomRoles(u, roleSettings)
+              .filter((cr) => cr.showInChat)
+              .map((cr) => ({ id: cr.id, name: cr.name, colorHex: cr.colorHex }))
+          : m.senderCustomRoles || [],
         senderIsChild: u ? Boolean(u.isChild || (u.parentUserIds && u.parentUserIds.length > 0)) : Boolean(m.senderIsChild),
         attachedNodeName: n ? n.name : m.attachedNodeName,
         attachedNodeMimeType: n ? n.mimeType : m.attachedNodeMimeType || null,
@@ -207,6 +224,11 @@ export async function POST(
       }
     }
 
+    const roleSettings = await getRoleManagerSettings();
+    const senderCustomRoles = resolveUserCustomRoles(user, roleSettings)
+      .filter((cr) => cr.showInChat)
+      .map((cr) => ({ id: cr.id, name: cr.name, colorHex: cr.colorHex }));
+
     const msg: ChatMessage = {
       _id: crypto.randomUUID(),
       channelId: channel._id,
@@ -215,6 +237,9 @@ export async function POST(
       senderDisplayName: user.profile.displayName || user.username,
       senderAvatarUrl: user.profile.avatarUrl || null,
       senderRole: user.role,
+      senderRoleLabel: roleSettings.systemRoles[user.role]?.label,
+      senderRoleColor: roleSettings.systemRoles[user.role]?.colorHex || null,
+      senderCustomRoles,
       senderIsChild: Boolean(user.isChild || (user.parentUserIds && user.parentUserIds.length > 0)),
       content,
       gifUrl,

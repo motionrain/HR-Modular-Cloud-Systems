@@ -39,6 +39,7 @@ const createUserSchema = z.object({
   quotaGb: z.number().min(0.1).max(100000).optional().default(10),
   isChild: z.boolean().optional().default(false),
   parentUserIds: z.array(z.string()).optional().default([]),
+  customRoleIds: z.array(z.string()).optional().default([]),
   permissions: permissionsSchema.optional(),
 });
 
@@ -142,6 +143,7 @@ export async function POST(req: NextRequest) {
       permissions,
       isChild: Boolean(data.isChild) || (data.parentUserIds || []).filter(Boolean).length > 0,
       parentUserIds: Array.from(new Set((data.parentUserIds || []).filter(Boolean))),
+      customRoleIds: Array.from(new Set((data.customRoleIds || []).filter(Boolean))),
       profile: {
         displayName: data.displayName.trim() || username,
         email: data.email.trim(),

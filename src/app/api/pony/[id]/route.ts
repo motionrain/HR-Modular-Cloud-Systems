@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
-import { canManagePonyPlan } from '@/lib/roles';
+import { canUserManagePonyPlanEffective } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
 import { ALL_PONY_CARE_ACTIVITY_KEYS, formatCareActivitiesText, formatYmdShortDe, PONY_ABSENCE_LABELS, PONY_CARE_MOOD_MAP, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
 import { notifyParentsDirectChat } from '@/lib/parent-notify';
@@ -68,7 +68,7 @@ export async function PATCH(
     const d = parsed.data;
     const childRecord = await users.findOne({ _id: existing.userId });
     const isParentOfEntry = Boolean(childRecord && (childRecord.parentUserIds || []).includes(user._id));
-    const isManager = canManagePonyPlan(user.role);
+    const isManager = (await canUserManagePonyPlanEffective(user));
     const isOwner = existing.userId === user._id;
     const now = new Date().toISOString();
     const actorName = user.profile.displayName || user.username;
@@ -548,7 +548,7 @@ export async function DELETE(
 
     const childRecord = await users.findOne({ _id: existing.userId });
     const isParentOfEntry = Boolean(childRecord && (childRecord.parentUserIds || []).includes(user._id));
-    const isManager = canManagePonyPlan(user.role);
+    const isManager = (await canUserManagePonyPlanEffective(user));
     if (!isManager && !isParentOfEntry && existing.userId !== user._id) {
       return NextResponse.json(
         { error: 'Du kannst nur deine eigenen Eintraege (oder die deiner Kinder) entfernen.' },

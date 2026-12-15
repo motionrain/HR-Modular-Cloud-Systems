@@ -19,6 +19,7 @@ const updateUserSchema = z.object({
   newPassword: z.string().min(6, 'Passwort muss mindestens 6 Zeichen lang sein').max(128).optional().or(z.literal('')),
   isChild: z.boolean().optional(),
   parentUserIds: z.array(z.string()).optional(),
+  customRoleIds: z.array(z.string()).optional(),
   permissions: z
     .object({
       canUpload: z.boolean(),
@@ -77,6 +78,7 @@ export async function PATCH(
         (data.newPassword !== undefined && data.newPassword !== '') ||
         data.isChild !== undefined ||
         data.parentUserIds !== undefined ||
+        data.customRoleIds !== undefined ||
         data.permissions !== undefined;
 
       if (hasForbiddenField || data.active === undefined) {
@@ -193,6 +195,10 @@ export async function PATCH(
       }
     } else if (nextParentIds !== null) {
       updateFields.isChild = nextParentIds.length > 0;
+    }
+
+    if (data.customRoleIds !== undefined) {
+      updateFields.customRoleIds = Array.from(new Set(data.customRoleIds.filter(Boolean)));
     }
 
     await users.updateOne({ _id: target._id }, { $set: updateFields });

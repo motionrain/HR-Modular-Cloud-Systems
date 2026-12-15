@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
-import { canManageShifts } from '@/lib/roles';
+import { canUserManageShiftsEffective } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
 import { computeDurationMinutes, normalizeHexColor } from '@/lib/shifts';
 import { formatYmdShortDe, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
@@ -70,7 +70,7 @@ export async function PATCH(
         );
       }
 
-      const isChild = (Boolean(user.isChild) || (user.parentUserIds || []).length > 0) && !canManageShifts(user.role);
+      const isChild = (Boolean(user.isChild) || (user.parentUserIds || []).length > 0) && !(await canUserManageShiftsEffective(user));
       const nextAssignees = Array.from(new Set([...(existing.assigneeIds || []), user._id]));
       const nextPending = isChild
         ? Array.from(new Set([...(existing.pendingAssigneeIds || []), user._id]))
@@ -137,7 +137,7 @@ export async function PATCH(
     }
 
     // 3. STRUKTURELLE BEARBEITUNG (nur Admin, Manager, Verwaltung)
-    if (!canManageShifts(user.role)) {
+    if (!(await canUserManageShiftsEffective(user))) {
       return NextResponse.json(
         { error: 'Nur Admin, Manager oder Verwaltung duerfen Schichten bearbeiten.' },
         { status: 403 }
@@ -219,7 +219,7 @@ export async function DELETE(
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (!canManageShifts(user.role)) {
+    if (!(await canUserManageShiftsEffective(user))) {
       return NextResponse.json(
         { error: 'Nur Admin, Manager oder Verwaltung duerfen Schichten loeschen.' },
         { status: 403 }
