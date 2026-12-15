@@ -35,5 +35,7 @@ if [ "$WITH_PLUGINS" -eq 1 ]; then
   fi
 fi
 
+LAN_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 echo "[START] HR Modular Cloud Systems -> http://127.0.0.1:3000"
+[ -n "${LAN_IP:-}" ] && echo "[INFO]  Handy (WLAN)             -> http://${LAN_IP}:3000"
 if [ -f ".next/BUILD_ID" ]; then npm run start; else npm run dev; fi

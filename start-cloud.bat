@@ -29,7 +29,10 @@ if exist "scripts\setup-mongodb.ps1" (
 )
 
 echo.
-echo [INFO] Weboberflaeche:  http://127.0.0.1:3000  (oder http://localhost:3000)
+echo [INFO] PC-Adresse:      http://127.0.0.1:3000  (oder http://localhost:3000)
+for /f "usebackq delims=" %%I in (`powershell -NoProfile -Command "$ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' -and $_.InterfaceAlias -notmatch 'vEthernet|WSL|Docker|Loopback|VirtualBox|VMware' } | Select-Object -First 1 -ExpandProperty IPAddress); if ($ip) { Write-Output $ip }"`) do (
+    echo [INFO] Handy ^(WLAN^):   http://%%I:3000
+)
 echo [INFO] Dieses Fenster MUSS offen bleiben, solange die Cloud laeuft!
 echo.
 

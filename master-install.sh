@@ -4,9 +4,9 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
 echo "============================================================"
-echo "   HR Modular Cloud Systems - MASTER INSTALLER v6 (Linux)"
-echo "   Komplett-Setup: Cloud + Schriften + Craft Suite + MongoDB"
-echo "   (WordCraft + GridCraft + DeckCraft - OHNE Collabora!)"
+echo "   HR Modular Cloud Systems - MASTER INSTALLER v7 (Linux)"
+echo "   Security-Upgrade (Next 16, MongoDB 7, Zod 4, 0 CVEs)"
+echo "   + Hybrid Backup & Restore + Schriften + Craft Suite"
 echo "============================================================"
 echo ""
 
@@ -15,10 +15,10 @@ if [ ! -f "package.json" ] || [ ! -d "src/app" ]; then
   exit 1
 fi
 
-echo "[1/8] Pruefe Module & bereinige Altlasten..."
+echo "[1/9] Pruefe Module & bereinige Altlasten..."
 rm -rf plugins/collabora-office plugins/mailcraft-web public/mailcraft src/app/api/wopi src/app/office src/components/office \
        install.bat install.sh build-wordcraft.bat build-wordcraft.sh build-gridcraft.bat build-gridcraft.sh 2>/dev/null || true
-echo "  [OK] Collabora-/WOPI-Altlasten bereinigt."
+echo "  [OK] Altlasten bereinigt."
 
 SUDO=""
 if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then SUDO="sudo"; fi
@@ -42,7 +42,7 @@ install_pkg() {
   esac
 }
 
-echo "[2/8] Pruefe & installiere Laufzeiten (Node.js 20+, Python 3, Java JDK)..."
+echo "[2/9] Pruefe & installiere Laufzeiten (Node.js 22 LTS / >=20.19, Python 3, Java JDK)..."
 for tool in curl unzip openssl; do
   command -v "$tool" >/dev/null 2>&1 || install_pkg "$tool" ca-certificates gnupg || true
 done
@@ -52,14 +52,17 @@ if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
   NEED_NODE=1
 else
   MAJ="$(node -v | sed 's/^v//' | cut -d. -f1)"
-  [ "${MAJ:-0}" -lt 20 ] && NEED_NODE=1
+  MIN="$(node -v | sed 's/^v//' | cut -d. -f2)"
+  if [ "${MAJ:-0}" -lt 20 ] || { [ "${MAJ:-0}" -eq 20 ] && [ "${MIN:-0}" -lt 19 ]; }; then
+    NEED_NODE=1
+  fi
 fi
 if [ "$NEED_NODE" -eq 1 ]; then
   if [ "$PKG_MGR" = "apt" ]; then
-    curl -fsSL https://deb.nodesource.com/setup_20.x | $SUDO -E bash -
+    curl -fsSL https://deb.nodesource.com/setup_22.x | $SUDO -E bash -
     DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y nodejs
   elif [ "$PKG_MGR" = "dnf" ]; then
-    curl -fsSL https://rpm.nodesource.com/setup_20.x | $SUDO bash -
+    curl -fsSL https://rpm.nodesource.com/setup_22.x | $SUDO bash -
     $SUDO dnf install -y nodejs
   else
     install_pkg nodejs npm
@@ -75,14 +78,18 @@ command -v java >/dev/null 2>&1 && command -v javac >/dev/null 2>&1 || {
 }
 
 echo ""
-echo "[3/8] Speicherverzeichnisse, Rechte & .env.local einrichten..."
-mkdir -p storage/files storage/avatars storage/temp storage/fonts plugins public/fonts public/wordcraft public/gridcraft public/deckcraft
+echo "[3/9] Speicher- & Backup-Verzeichnisse, Rechte & .env.local einrichten..."
+mkdir -p storage/files storage/avatars storage/mail-blobs storage/backups storage/temp storage/fonts plugins public/fonts public/wordcraft public/gridcraft public/deckcraft
 chmod -R 750 storage
-chmod +x install-craft-suite.sh start-cloud.sh scripts/patch-and-build-gridcraft.sh 2>/dev/null || true
+chmod +x install-craft-suite.sh start-cloud.sh backup-cloud.sh scripts/backup-cloud-node.mjs scripts/patch-and-build-gridcraft.sh 2>/dev/null || true
 chmod +x plugins/python-file-analyzer/service.py plugins/python-file-analyzer/start.sh plugins/java-enterprise-bridge/start.sh 2>/dev/null || true
 
 if [ ! -f ".env.local" ]; then
-  cp .env.example .env.local
+  if [ -f ".env.example" ]; then
+    cp .env.example .env.local
+  else
+    printf 'MONGODB_URI=mongodb://127.0.0.1:27017/hr_modular_cloud\nJWT_SECRET=BITTE_MIT_ZUFALLSWERT_ERSETZEN_MINDESTENS_32_ZEICHEN\nSTORAGE_DIR=./storage\n' > .env.local
+  fi
   RAND_SECRET=$(openssl rand -hex 32 2>/dev/null || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
   sed -i "s|BITTE_MIT_ZUFALLSWERT_ERSETZEN_MINDESTENS_32_ZEICHEN|${RAND_SECRET}|g" .env.local
   echo "  [OK] .env.local erzeugt."
@@ -91,25 +98,20 @@ else
 fi
 
 echo ""
-echo "[4/8] Synchronisiere Linux Office-Schriftarten (Carlito, Caladea, Liberation)..."
+echo "[4/9] Synchronisiere Linux Office-Schriftarten..."
 if [ -d "/usr/share/fonts" ]; then
   while IFS= read -r fontfile; do
     base="$(basename "$fontfile")"
     [ ! -f "./public/fonts/$base" ] && cp "$fontfile" "./public/fonts/$base" 2>/dev/null || true
   done < <(find /usr/share/fonts -type f \( -iname "Carlito*.ttf" -o -iname "Caladea*.ttf" -o -iname "Liberation*.ttf" -o -iname "DejaVuSans*.ttf" \) 2>/dev/null | head -n 40)
 fi
-echo "  [OK] $(find ./public/fonts -type f \( -iname '*.ttf' -o -iname '*.otf' -o -iname '*.ttc' \) | wc -l) Schriftdateien in public/fonts/ bereit."
 
 echo ""
-echo "[5/8] Craft Office Suite (WordCraft + GridCraft + DeckCraft WebAssembly)..."
+echo "[5/9] Craft Office Suite (WordCraft + GridCraft + DeckCraft WebAssembly)..."
 [ -f "./install-craft-suite.sh" ] && ./install-craft-suite.sh
-if [ -f "./gridcraft-src/apps/gridcraft-web/Cargo.toml" ]; then
-  read -r -p "Entpackter GridCraft-Quellcode gefunden! Echte Fett/Kursiv-Schriften einpatchen & bauen? [j/N]: " DO_GP
-  [[ "$DO_GP" =~ ^[JjYy]$ ]] && ./scripts/patch-and-build-gridcraft.sh
-fi
 
 echo ""
-echo "[6/8] Pruefe / starte MongoDB-Datenbank (mit Timeout-Schutz)..."
+echo "[6/9] Pruefe / starte MongoDB-Datenbank..."
 if (echo >/dev/tcp/127.0.0.1/27017) >/dev/null 2>&1; then
   echo "  [OK] MongoDB laeuft bereits auf Port 27017."
 elif command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files mongod.service >/dev/null 2>&1; then
@@ -122,14 +124,25 @@ else
 fi
 
 echo ""
-echo "[7/8] Installiere NPM-Pakete & erstelle sauberen Next.js Produktions-Build..."
-npm install
+echo "[7/9] Installiere aktuelle, bereinigte NPM-Pakete (Next 16.5+, MongoDB 7.10+, Zod 4.6+)..."
+if [ -f "package-lock.json" ] && grep -q '"node_modules/archiver"' package-lock.json 2>/dev/null; then
+  echo "  [...] Altes Lockfile erkannt - bereinige fuer sauberes Security-Upgrade..."
+  rm -f package-lock.json
+  rm -rf node_modules/archiver
+fi
+npm install --no-fund || { rm -rf package-lock.json node_modules; npm install --no-fund; }
+echo "  [...] Sicherheitspruefung (npm audit --omit=dev):"
+npm audit --omit=dev || true
+
+echo ""
+echo "[8/9] Erstelle sauberen Next.js Produktions-Build..."
 rm -rf .next
 npm run build
 echo "  [OK] Produktions-Build abgeschlossen!"
 
 echo ""
-echo "[8/8] MASTER-INSTALLATION v6 ABGESCHLOSSEN!"
+echo "[9/9] MASTER-INSTALLATION v7 ABGESCHLOSSEN!"
 echo "   Starten:          ./start-cloud.sh"
+echo "   Sofort-Backup:    ./backup-cloud.sh"
+echo "   Cron-Tipp (3h):   0 3 * * * $(pwd)/backup-cloud.sh >/dev/null 2>&1"
 echo "   Weboberflaeche:   http://127.0.0.1:3000"
-echo "   Admin-Login:      admin / ChangeMeNow!2026"

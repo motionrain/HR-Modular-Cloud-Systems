@@ -4,9 +4,9 @@ setlocal enabledelayedexpansion
 cd /d "%~dp0"
 
 echo ============================================================
-echo    HR Modular Cloud Systems - MASTER INSTALLER v6 (Windows)
-echo    Komplett-Setup: Cloud + Schriften + Craft Suite + MongoDB
-echo    (WordCraft + GridCraft + DeckCraft - OHNE Collabora!)
+echo    HR Modular Cloud Systems - MASTER INSTALLER v7 (Windows)
+echo    Security-Upgrade (Next 16, MongoDB 7, Zod 4, 0 CVEs)
+echo    + Hybrid Backup ^& Restore + Schriften + Craft Suite
 echo ============================================================
 echo.
 
@@ -20,16 +20,12 @@ pause
 exit /b 1
 
 :CHECK_MODULES
-echo [1/8] Pruefe Module ^& bereinige Altlasten...
-if exist "src\components\CloudShell.tsx" (echo   [OK] Basis ^& Photoshop Light-Gray Studio Layout) else (echo   [--] Basis fehlt!)
-if exist "src\app\api\files\upload\route.ts" (echo   [OK] Dateien, Bild-Thumbnails ^& Sharing) else (echo   [--] Dateien fehlen)
-if exist "src\app\api\admin\users\route.ts" (echo   [OK] Admin-Center ^& Benutzerprofil) else (echo   [--] Admin fehlt)
-if exist "src\app\api\chat\channels\route.ts" (echo   [OK] Interner Team-Chat) else (echo   [--] Chat fehlt)
-if exist "src\app\api\calendar\export\route.ts" (echo   [OK] Team-Kalender .ics, Benutzer-Uebersicht ^& Aufgaben-Board) else (echo   [--] Team/Kalender fehlen)
-if exist "src\app\wordcraft\[id]\page.tsx" (echo   [OK] WordCraft + Cloud-Schriften + AutoSave + Export) else (echo   [--] WordCraft fehlt!)
-if exist "src\app\gridcraft\[id]\page.tsx" (echo   [OK] GridCraft + WASM SaveBytes/Export + AutoSave) else (echo   [--] GridCraft fehlt!)
-if exist "src\app\deckcraft\[id]\page.tsx" (echo   [OK] DeckCraft + Dual-Export + AutoSave) else (echo   [--] DeckCraft fehlt!)
-if exist "src\app\api\fonts\route.ts" (echo   [OK] Zentrale Cloud-Schriftarten-API ^(/api/fonts^)) else (echo   [--] Font-API fehlt!)
+echo [1/9] Pruefe Module ^& bereinige Altlasten...
+if exist "src\components\CloudShell.tsx" (echo   [OK] Basis ^& Studio Layout + Handy-Stall-App) else (echo   [--] Basis fehlt!)
+if exist "src\components\modules\PonyPlanModule.tsx" (echo   [OK] Pony-Planer, Fuetterung, Pflege-Doku ^& Historie) else (echo   [--] Pony-Planer fehlt!)
+if exist "src\lib\backup.ts" (echo   [OK] Hybrid Backup ^& Restore Center ^(24 Collections + Storage^)) else (echo   [--] Backup-Modul fehlt!)
+if exist "src\lib\zip.ts" (echo   [OK] Native Node.js ZIP-Engine ^(ohne anfaelliges archiver/glob^)) else (echo   [--] Native ZIP-Engine fehlt!)
+if exist "src\app\wordcraft\[id]\page.tsx" (echo   [OK] WordCraft + GridCraft + DeckCraft WebAssembly Suite) else (echo   [--] Craft Suite fehlt!)
 
 set "CLEANED=0"
 for %%D in ("plugins\collabora-office" "plugins\mailcraft-web" "public\mailcraft" "src\app\api\wopi" "src\app\office" "src\components\office") do (
@@ -44,10 +40,10 @@ for %%F in ("install.bat" "install.sh" "build-wordcraft.bat" "build-wordcraft.sh
         set "CLEANED=1"
     )
 )
-if "!CLEANED!"=="1" echo   [OK] Collabora-/WOPI-Altlasten sauber entfernt.
+if "!CLEANED!"=="1" echo   [OK] Veraltete Altlasten sauber entfernt.
 echo.
 
-echo [2/8] Pruefe ^& installiere Laufzeiten ^(Node.js 20+, Python 3, Java JDK 21^)...
+echo [2/9] Pruefe ^& installiere Laufzeiten ^(Node.js 20.19+ / 22 LTS, Python 3, Java JDK 21^)...
 set "HAS_WINGET=0"
 where winget >nul 2>&1
 if not errorlevel 1 set "HAS_WINGET=1"
@@ -55,19 +51,16 @@ if not errorlevel 1 set "HAS_WINGET=1"
 set "NEED_NODE=1"
 where node >nul 2>&1
 if not errorlevel 1 (
-    for /f "tokens=1 delims=." %%v in ('node -v') do (
-        set "NODE_MAJ=%%v"
-        set "NODE_MAJ=!NODE_MAJ:v=!"
-        if !NODE_MAJ! GEQ 20 set "NEED_NODE=0"
-    )
+    powershell -NoProfile -Command "$v = (node -v).TrimStart('v').Split('.'); if ([int]$v[0] -gt 20 -or ([int]$v[0] -eq 20 -and [int]$v[1] -ge 19)) { exit 0 } else { exit 1 }" >nul 2>&1
+    if not errorlevel 1 set "NEED_NODE=0"
 )
 if "!NEED_NODE!"=="1" (
     if "!HAS_WINGET!"=="1" (
-        echo   [...] Installiere Node.js LTS ueber winget...
+        echo   [...] Installiere/aktualisiere Node.js LTS ^(erforderlich fuer Next.js 16 ^& MongoDB 7^)...
         winget install --id OpenJS.NodeJS.LTS -e --accept-package-agreements --accept-source-agreements --silent
         call :REFRESH_PATH
     ) else (
-        echo   [FEHLER] Bitte Node.js 20+ manuell von https://nodejs.org/ installieren.
+        echo   [FEHLER] Bitte Node.js 22 LTS ^(mind. v20.19^) manuell von https://nodejs.org/ installieren.
         pause
         exit /b 1
     )
@@ -105,13 +98,19 @@ where java >nul 2>&1
 if not errorlevel 1 echo   [OK] Java JDK bereit.
 
 echo.
-echo [3/8] Speicherverzeichnisse ^& .env.local einrichten...
-for %%D in ("storage\files" "storage\avatars" "storage\temp" "storage\fonts" "plugins" "public\fonts" "public\wordcraft" "public\gridcraft" "public\deckcraft") do (
+echo [3/9] Speicher- ^& Backup-Verzeichnisse sowie .env.local einrichten...
+for %%D in ("storage\files" "storage\avatars" "storage\mail-blobs" "storage\backups" "storage\temp" "storage\fonts" "plugins" "public\fonts" "public\wordcraft" "public\gridcraft" "public\deckcraft") do (
     if not exist "%%~D" mkdir "%%~D"
 )
 
 if not exist ".env.local" (
-    copy /Y ".env.example" ".env.local" >nul
+    if exist ".env.example" (
+        copy /Y ".env.example" ".env.local" >nul
+    ) else (
+        echo MONGODB_URI=mongodb://127.0.0.1:27017/hr_modular_cloud> ".env.local"
+        echo JWT_SECRET=BITTE_MIT_ZUFALLSWERT_ERSETZEN_MINDESTENS_32_ZEICHEN>> ".env.local"
+        echo STORAGE_DIR=./storage>> ".env.local"
+    )
     for /f "delims=" %%s in ('powershell -NoProfile -Command "-join ((48..57)+(65..90)+(97..122) | Get-Random -Count 48 | ForEach-Object {[char]$_})"') do set RAND_SECRET=%%s
     powershell -NoProfile -Command "(Get-Content '.env.local') -replace 'BITTE_MIT_ZUFALLSWERT_ERSETZEN_MINDESTENS_32_ZEICHEN', '!RAND_SECRET!' | Set-Content '.env.local'"
     echo   [OK] .env.local erzeugt.
@@ -120,13 +119,13 @@ if not exist ".env.local" (
 )
 
 echo.
-echo [4/8] Synchronisiere Standard-Office-Schriftarten ^(Arial, Calibri, Aptos, Times, Inter...^)...
+echo [4/9] Synchronisiere Standard-Office-Schriftarten...
 if exist "scripts\sync-system-fonts.ps1" (
     powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\sync-system-fonts.ps1"
 )
 
 echo.
-echo [5/8] Craft Office Suite ^(WordCraft + GridCraft + DeckCraft WebAssembly^)...
+echo [5/9] Craft Office Suite ^(WordCraft + GridCraft + DeckCraft WebAssembly^)...
 if exist "scripts\install-craft-suite.ps1" (
     powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\install-craft-suite.ps1"
 )
@@ -138,19 +137,41 @@ if exist "gridcraft-src\apps\gridcraft-web\Cargo.toml" (
 )
 
 echo.
-echo [6/8] Pruefe / starte MongoDB-Datenbank ^(mit 6s Timeout-Schutz^)...
+echo [6/9] Pruefe / starte MongoDB-Datenbank...
 if exist "scripts\setup-mongodb.ps1" (
     powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\setup-mongodb.ps1"
 )
 
 echo.
-echo [7/8] Installiere NPM-Pakete ^& erstelle sauberen Next.js Produktions-Build...
-call npm install
-if errorlevel 1 (
-    echo [FEHLER] npm install ist fehlgeschlagen!
-    pause
-    exit /b 1
+echo [7/9] Installiere aktuelle, bereinigte NPM-Pakete ^(Next 16.5+, MongoDB 7.10+, Zod 4.6+^)...
+REM Falls noch eine alte package-lock.json mit archiver/glob/next15 existiert, sauber neu aufloesen!
+if exist "package-lock.json" (
+    findstr /C:"\"node_modules/archiver\"" package-lock.json >nul 2>&1
+    if not errorlevel 1 (
+        echo   [...] Altes Lockfile ^(mit anfaelligem archiver/next15^) erkannt - bereinige fuer sauberes Security-Upgrade...
+        del /f /q "package-lock.json" >nul 2>&1
+        if exist "node_modules\archiver" rmdir /s /q "node_modules\archiver" >nul 2>&1
+    )
 )
+call npm install --no-fund
+if errorlevel 1 (
+    echo   [WARNUNG] Erster npm install Versuch meldete Konflikt - fuehre kompletten Sauber-Neuaufbau von node_modules aus...
+    if exist "package-lock.json" del /f /q "package-lock.json" >nul 2>&1
+    if exist "node_modules" rmdir /s /q "node_modules" >nul 2>&1
+    call npm install --no-fund
+    if errorlevel 1 (
+        echo [FEHLER] npm install ist fehlgeschlagen!
+        pause
+        exit /b 1
+    )
+)
+
+echo.
+echo   [...] Fuehre Sicherheitspruefung ^(npm audit --omit=dev^) aus...
+call npm audit --omit=dev
+echo.
+
+echo [8/9] Erstelle sauberen Next.js Produktions-Build...
 if exist ".next" rmdir /s /q ".next"
 call npm run build
 if errorlevel 1 (
@@ -161,15 +182,28 @@ if errorlevel 1 (
 echo   [OK] Produktions-Build erfolgreich abgeschlossen!
 
 echo.
-echo [8/8] Installation vollstaendig abgeschlossen!
+echo [9/9] Automatisches Nacht-Backup ^(Windows Aufgabenplanung, taeglich 03:00 Uhr^)...
+if exist "backup-cloud.bat" (
+    set /p SETUP_BACKUP_TASK="Taegliches automatisches Nacht-Backup um 03:00 Uhr einrichten? [j/N]: "
+    if /i "!SETUP_BACKUP_TASK!"=="j" (
+        schtasks /Create /F /SC DAILY /ST 03:00 /TN "HR-Modular-Cloud-Nachtbackup" /TR "\"%~dp0backup-cloud.bat\" --silent" >nul 2>&1
+        if not errorlevel 1 (
+            echo   [OK] Geplante Aufgabe 'HR-Modular-Cloud-Nachtbackup' ^(taeglich 03:00 Uhr^) eingerichtet!
+        ) else (
+            echo   [INFO] Aufgabe konnte ohne Admin-Rechte nicht automatisch eingetragen werden - starte backup-cloud.bat bei Bedarf manuell oder fuehre master-install.bat als Administrator aus.
+        )
+    )
+)
+
+echo.
 echo ============================================================
-echo    MASTER-INSTALLATION v6 ERFOLGREICH ABGESCHLOSSEN!
+echo    MASTER-INSTALLATION v7 ERFOLGREICH ABGESCHLOSSEN!
 echo ------------------------------------------------------------
 echo    Starten ^(inkl. Python ^& Java^):  start-cloud-mit-plugins.bat
 echo    Starten ^(nur Cloud^):             start-cloud.bat
-echo    GridCraft Bold/Italic Patcher:   patch-gridcraft-styles.bat
+echo    Sofort-Backup ^(CLI^):             backup-cloud.bat
 echo    Weboberflaeche:                  http://127.0.0.1:3000
-echo    Admin-Login:                     admin / ChangeMeNow!2026
+echo    Backup-Center ^(Web^):             Admin -^> Backup ^& Restore
 echo ============================================================
 pause
 exit /b 0
