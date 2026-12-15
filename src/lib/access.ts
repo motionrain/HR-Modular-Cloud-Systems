@@ -1,6 +1,5 @@
 import fs from 'fs';
-import { PassThrough } from 'stream';
-import archiver from 'archiver';
+import { createZipBuffer, ZipInputEntry } from '@/lib/zip';
 import { getCollections } from '@/lib/db';
 import { deleteFileFromDisk, getFileDiskPath, recalculateUserUsage } from '@/lib/storage';
 import { CloudNode, SharePermission } from '@/types';
@@ -182,17 +181,11 @@ export async function createFolderZipWebStream(folder: CloudNode): Promise<Reada
     return parts.join('/');
   };
 
-  const passThrough = new PassThrough();
-  const archive = archiver('zip', { zlib: { level: 6 } });
-
-  archive.on('error', (err) => {
-    passThrough.destroy(err);
-  });
-  archive.pipe(passThrough);
+  const entries: ZipInputEntry[] = [];
 
   const foldersOnly = descendants.filter((d) => d.type === 'folder');
   for (const sub of foldersOnly) {
-    archive.append('', { name: `${getRelativeZipPath(sub)}/` });
+    entries.push({ name: `${getRelativeZipPath(sub)}/`, data: Buffer.alloc(0), store: true });
   }
 
   const filesOnly = descendants.filter((d) => d.type === 'file' && d.storageKey);
@@ -200,7 +193,7 @@ export async function createFolderZipWebStream(folder: CloudNode): Promise<Reada
     try {
       const diskPath = getFileDiskPath(file.storageKey!);
       if (fs.existsSync(diskPath)) {
-        archive.file(diskPath, { name: getRelativeZipPath(file) });
+        entries.push({ name: getRelativeZipPath(file), filePath: diskPath });
       }
     } catch {
       // Datei ueberspringen falls auf Disk nicht mehr vorhanden
@@ -208,11 +201,16 @@ export async function createFolderZipWebStream(folder: CloudNode): Promise<Reada
   }
 
   if (descendants.length === 0) {
-    archive.append('', { name: `${folder.name}/` });
+    entries.push({ name: `${folder.name}/`, data: Buffer.alloc(0), store: true });
   }
 
-  void archive.finalize();
-  return nodeStreamToWeb(passThrough);
+  const zipBuf = createZipBuffer(entries);
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(zipBuf));
+      controller.close();
+    },
+  });
 }
 
 export function sanitizeFileName(name: string): string {

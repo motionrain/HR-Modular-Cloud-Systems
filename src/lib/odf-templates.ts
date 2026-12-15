@@ -1,5 +1,4 @@
-import { PassThrough } from 'stream';
-import archiver from 'archiver';
+import { createZipBuffer } from '@/lib/zip';
 
 export type CreatableDocFormat = 'docx' | 'xlsx' | 'pptx' | 'odt' | 'ods' | 'txt' | 'md';
 export type OfficeDocFormat = 'odt' | 'ods';
@@ -243,25 +242,14 @@ export async function createEmptyDocxBuffer(title: string, creator: string): Pro
 </w:document>
 `;
 
-  return new Promise<Buffer>((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    const output = new PassThrough();
-    output.on('data', (chunk: Buffer) => chunks.push(chunk));
-    output.on('end', () => resolve(Buffer.concat(chunks)));
-    output.on('error', reject);
-
-    const archive = archiver('zip', { zlib: { level: 6 } });
-    archive.on('error', reject);
-    archive.pipe(output);
-
-    archive.append(Buffer.from(contentTypes, 'utf-8'), { name: '[Content_Types].xml' });
-    archive.append(Buffer.from(rootRels, 'utf-8'), { name: '_rels/.rels' });
-    archive.append(Buffer.from(wordRels, 'utf-8'), { name: 'word/_rels/document.xml.rels' });
-    archive.append(Buffer.from(coreXml, 'utf-8'), { name: 'docProps/core.xml' });
-    archive.append(Buffer.from(stylesXml, 'utf-8'), { name: 'word/styles.xml' });
-    archive.append(Buffer.from(documentXml, 'utf-8'), { name: 'word/document.xml' });
-    void archive.finalize();
-  });
+  return createZipBuffer([
+    { name: '[Content_Types].xml', data: contentTypes },
+    { name: '_rels/.rels', data: rootRels },
+    { name: 'word/_rels/document.xml.rels', data: wordRels },
+    { name: 'docProps/core.xml', data: coreXml },
+    { name: 'word/styles.xml', data: stylesXml },
+    { name: 'word/document.xml', data: documentXml },
+  ]);
 }
 
 export async function createEmptyXlsxBuffer(title: string, creator: string): Promise<Buffer> {
@@ -321,26 +309,15 @@ export async function createEmptyXlsxBuffer(title: string, creator: string): Pro
 </cp:coreProperties>
 `;
 
-  return new Promise<Buffer>((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    const output = new PassThrough();
-    output.on('data', (chunk: Buffer) => chunks.push(chunk));
-    output.on('end', () => resolve(Buffer.concat(chunks)));
-    output.on('error', reject);
-
-    const archive = archiver('zip', { zlib: { level: 6 } });
-    archive.on('error', reject);
-    archive.pipe(output);
-
-    archive.append(Buffer.from(contentTypes, 'utf-8'), { name: '[Content_Types].xml' });
-    archive.append(Buffer.from(rootRels, 'utf-8'), { name: '_rels/.rels' });
-    archive.append(Buffer.from(wbXml, 'utf-8'), { name: 'xl/workbook.xml' });
-    archive.append(Buffer.from(wbRels, 'utf-8'), { name: 'xl/_rels/workbook.xml.rels' });
-    archive.append(Buffer.from(sheet1Xml, 'utf-8'), { name: 'xl/worksheets/sheet1.xml' });
-    archive.append(Buffer.from(stylesXml, 'utf-8'), { name: 'xl/styles.xml' });
-    archive.append(Buffer.from(coreXml, 'utf-8'), { name: 'docProps/core.xml' });
-    void archive.finalize();
-  });
+  return createZipBuffer([
+    { name: '[Content_Types].xml', data: contentTypes },
+    { name: '_rels/.rels', data: rootRels },
+    { name: 'xl/workbook.xml', data: wbXml },
+    { name: 'xl/_rels/workbook.xml.rels', data: wbRels },
+    { name: 'xl/worksheets/sheet1.xml', data: sheet1Xml },
+    { name: 'xl/styles.xml', data: stylesXml },
+    { name: 'docProps/core.xml', data: coreXml },
+  ]);
 }
 
 export async function createEmptyOdfBuffer(
@@ -350,24 +327,13 @@ export async function createEmptyOdfBuffer(
 ): Promise<Buffer> {
   const meta = CREATABLE_DOC_FORMATS[format];
 
-  return new Promise<Buffer>((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    const output = new PassThrough();
-    output.on('data', (chunk: Buffer) => chunks.push(chunk));
-    output.on('end', () => resolve(Buffer.concat(chunks)));
-    output.on('error', reject);
-
-    const archive = archiver('zip', { zlib: { level: 6 } });
-    archive.on('error', reject);
-    archive.pipe(output);
-
-    archive.append(Buffer.from(meta.mimeType, 'utf-8'), { name: 'mimetype', store: true });
-    archive.append(Buffer.from(buildManifestXml(meta.mimeType), 'utf-8'), { name: 'META-INF/manifest.xml' });
-    archive.append(Buffer.from(buildMetaXml(title, creator), 'utf-8'), { name: 'meta.xml' });
-    archive.append(Buffer.from(buildStylesXml(), 'utf-8'), { name: 'styles.xml' });
-    archive.append(Buffer.from(buildContentXml(format), 'utf-8'), { name: 'content.xml' });
-    void archive.finalize();
-  });
+  return createZipBuffer([
+    { name: 'mimetype', data: meta.mimeType, store: true },
+    { name: 'META-INF/manifest.xml', data: buildManifestXml(meta.mimeType) },
+    { name: 'meta.xml', data: buildMetaXml(title, creator) },
+    { name: 'styles.xml', data: buildStylesXml() },
+    { name: 'content.xml', data: buildContentXml(format) },
+  ]);
 }
 
 
@@ -506,31 +472,20 @@ export async function createEmptyPptxBuffer(title: string, creator: string): Pro
 </cp:coreProperties>
 `;
 
-  return new Promise<Buffer>((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    const output = new PassThrough();
-    output.on('data', (chunk: Buffer) => chunks.push(chunk));
-    output.on('end', () => resolve(Buffer.concat(chunks)));
-    output.on('error', reject);
-
-    const archive = archiver('zip', { zlib: { level: 6 } });
-    archive.on('error', reject);
-    archive.pipe(output);
-
-    archive.append(Buffer.from(contentTypes, 'utf-8'), { name: '[Content_Types].xml' });
-    archive.append(Buffer.from(rootRels, 'utf-8'), { name: '_rels/.rels' });
-    archive.append(Buffer.from(presXml, 'utf-8'), { name: 'ppt/presentation.xml' });
-    archive.append(Buffer.from(presRels, 'utf-8'), { name: 'ppt/_rels/presentation.xml.rels' });
-    archive.append(Buffer.from(masterXml, 'utf-8'), { name: 'ppt/slideMasters/slideMaster1.xml' });
-    archive.append(Buffer.from(masterRels, 'utf-8'), { name: 'ppt/slideMasters/_rels/slideMaster1.xml.rels' });
-    archive.append(Buffer.from(layoutXml, 'utf-8'), { name: 'ppt/slideLayouts/slideLayout1.xml' });
-    archive.append(Buffer.from(layoutRels, 'utf-8'), { name: 'ppt/slideLayouts/_rels/slideLayout1.xml.rels' });
-    archive.append(Buffer.from(themeXml, 'utf-8'), { name: 'ppt/theme/theme1.xml' });
-    archive.append(Buffer.from(slide1Xml, 'utf-8'), { name: 'ppt/slides/slide1.xml' });
-    archive.append(Buffer.from(slide1Rels, 'utf-8'), { name: 'ppt/slides/_rels/slide1.xml.rels' });
-    archive.append(Buffer.from(coreXml, 'utf-8'), { name: 'docProps/core.xml' });
-    void archive.finalize();
-  });
+  return createZipBuffer([
+    { name: '[Content_Types].xml', data: contentTypes },
+    { name: '_rels/.rels', data: rootRels },
+    { name: 'ppt/presentation.xml', data: presXml },
+    { name: 'ppt/_rels/presentation.xml.rels', data: presRels },
+    { name: 'ppt/slideMasters/slideMaster1.xml', data: masterXml },
+    { name: 'ppt/slideMasters/_rels/slideMaster1.xml.rels', data: masterRels },
+    { name: 'ppt/slideLayouts/slideLayout1.xml', data: layoutXml },
+    { name: 'ppt/slideLayouts/_rels/slideLayout1.xml.rels', data: layoutRels },
+    { name: 'ppt/theme/theme1.xml', data: themeXml },
+    { name: 'ppt/slides/slide1.xml', data: slide1Xml },
+    { name: 'ppt/slides/_rels/slide1.xml.rels', data: slide1Rels },
+    { name: 'docProps/core.xml', data: coreXml },
+  ]);
 }
 
 export async function createDocumentBuffer(

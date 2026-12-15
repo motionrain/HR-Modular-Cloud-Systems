@@ -28,7 +28,12 @@ const patchAssignmentSchema = z.object({
   notifyChat: z.boolean().optional().default(true),
   careCompleted: z.boolean().optional(),
   careActivities: z
-    .array(z.enum(ALL_PONY_CARE_ACTIVITY_KEYS as [string, ...string[]]))
+    .array(
+      z.string().refine(
+        (k) => (ALL_PONY_CARE_ACTIVITY_KEYS as string[]).includes(k),
+        { message: 'Ungueltige Aktivitaet' }
+      )
+    )
     .optional(),
   careMood: z
     .enum(['sehr_gut', 'gut', 'mittel', 'nicht_gut', 'unzufrieden'])

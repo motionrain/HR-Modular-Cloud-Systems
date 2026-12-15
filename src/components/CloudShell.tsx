@@ -13,6 +13,8 @@ import {
   UserMinus,
   XCircle,
   LayoutGrid,
+  Download,
+  Smartphone,
 } from 'lucide-react';
 import { ModuleId, PublicUser, SystemSummary, UserAbsenceRecord } from '@/types';
 import { formatBytesClient, getInitials, getQuotaPercent } from '@/lib/format';
@@ -32,6 +34,7 @@ import { PluginsModule } from '@/components/modules/PluginsModule';
 import { ManualModule } from '@/components/modules/ManualModule';
 import { UserAbsenceModal } from '@/components/pony/UserAbsenceModal';
 import { ParentApprovalBanner } from '@/components/pony/ParentApprovalBanner';
+import { PwaInstallGuideModal, usePwaInstall } from '@/components/PwaInstallManager';
 import {
   HRBrandLogo,
   IconDashboard,
@@ -99,6 +102,8 @@ export function CloudShell({
   const [absenceModalOpen, setAbsenceModalOpen] = useState(false);
   const [myActiveAbsence, setMyActiveAbsence] = useState<UserAbsenceRecord | null>(null);
   const [globalSearch, setGlobalSearch] = useState('');
+  const [installBannerDismissed, setInstallBannerDismissed] = useState(false);
+  const pwa = usePwaInstall();
 
   const isAdmin = user.role === 'admin';
   const hasAdminPanel = canAccessAdminPanel(user.role);
@@ -365,6 +370,20 @@ export function CloudShell({
                       Abwesend melden (Krank / Urlaub)
                     </button>
 
+                    {!pwa.isInstalled && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUserMenuOpen(false);
+                          void pwa.triggerInstall();
+                        }}
+                        className="w-full px-4 py-2.5 text-left text-xs font-bold text-[#1473e6] dark:text-[#60A5FA] hover:bg-[#1473e6]/10 flex items-center gap-2.5"
+                      >
+                        <Download className="h-4 w-4 shrink-0" />
+                        Als App installieren
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => navigateTo('profile')}
@@ -461,6 +480,33 @@ export function CloudShell({
         )}
 
         <main className="flex-1 min-w-0 min-h-0 p-2.5 sm:p-4 overflow-y-auto flex flex-col gap-3">
+          {!pwa.isInstalled && !installBannerDismissed && (pwa.isMobile || pwa.canNativeInstall) && (
+            <div className="rounded-xl bg-[#1473e6]/15 border border-[#1473e6]/50 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <Smartphone className="h-4 w-4 text-[#1473e6] dark:text-[#60A5FA] shrink-0" />
+                <span className="font-bold truncate">
+                  HR Cloud als App auf dem Startbildschirm speichern
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void pwa.triggerInstall()}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#1473e6] hover:bg-[#0d66d0] text-white px-2.5 py-1 font-extrabold text-[11px] shadow-sm"
+                >
+                  <Download className="h-3.5 w-3.5" /> Installieren
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInstallBannerDismissed(true)}
+                  className="p-1 rounded-lg hover:bg-black/10 dark:hover:bg-white/10"
+                  title="Ausblenden"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
           <ParentApprovalBanner currentUser={user} />
 
           {(activeModule === 'pony' || activeModule === 'dashboard') && (
@@ -626,6 +672,21 @@ export function CloudShell({
                 </span>
               </button>
 
+              {/* Schnellaktion: Als App installieren (PWA) */}
+              {!pwa.isInstalled && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    void pwa.triggerInstall();
+                  }}
+                  className="w-full rounded-2xl bg-[#1473e6] hover:bg-[#0d66d0] text-white px-4 py-3 font-extrabold text-sm flex items-center justify-center gap-2.5 shadow-md"
+                >
+                  <Download className="h-5 w-5" />
+                  <span>Als App auf dem Handy installieren</span>
+                </button>
+              )}
+
               {/* Grosse App-Kacheln */}
               <div className="grid grid-cols-3 gap-2.5">
                 {navItems
@@ -689,6 +750,15 @@ export function CloudShell({
           user={user}
           onChanged={() => void loadMyAbsence()}
           onClose={() => setAbsenceModalOpen(false)}
+        />
+      )}
+
+      {pwa.guideOpen && (
+        <PwaInstallGuideModal
+          isIos={pwa.isIos}
+          isSecureOrigin={pwa.isSecureOrigin}
+          currentOrigin={pwa.currentOrigin}
+          onClose={() => pwa.setGuideOpen(false)}
         />
       )}
     </div>

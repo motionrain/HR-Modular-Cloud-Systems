@@ -3,11 +3,19 @@ import './globals.css';
 
 export const metadata: Metadata = {
   title: 'HR Modular Cloud Systems',
-  description: 'Pony-Einteilungsplan, Pflege-Doku, Events, Kalender, Dateien & Team-Chat',
+  description: 'Pony-Plan, Eventplaner, Pflege-Doku, Kalender, Dateien & Team-Chat',
   manifest: '/manifest.webmanifest',
+  icons: {
+    icon: [
+      { url: '/icon-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/icon-512.png', sizes: '512x512', type: 'image/png' },
+      { url: '/icon.svg', type: 'image/svg+xml' },
+    ],
+    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+  },
   appleWebApp: {
     capable: true,
-    title: 'HR Pony-Cloud',
+    title: 'HR Cloud',
     statusBarStyle: 'black-translucent',
   },
   formatDetection: {

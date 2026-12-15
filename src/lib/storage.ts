@@ -4,15 +4,19 @@ import crypto from 'crypto';
 import { getCollections } from '@/lib/db';
 import { GLOBAL_FOLDER_OWNER_ID } from '@/lib/global-folder';
 
-const BASE_STORAGE = path.resolve(process.cwd(), process.env.STORAGE_DIR || './storage');
+export const BASE_STORAGE = path.resolve(process.cwd(), process.env.STORAGE_DIR || './storage');
 export const FILES_DIR = path.join(BASE_STORAGE, 'files');
 export const AVATARS_DIR = path.join(BASE_STORAGE, 'avatars');
 export const MAIL_BLOBS_DIR = path.join(BASE_STORAGE, 'mail-blobs');
+export const BACKUPS_DIR = process.env.BACKUP_DIR
+  ? path.resolve(process.cwd(), process.env.BACKUP_DIR)
+  : path.join(BASE_STORAGE, 'backups');
 
 export async function ensureStorageDirs() {
   await fs.mkdir(FILES_DIR, { recursive: true });
   await fs.mkdir(AVATARS_DIR, { recursive: true });
   await fs.mkdir(MAIL_BLOBS_DIR, { recursive: true });
+  await fs.mkdir(BACKUPS_DIR, { recursive: true });
 }
 
 export function sanitizeStorageKey(key: string): string {

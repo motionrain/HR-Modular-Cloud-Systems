@@ -9,7 +9,7 @@ import { getFileDiskPath } from '@/lib/storage';
 const invokeSchema = z.object({
   action: z.string().min(1).max(60),
   nodeId: z.string().optional(),
-  params: z.record(z.unknown()).optional(),
+  params: z.record(z.string(), z.unknown()).optional(),
 });
 
 const MAX_INLINE_PLUGIN_BYTES = 10 * 1024 * 1024; // 10 MB fuer direkte Microservice-Analyse

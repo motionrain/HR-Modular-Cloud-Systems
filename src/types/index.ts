@@ -302,7 +302,10 @@ export type ActivityAction =
   | 'shift_left'
   | 'parent_approved'
   | 'parent_rejected'
-  | 'pony_documented';
+  | 'pony_documented'
+  | 'backup_created'
+  | 'backup_restored'
+  | 'backup_deleted';
 
 export interface ActivityLogRecord {
   _id: string;
@@ -658,4 +661,31 @@ export interface UserAbsenceRecord {
   createdByName: string;
   createdAt: string;
   updatedAt: string;
+}
+
+/* ============================================================================
+   Backup & Restore (Hybrid-Sicherung: Datenbank + Storage)
+   ============================================================================ */
+
+export interface CloudBackupManifest {
+  formatVersion: number;
+  appName: string;
+  appVersion: string;
+  createdAt: string;
+  createdBy: string;
+  reason: 'manual' | 'scheduled' | 'pre_restore';
+  note?: string;
+  includeStorage: boolean;
+  collections: Record<string, number>;
+  totalDocuments: number;
+  storageFileCount: number;
+  storageBytes: number;
+  dbSha256: string;
+}
+
+export interface CloudBackupItem {
+  filename: string;
+  sizeBytes: number;
+  createdAt: string;
+  manifest: CloudBackupManifest | null;
 }

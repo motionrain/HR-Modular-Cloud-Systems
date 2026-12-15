@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Shield, UserPlus, Users, HardDrive, FolderOpen, Search, Edit3, Trash2,
-  Lock, Unlock, RefreshCw, CheckCircle2, AlertCircle, Crown, Activity, Clock, Info, Globe, Save,
+  Lock, Unlock, RefreshCw, CheckCircle2, AlertCircle, Crown, Activity, Clock, Info, Globe, Save, Archive, Smartphone,
 } from 'lucide-react';
 import { ActivityLogRecord, GlobalFolderSettings, PublicUser, UserRole } from '@/types';
 import {
@@ -13,6 +13,8 @@ import {
   canFullManageUsers, canToggleUserLock, getRoleLabel, ROLE_META,
 } from '@/lib/roles';
 import { UserEditorModal } from '@/components/admin/UserEditorModal';
+import { BackupCenterPanel } from '@/components/admin/BackupCenterPanel';
+import { LanPwaPanel } from '@/components/admin/LanPwaPanel';
 
 export interface AdminModuleProps {
   currentUser: PublicUser;
@@ -54,10 +56,13 @@ const ACTION_BADGE: Record<string, { label: string; cls: string }> = {
   shift_created: { label: 'Schicht geplant', cls: 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300' },
   shift_updated: { label: 'Schicht geaendert', cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300' },
   shift_deleted: { label: 'Schicht geloescht', cls: 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300' },
+  backup_created: { label: 'Backup erstellt', cls: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' },
+  backup_restored: { label: 'Restore ausgefuehrt', cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300' },
+  backup_deleted: { label: 'Backup geloescht', cls: 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300' },
 };
 
 export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
-  const [tab, setTab] = useState<'users' | 'logs'>('users');
+  const [tab, setTab] = useState<'users' | 'logs' | 'backups' | 'lan'>('users');
   const [users, setUsers] = useState<PublicUser[]>([]);
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [logs, setLogs] = useState<ActivityLogRecord[]>([]);
@@ -228,6 +233,16 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
           </button>
           {isFullAdmin && (
             <button
+              type="button"
+              onClick={() => setTab('backups')}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/60 bg-emerald-600/15 hover:bg-emerald-600 hover:text-white text-emerald-800 dark:text-emerald-300 text-xs font-bold px-3.5 py-2 transition"
+            >
+              <Archive className="h-4 w-4" />
+              Backup &amp; Restore
+            </button>
+          )}
+          {isFullAdmin && (
+            <button
               onClick={() => setCreateOpen(true)}
               className="inline-flex items-center gap-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-semibold px-4 py-2.5 text-sm shadow-sm transition"
             >
@@ -353,7 +368,7 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
       )}
 
       {/* Tab-Umschalter: Benutzerkonten vs Online- & Aktivitaets-Log */}
-      <div className="flex items-center gap-2 border-b border-[#BDBDBD] dark:border-[#464646] pb-2">
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#BDBDBD] dark:border-[#464646] pb-2">
         <button
           onClick={() => setTab('users')}
           className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition ${
@@ -376,9 +391,46 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
           <Activity className="h-4 w-4" />
           Online- &amp; Aktivitaets-Log ({logs.length})
         </button>
+        {isFullAdmin && (
+          <button
+            type="button"
+            onClick={() => setTab('backups')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition ${
+              tab === 'backups'
+                ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
+                : 'bg-[#E2E2E2] dark:bg-[#2C2C2C] text-[#333333] dark:text-[#CCCCCC] hover:bg-[#D4D4D4] dark:hover:bg-[#3A3A3A]'
+            }`}
+          >
+            <Archive className="h-4 w-4" />
+            Backup &amp; Restore
+          </button>
+        )}
+        {isFullAdmin && (
+          <button
+            type="button"
+            onClick={() => setTab('lan')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition ${
+              tab === 'lan'
+                ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
+                : 'bg-[#E2E2E2] dark:bg-[#2C2C2C] text-[#333333] dark:text-[#CCCCCC] hover:bg-[#D4D4D4] dark:hover:bg-[#3A3A3A]'
+            }`}
+          >
+            <Smartphone className="h-4 w-4" />
+            Handy &amp; LAN-Freigabe
+          </button>
+        )}
       </div>
 
-      {tab === 'users' ? (
+      {tab === 'lan' && isFullAdmin ? (
+        <LanPwaPanel onToast={showToast} />
+      ) : tab === 'backups' && isFullAdmin ? (
+        <BackupCenterPanel
+          onToast={showToast}
+          onRestored={async () => {
+            await Promise.all([loadAll(), onRefresh()]);
+          }}
+        />
+      ) : tab === 'users' ? (
         <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] shadow-sm overflow-hidden">
           <div className="p-4 border-b border-[#D0D0D0] dark:border-[#444444] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="relative flex-1 max-w-sm">
