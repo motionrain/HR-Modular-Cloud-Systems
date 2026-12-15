@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Shield, UserPlus, Users, HardDrive, FolderOpen, Search, Edit3, Trash2,
-  Lock, Unlock, RefreshCw, CheckCircle2, AlertCircle, Crown, Activity, Clock, Info, Globe, Save, Archive, Smartphone, Puzzle,
+  Lock, Unlock, RefreshCw, CheckCircle2, AlertCircle, Crown, Activity, Clock, Info, Globe, Save, Archive, Smartphone, Puzzle, Sparkles,
 } from 'lucide-react';
 import { ActivityLogRecord, GlobalFolderSettings, PublicUser, UserRole } from '@/types';
 import {
@@ -16,6 +16,7 @@ import { UserEditorModal } from '@/components/admin/UserEditorModal';
 import { BackupCenterPanel } from '@/components/admin/BackupCenterPanel';
 import { LanPwaPanel } from '@/components/admin/LanPwaPanel';
 import { PluginsModule } from '@/components/modules/PluginsModule';
+import { GifSettingsPanel } from '@/components/admin/GifSettingsPanel';
 
 export interface AdminModuleProps {
   currentUser: PublicUser;
@@ -60,10 +61,11 @@ const ACTION_BADGE: Record<string, { label: string; cls: string }> = {
   backup_created: { label: 'Backup erstellt', cls: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' },
   backup_restored: { label: 'Restore ausgefuehrt', cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300' },
   backup_deleted: { label: 'Backup geloescht', cls: 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300' },
+  gif_settings_updated: { label: 'GIF-APIs geaendert', cls: 'bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300' },
 };
 
 export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
-  const [tab, setTab] = useState<'users' | 'logs' | 'backups' | 'lan' | 'plugins'>('users');
+  const [tab, setTab] = useState<'users' | 'logs' | 'backups' | 'lan' | 'gifs' | 'plugins'>('users');
   const [users, setUsers] = useState<PublicUser[]>([]);
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [logs, setLogs] = useState<ActivityLogRecord[]>([]);
@@ -420,6 +422,20 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
             Handy &amp; LAN-Freigabe
           </button>
         )}
+        {isFullAdmin && (
+          <button
+            type="button"
+            onClick={() => setTab('gifs')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition ${
+              tab === 'gifs'
+                ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
+                : 'bg-[#E2E2E2] dark:bg-[#2C2C2C] text-[#333333] dark:text-[#CCCCCC] hover:bg-[#D4D4D4] dark:hover:bg-[#3A3A3A]'
+            }`}
+          >
+            <Sparkles className="h-4 w-4" />
+            GIF-APIs
+          </button>
+        )}
         <button
           type="button"
           onClick={() => setTab('plugins')}
@@ -434,7 +450,9 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
         </button>
       </div>
 
-      {tab === 'plugins' ? (
+      {tab === 'gifs' && isFullAdmin ? (
+        <GifSettingsPanel onToast={showToast} />
+      ) : tab === 'plugins' ? (
         <PluginsModule user={currentUser} />
       ) : tab === 'lan' && isFullAdmin ? (
         <LanPwaPanel onToast={showToast} />

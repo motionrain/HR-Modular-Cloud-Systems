@@ -310,7 +310,8 @@ export type ActivityAction =
   | 'pony_documented'
   | 'backup_created'
   | 'backup_restored'
-  | 'backup_deleted';
+  | 'backup_deleted'
+  | 'gif_settings_updated';
 
 export interface ActivityLogRecord {
   _id: string;
@@ -693,4 +694,39 @@ export interface CloudBackupItem {
   sizeBytes: number;
   createdAt: string;
   manifest: CloudBackupManifest | null;
+}
+
+/* ============================================================================
+   GIF-Anbieter & API-Key-Verwaltung (Admin-Center -> GIF-APIs)
+   ============================================================================ */
+
+export type GifProviderId = 'klipy' | 'giphy' | 'humorapi' | 'tenor';
+
+export type GifContentFilterLevel = 'strict' | 'medium' | 'off';
+
+export interface GifProviderPublicConfig {
+  id: GifProviderId;
+  name: string;
+  description: string;
+  docsUrl: string;
+  keyPortalUrl: string;
+  envVarName: string;
+  enabled: boolean;
+  hasDbKey: boolean;
+  hasEnvKey: boolean;
+  hasEffectiveKey: boolean;
+  maskedKey: string | null;
+  customBaseUrl: string;
+  supportsCustomBaseUrl?: boolean;
+  recommended?: boolean;
+  deprecatedNote?: string;
+}
+
+export interface GifSettingsPublicResponse {
+  defaultProvider: 'auto' | GifProviderId;
+  contentFilter: GifContentFilterLevel;
+  includeCloudAndBuiltin: boolean;
+  providers: GifProviderPublicConfig[];
+  updatedAt: string | null;
+  updatedBy: string | null;
 }
