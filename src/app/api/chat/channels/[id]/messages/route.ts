@@ -9,6 +9,8 @@ import { ChatMessage, ChatReplySnapshot } from '@/types';
 
 const sendMessageSchema = z.object({
   content: z.string().max(4000).optional().default(''),
+  gifUrl: z.string().max(1200).nullable().optional(),
+  gifTitle: z.string().max(160).nullable().optional(),
   attachedNodeId: z.string().nullable().optional(),
   autoShareFile: z.boolean().optional().default(true),
   replyToMessageId: z.string().nullable().optional(),
@@ -68,6 +70,8 @@ export async function GET(
         ...m,
         senderDisplayName: u ? u.profile.displayName || u.username : m.senderDisplayName,
         senderAvatarUrl: u ? u.profile.avatarUrl || null : m.senderAvatarUrl,
+        senderRole: u ? u.role : m.senderRole,
+        senderIsChild: u ? Boolean(u.isChild || (u.parentUserIds && u.parentUserIds.length > 0)) : Boolean(m.senderIsChild),
         attachedNodeName: n ? n.name : m.attachedNodeName,
         attachedNodeMimeType: n ? n.mimeType : m.attachedNodeMimeType || null,
         attachedNodeSize: n ? n.size : m.attachedNodeSize ?? null,
@@ -117,10 +121,16 @@ export async function POST(
     }
 
     const content = parsed.data.content.trim();
+    const rawGifUrl = (parsed.data.gifUrl || '').trim();
+    const gifUrl =
+      rawGifUrl && (rawGifUrl.startsWith('/api/') || /^https?:\/\//i.test(rawGifUrl))
+        ? rawGifUrl
+        : null;
+    const gifTitle = gifUrl ? (parsed.data.gifTitle || 'GIF').trim().slice(0, 140) : null;
     const attachedNodeId = parsed.data.attachedNodeId || null;
     const replyToMessageId = parsed.data.replyToMessageId || null;
 
-    if (!content && !attachedNodeId) {
+    if (!content && !attachedNodeId && !gifUrl) {
       return NextResponse.json({ error: 'Nachricht darf nicht leer sein' }, { status: 400 });
     }
 
@@ -139,6 +149,7 @@ export async function POST(
           senderDisplayName: orig.senderDisplayName || orig.senderUsername,
           contentPreview: (orig.content || '').slice(0, 140),
           attachedNodeName: orig.attachedNodeName || null,
+          hasGif: Boolean(orig.gifUrl),
         };
       }
     }
@@ -203,7 +214,11 @@ export async function POST(
       senderUsername: user.username,
       senderDisplayName: user.profile.displayName || user.username,
       senderAvatarUrl: user.profile.avatarUrl || null,
+      senderRole: user.role,
+      senderIsChild: Boolean(user.isChild || (user.parentUserIds && user.parentUserIds.length > 0)),
       content,
+      gifUrl,
+      gifTitle,
       attachedNodeId,
       attachedNodeName,
       attachedNodeMimeType,

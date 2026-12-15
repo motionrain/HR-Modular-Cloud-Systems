@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef } from 'react';
 import {
   AlertTriangle, Check, CheckCircle2, ChevronLeft, ChevronRight,
   ClipboardCheck, Ghost, HandHeart, Plus, Repeat, UserMinus,
@@ -56,6 +56,23 @@ export function PonyMobileView({
   onParentApprove,
 }: Props) {
   const parity = getWeekParityInfo(weekDays[0]);
+  const weekTouchRef = useRef<{ x: number; y: number } | null>(null);
+
+  const handleWeekStripTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1) return;
+    weekTouchRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  };
+
+  const handleWeekStripTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const st = weekTouchRef.current;
+    weekTouchRef.current = null;
+    if (!st || e.changedTouches.length !== 1) return;
+    const dx = e.changedTouches[0].clientX - st.x;
+    const dy = e.changedTouches[0].clientY - st.y;
+    if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+      onStepWeek(dx < 0 ? 1 : -1);
+    }
+  };
   const isA = parity.code === 'A';
 
   // Heutige eigene Ponys fuer die grosse Kinder-Schnellkarte ganz oben
@@ -165,8 +182,11 @@ export function PonyMobileView({
         </div>
       )}
 
-      {/* 2. WOCHEN-LEISTE (Woche A Blau / Woche B Violett) + 7 GROSSE TAGES-BUTTONS */}
+      {/* 2. WOCHEN-LEISTE (Woche A Blau / Woche B Violett) + 7 GROSSE TAGES-BUTTONS (Wischen = Woche wechseln) */}
       <div
+        data-no-page-swipe="true"
+        onTouchStart={handleWeekStripTouchStart}
+        onTouchEnd={handleWeekStripTouchEnd}
         className={`rounded-2xl border-2 overflow-hidden shadow-sm ${
           isA
             ? 'border-sky-500/75 bg-[#EDEDED] dark:bg-[#2A2E35]'
@@ -244,8 +264,8 @@ export function PonyMobileView({
                     : 'bg-white dark:bg-[#22262C] border-transparent text-[#242424] dark:text-[#E2E6EC]'
                 }`}
               >
-                <span className="text-[11px] font-bold opacity-85">{WEEKDAYS_SHORT[idx]}</span>
-                <span className="text-sm font-extrabold leading-none">{day.getDate()}.</span>
+                <span className="text-xs font-bold">{WEEKDAYS_SHORT[idx]}</span>
+                <span className="text-base font-extrabold leading-none">{day.getDate()}.</span>
                 <div className="flex items-center gap-0.5 h-2 mt-0.5">
                   {hasMine && (
                     <span
@@ -264,7 +284,7 @@ export function PonyMobileView({
 
       {/* Aktueller Tag Ueberschrift */}
       <div className="flex items-center justify-between px-1">
-        <h2 className="text-sm font-extrabold text-[#1E1E1E] dark:text-white">
+        <h2 className="text-base font-extrabold text-[#141414] dark:text-white">
           {selectedDateLabel}
           {selectedIsToday && (
             <span className="ml-2 text-xs font-extrabold px-2 py-0.5 rounded-full bg-[#1473e6] text-white">
@@ -272,8 +292,8 @@ export function PonyMobileView({
             </span>
           )}
         </h2>
-        <span className="text-[11px] font-semibold text-[#5A5A5A] dark:text-[#A0A8B2]">
-          {horses.length} Pferde / Ponys
+        <span className="text-xs font-semibold text-[#4A4A4A] dark:text-[#C4CBD4]">
+          Wischen: Seite wechseln
         </span>
       </div>
 

@@ -6,11 +6,18 @@
   html {
     font-size: 16px;
     -webkit-text-size-adjust: 100%;
+    transition: font-size 120ms ease;
+  }
+  html.hr-large-text {
+    font-size: 18.5px;
   }
   body {
     @apply bg-[#D6D6D6] text-[#242424] antialiased dark:bg-[#262626] dark:text-[#E5E5E5] text-[15px] leading-relaxed;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-tap-highlight-color: transparent;
+  }
+  html.hr-large-text body {
+    @apply text-[#111111] dark:text-[#F7F9FC] leading-relaxed;
   }
   button,
   a,
@@ -28,6 +35,46 @@
   textarea {
     font-size: 16px !important;
   }
+  html.hr-large-text input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+  html.hr-large-text select,
+  html.hr-large-text textarea {
+    font-size: 18px !important;
+  }
+}
+
+/* Bessere Lesbarkeit im Sehhilfe-Modus (hoeherer Kontrast fuer leise Grautoene) */
+html.hr-large-text .opacity-70,
+html.hr-large-text .opacity-75,
+html.hr-large-text .opacity-80 {
+  opacity: 0.96;
+}
+
+/* Sanfte Wisch-Uebergangs-Animation beim Seitenwechsel am Handy */
+@keyframes hrSlideFromRight {
+  from {
+    opacity: 0.45;
+    transform: translateX(22px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@keyframes hrSlideFromLeft {
+  from {
+    opacity: 0.45;
+    transform: translateX(-22px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+.hr-swipe-in-right {
+  animation: hrSlideFromRight 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.hr-swipe-in-left {
+  animation: hrSlideFromLeft 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Safe-Area Abstand fuer Smartphones mit Home-Balken (iPhone / Android Gesten) */

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Hash,
   Plus,
@@ -11,18 +11,23 @@ import {
   Users,
   X,
   RefreshCw,
-  ArrowLeft,
   Smile,
   Reply,
   Pin,
   PinOff,
-  CornerDownRight,
+  Search,
+  Menu,
+  Copy,
+  Image as ImageIcon,
+  FolderOpen,
+  MoreHorizontal,
 } from 'lucide-react';
-import { ChatChannel, ChatMessage, CloudNode, PublicUser } from '@/types';
+import { ChatChannel, ChatMessage, CloudNode, PublicUser, UserRole } from '@/types';
 import { getInitials, isUserOnline } from '@/lib/format';
 import { AttachableFile, AttachFileModal } from '@/components/chat/AttachFileModal';
 import { ChatUserItem, NewChannelModal } from '@/components/chat/NewChannelModal';
 import { EmojiPickerPopover } from '@/components/chat/EmojiPickerPopover';
+import { GifPickerPopover } from '@/components/chat/GifPickerPopover';
 import { ChatMessageRichContent } from '@/components/chat/ChatMessageRichContent';
 import { ChatAttachmentCard, ChatAttachmentInfo } from '@/components/chat/ChatAttachmentCard';
 import { FilePreviewModal } from '@/components/files/FilePreviewModal';
@@ -48,10 +53,38 @@ const STATUS_DOT: Record<string, string> = {
   online: 'bg-emerald-500',
   away: 'bg-amber-400',
   dnd: 'bg-rose-500',
-  invisible: 'bg-slate-400',
+  invisible: 'bg-neutral-500',
 };
 
-const QUICK_REACTIONS = ['👍', '❤️', '😂', '🔥', '✅'];
+const QUICK_REACTIONS = ['👍', '❤️', '😂', '🔥', '🐴', '✅'];
+
+function formatDiscordTimestamp(iso: string): string {
+  const d = new Date(iso);
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  const timeStr = d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  if (sameDay) return timeStr;
+  return `${d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' })} ${timeStr}`;
+}
+
+function getRoleTagMeta(role?: UserRole, isChild?: boolean): { label: string; cls: string } | null {
+  if (role === 'admin') {
+    return { label: 'ADMIN', cls: 'bg-[#1473e6]/20 text-[#1473e6] dark:text-[#60A5FA] border-[#1473e6]/40' };
+  }
+  if (role === 'manager') {
+    return { label: 'MANAGER', cls: 'bg-violet-500/20 text-violet-700 dark:text-violet-300 border-violet-500/40' };
+  }
+  if (role === 'verwaltung') {
+    return { label: 'VERWALTUNG', cls: 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/40' };
+  }
+  if (isChild) {
+    return { label: 'KIND', cls: 'bg-amber-500/20 text-amber-800 dark:text-amber-300 border-amber-500/40' };
+  }
+  return null;
+}
 
 export function ChatModule({ user }: ChatModuleProps) {
   const [channels, setChannels] = useState<EnrichedChannel[]>([]);
@@ -62,28 +95,37 @@ export function ChatModule({ user }: ChatModuleProps) {
   const [loadingChannels, setLoadingChannels] = useState(true);
   const [loadingMessages, setLoadingMessages] = useState(false);
 
+  // Eingabe & Medien
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [uploadingQuickPhoto, setUploadingQuickPhoto] = useState(false);
   const [attachedFile, setAttachedFile] = useState<{
     file: AttachableFile;
     autoShare: boolean;
   } | null>(null);
   const [replyTarget, setReplyTarget] = useState<ChatMessage | null>(null);
 
+  // Discord Panels, Drawer & Modals
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [sidebarSearch, setSidebarSearch] = useState('');
+  const [chatSearchOpen, setChatSearchOpen] = useState(false);
+  const [chatSearchQuery, setChatSearchQuery] = useState('');
+  const [pickerMode, setPickerMode] = useState<'none' | 'emoji' | 'gif'>('none');
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [newModalMode, setNewModalMode] = useState<'channel' | 'direct' | null>(null);
   const [attachOpen, setAttachOpen] = useState(false);
-  const [emojiOpen, setEmojiOpen] = useState(false);
   const [reactPickerMsgId, setReactPickerMsgId] = useState<string | null>(null);
+  const [mobileActionMsg, setMobileActionMsg] = useState<ChatMessage | null>(null);
   const [pinsOpen, setPinsOpen] = useState(false);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [previewNode, setPreviewNode] = useState<CloudNode | null>(null);
-
-  const [mobileShowChat, setMobileShowChat] = useState(false);
+  const [startingDmUserId, setStartingDmUserId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const prevMsgCountRef = useRef<number>(0);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const quickPhotoInputRef = useRef<HTMLInputElement | null>(null);
 
   const canCreateChannels = user.role === 'admin' || user.permissions.canCreateChannels;
   const activeChannel = channels.find((c) => c._id === activeChannelId) || null;
@@ -128,34 +170,30 @@ export function ChatModule({ user }: ChatModuleProps) {
   useEffect(() => {
     if (!activeChannelId) return;
     prevMsgCountRef.current = 0;
-    setReplyTarget(null);
     setPinsOpen(false);
-    setReactPickerMsgId(null);
+    setReplyTarget(null);
+    setChatSearchOpen(false);
+    setChatSearchQuery('');
     void loadMessages(activeChannelId, false);
-  }, [activeChannelId, loadMessages]);
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
-      void loadChannels(false);
-      if (activeChannelId) {
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
         void loadMessages(activeChannelId, true);
+        void loadChannels(false);
       }
-    }, 3000);
-    return () => clearInterval(interval);
+    }, 3500);
+    return () => clearInterval(timer);
   }, [activeChannelId, loadChannels, loadMessages]);
 
   useEffect(() => {
-    if (messages.length > prevMsgCountRef.current) {
+    if (!chatSearchQuery && messages.length > prevMsgCountRef.current) {
       messagesEndRef.current?.scrollIntoView({
         behavior: prevMsgCountRef.current === 0 ? 'auto' : 'smooth',
       });
     }
     prevMsgCountRef.current = messages.length;
-  }, [messages.length]);
+  }, [messages.length, chatSearchQuery]);
 
   const jumpToMessage = (messageId: string) => {
-    setPinsOpen(false);
     const el = document.getElementById(`chat-msg-${messageId}`);
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -164,92 +202,148 @@ export function ChatModule({ user }: ChatModuleProps) {
     }
   };
 
-  const handleOpenAttachmentPreview = async (att: ChatAttachmentInfo) => {
+  // Direktnachricht mit einem Benutzer aus der linken Leiste per 1 Klick oeffnen/erstellen
+  const handleQuickStartDm = async (targetUser: ChatUserItem) => {
+    const existing = channels.find(
+      (c) => c.isDirect && c.members.includes(targetUser._id) && c.members.includes(user._id)
+    );
+    if (existing) {
+      setActiveChannelId(existing._id);
+      setDrawerOpen(false);
+      return;
+    }
+
+    setStartingDmUserId(targetUser._id);
+    setError(null);
     try {
-      const res = await fetch(`/api/files/${encodeURIComponent(att.nodeId)}`, { cache: 'no-store' });
-      if (res.ok) {
-        const json = await res.json();
-        if (json.node) {
-          setPreviewNode({ ...json.node, sharedRole: json.permission === 'owner' ? undefined : json.permission });
-          return;
-        }
-      }
-      // Fallback-Node fuer direkte Vorschau
-      setPreviewNode({
-        _id: att.nodeId,
-        name: att.name,
-        type: 'file',
-        ownerId: '',
-        parentId: null,
-        ancestors: [],
-        mimeType: att.mimeType || 'application/octet-stream',
-        size: att.size || 0,
-        version: att.version || 1,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        sharedRole: 'download',
+      const res = await fetch('/api/chat/channels', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'direct', targetUserId: targetUser._id }),
       });
-    } catch {
-      setError('Vorschau konnte nicht geladen werden.');
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error || 'Direktnachricht konnte nicht gestartet werden.');
+        return;
+      }
+      await loadChannels(false);
+      if (json.channel?._id) {
+        setActiveChannelId(json.channel._id);
+      }
+      setDrawerOpen(false);
+    } finally {
+      setStartingDmUserId(null);
     }
   };
 
-  const handleSend = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
+  const sendChatPayload = async (payload: {
+    content?: string;
+    gifUrl?: string | null;
+    gifTitle?: string | null;
+    attachedNodeId?: string | null;
+    autoShareFile?: boolean;
+    replyToMessageId?: string | null;
+  }) => {
     if (!activeChannelId) return;
-    if (!draft.trim() && !attachedFile) return;
-
-    setError(null);
     setSending(true);
+    setError(null);
     try {
-      const res = await fetch(
-        `/api/chat/channels/${encodeURIComponent(activeChannelId)}/messages`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            content: draft.trim(),
-            attachedNodeId: attachedFile?.file._id || null,
-            autoShareFile: attachedFile?.autoShare ?? true,
-            replyToMessageId: replyTarget?._id || null,
-          }),
-        }
-      );
+      const res = await fetch(`/api/chat/channels/${encodeURIComponent(activeChannelId)}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
       const json = await res.json();
       if (!res.ok) {
         setError(json.error || 'Senden fehlgeschlagen');
         return;
       }
+      setMessages((prev) => [...prev, json.message]);
       setDraft('');
       setAttachedFile(null);
       setReplyTarget(null);
-      setMessages((prev) => [...prev, json.message]);
+      setPickerMode('none');
       void loadChannels(false);
-    } catch {
-      setError('Netzwerkfehler beim Senden.');
     } finally {
       setSending(false);
     }
   };
 
+  const handleSend = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!activeChannelId || (!draft.trim() && !attachedFile)) return;
+    await sendChatPayload({
+      content: draft.trim(),
+      attachedNodeId: attachedFile?.file._id || null,
+      autoShareFile: attachedFile?.autoShare ?? true,
+      replyToMessageId: replyTarget?._id || null,
+    });
+  };
+
+  const handleSendGif = async (gifUrl: string, gifTitle: string) => {
+    if (!activeChannelId) return;
+    await sendChatPayload({
+      content: draft.trim(),
+      gifUrl,
+      gifTitle,
+      replyToMessageId: replyTarget?._id || null,
+    });
+  };
+
+  // Direktes Foto / Datei vom Handy ueber das "+"-Menue hochladen & sofort anhaengen
+  const handleQuickPhotoUpload = async (file: File) => {
+    setUploadingQuickPhoto(true);
+    setAttachMenuOpen(false);
+    setError(null);
+    try {
+      const fd = new FormData();
+      fd.append('files', file);
+      const res = await fetch('/api/files/upload', { method: 'POST', body: fd });
+      const json = await res.json();
+      if (!res.ok || !json.nodes?.[0]) {
+        setError(json.error || 'Datei-Upload fehlgeschlagen.');
+        return;
+      }
+      const n = json.nodes[0];
+      setAttachedFile({
+        file: {
+          _id: n._id,
+          name: n.name,
+          size: n.size,
+          mimeType: n.mimeType,
+          updatedAt: n.updatedAt,
+          isOwn: true,
+        },
+        autoShare: true,
+      });
+      inputRef.current?.focus();
+    } catch {
+      setError('Netzwerkfehler beim Hochladen.');
+    } finally {
+      setUploadingQuickPhoto(false);
+      if (quickPhotoInputRef.current) quickPhotoInputRef.current.value = '';
+    }
+  };
+
   const handleToggleReaction = async (msgId: string, emoji: string) => {
     setReactPickerMsgId(null);
-    // Optimistic Update
+    setMobileActionMsg(null);
     setMessages((prev) =>
       prev.map((m) => {
         if (m._id !== msgId) return m;
-        const list = (m.reactions || []).map((r) => ({ ...r, userIds: [...r.userIds] }));
-        const hit = list.find((r) => r.emoji === emoji);
-        if (hit) {
-          if (hit.userIds.includes(user._id)) {
-            hit.userIds = hit.userIds.filter((id) => id !== user._id);
-          } else {
-            hit.userIds.push(user._id);
-          }
+        const cur = [...(m.reactions || [])];
+        const idx = cur.findIndex((r) => r.emoji === emoji);
+        if (idx === -1) {
+          cur.push({ emoji, userIds: [user._id] });
         } else {
-          list.push({ emoji, userIds: [user._id] });
+          const exists = cur[idx].userIds.includes(user._id);
+          const nextUsers = exists
+            ? cur[idx].userIds.filter((id) => id !== user._id)
+            : [...cur[idx].userIds, user._id];
+          if (nextUsers.length === 0) cur.splice(idx, 1);
+          else cur[idx] = { emoji, userIds: nextUsers };
         }
-        return { ...m, reactions: list.filter((r) => r.userIds.length > 0) };
+        return { ...m, reactions: cur };
       })
     );
 
@@ -271,6 +365,7 @@ export function ChatModule({ user }: ChatModuleProps) {
   };
 
   const handleTogglePin = async (msgId: string) => {
+    setMobileActionMsg(null);
     try {
       const res = await fetch(`/api/chat/messages/${encodeURIComponent(msgId)}/pin`, {
         method: 'POST',
@@ -284,6 +379,7 @@ export function ChatModule({ user }: ChatModuleProps) {
   };
 
   const handleDeleteMessage = async (msgId: string) => {
+    setMobileActionMsg(null);
     const res = await fetch(`/api/chat/messages/${encodeURIComponent(msgId)}`, {
       method: 'DELETE',
     });
@@ -311,8 +407,78 @@ export function ChatModule({ user }: ChatModuleProps) {
     await loadChannels(true);
   };
 
-  const publicChannels = channels.filter((c) => !c.isDirect);
-  const directChannels = channels.filter((c) => c.isDirect);
+  // @Erwaehnung Autovervollstaendigung
+  const mentionQuery = useMemo(() => {
+    const match = draft.match(/(?:^|\s)@([a-zA-Z0-9äöüÄÖÜß._-]{0,24})$/);
+    return match ? match[1].toLowerCase() : null;
+  }, [draft]);
+
+  const mentionSuggestions = useMemo(() => {
+    if (mentionQuery === null) return [];
+    const list: Array<{ handle: string; label: string }> = [
+      { handle: 'alle', label: 'Alle im Kanal' },
+      ...directoryUsers.map((u) => ({
+        handle: u.displayName.replace(/\s+/g, '') || u.username,
+        label: `${u.displayName} (@${u.username})`,
+      })),
+    ];
+    return list
+      .filter(
+        (item) =>
+          !mentionQuery ||
+          item.handle.toLowerCase().includes(mentionQuery) ||
+          item.label.toLowerCase().includes(mentionQuery)
+      )
+      .slice(0, 6);
+  }, [directoryUsers, mentionQuery]);
+
+  const applyMention = (handle: string) => {
+    setDraft((prev) => prev.replace(/(^|\s)@[a-zA-Z0-9äöüÄÖÜß._-]{0,24}$/, `$1@${handle} `));
+    inputRef.current?.focus();
+  };
+
+  // Gefilterte Kanäle & Benutzer fuer die linke Discord-Leiste
+  const sq = sidebarSearch.trim().toLowerCase();
+  const publicChannels = channels.filter(
+    (c) => !c.isDirect && (!sq || c.displayName.toLowerCase().includes(sq))
+  );
+  const directChannels = channels.filter(
+    (c) =>
+      c.isDirect &&
+      (!sq ||
+        c.displayName.toLowerCase().includes(sq) ||
+        (c.peerUsername || '').toLowerCase().includes(sq))
+  );
+  const filteredMembers = useMemo(() => {
+    const sorted = [...directoryUsers].sort((a, b) => {
+      const oa = isUserOnline(a.lastSeenAt, a.status, a.isLoggedIn) ? 0 : 1;
+      const ob = isUserOnline(b.lastSeenAt, b.status, b.isLoggedIn) ? 0 : 1;
+      if (oa !== ob) return oa - ob;
+      return a.displayName.localeCompare(b.displayName, 'de');
+    });
+    if (!sq) return sorted;
+    return sorted.filter(
+      (u) =>
+        u.displayName.toLowerCase().includes(sq) || u.username.toLowerCase().includes(sq)
+    );
+  }, [directoryUsers, sq]);
+
+  const onlineMembersCount = directoryUsers.filter((u) =>
+    isUserOnline(u.lastSeenAt, u.status, u.isLoggedIn)
+  ).length;
+
+  // In-Chat Suche
+  const visibleMessages = useMemo(() => {
+    const q = chatSearchQuery.trim().toLowerCase();
+    if (!q) return messages;
+    return messages.filter(
+      (m) =>
+        (m.content || '').toLowerCase().includes(q) ||
+        (m.senderDisplayName || '').toLowerCase().includes(q) ||
+        (m.attachedNodeName || '').toLowerCase().includes(q) ||
+        (m.gifTitle || '').toLowerCase().includes(q)
+    );
+  }, [chatSearchQuery, messages]);
 
   const canDeleteActiveChannel =
     activeChannel &&
@@ -321,213 +487,402 @@ export function ChatModule({ user }: ChatModuleProps) {
       activeChannel.createdBy === user._id ||
       activeChannel.isDirect);
 
-  return (
-    <div className="w-full flex-1 min-h-0 rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] shadow-sm overflow-hidden flex">
-      {/* LINKE SPALTE: Kanaele & Direktnachrichten */}
-      <aside
-        className={`w-full md:w-72 lg:w-80 shrink-0 border-r border-[#BDBDBD] dark:border-[#464646] flex flex-col bg-[#E2E2E2] dark:bg-[#2A2A2A] ${
-          mobileShowChat ? 'hidden md:flex' : 'flex'
-        }`}
-      >
-        <div className="p-4 border-b border-[#BDBDBD] dark:border-[#464646] flex items-center justify-between">
-          <div className="flex items-center gap-2 font-bold text-[#1E1E1E] dark:text-[#F2F2F2]">
-            <MessageSquare className="h-5 w-5 text-brand-600" />
-            <span>Team-Chat</span>
-          </div>
-          <div className="flex items-center gap-1">
+  // Wiederverwendbarer Inhalt der linken Discord-Leiste (Desktop fix + Mobile Slide-Over Drawer)
+  const renderSidebarContent = () => (
+    <div className="h-full flex flex-col bg-[#E2E2E2] dark:bg-[#23262C]">
+      {/* Sidebar Kopfzeile */}
+      <div className="px-3.5 py-3 border-b border-[#BDBDBD] dark:border-[#353942] flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2 font-extrabold text-sm text-[#1E1E1E] dark:text-white">
+          <MessageSquare className="h-4 w-4 text-[#1473e6]" />
+          <span>Kanäle &amp; Team</span>
+        </div>
+        <div className="flex items-center gap-1">
+          {canCreateChannels && (
+            <button
+              type="button"
+              onClick={() => {
+                setDrawerOpen(false);
+                setNewModalMode('channel');
+              }}
+              className="p-1.5 rounded-lg hover:bg-black/10 dark:hover:bg-white/10"
+              title="Neuen Kanal erstellen"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(false)}
+            className="md:hidden p-1.5 rounded-lg bg-black/10 dark:bg-white/10"
+            aria-label="Leiste schliessen"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Schnellsuche in der linken Leiste */}
+      <div className="p-2.5 border-b border-[#CCCCCC] dark:border-[#32363F] shrink-0">
+        <div className="relative">
+          <Search className="h-3.5 w-3.5 text-[#666666] dark:text-[#9CA3AF] absolute left-2.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={sidebarSearch}
+            onChange={(e) => setSidebarSearch(e.target.value)}
+            placeholder="Kanal oder Person suchen..."
+            className="w-full rounded-xl border border-[#BDBDBD] dark:border-[#424854] bg-white dark:bg-[#1B1E23] pl-8 pr-7 py-1.5 text-xs outline-none focus:border-[#1473e6]"
+          />
+          {sidebarSearch && (
+            <button
+              type="button"
+              onClick={() => setSidebarSearch('')}
+              className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-y-auto p-2.5 space-y-5">
+        {/* 1. TEAM-KANAELE */}
+        <div>
+          <div className="flex items-center justify-between px-2 mb-1.5">
+            <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#5A5A5A] dark:text-[#949BA4]">
+              Team-Kanäle ({publicChannels.length})
+            </span>
             {canCreateChannels && (
               <button
-                onClick={() => setNewModalMode('channel')}
-                className="p-1.5 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 text-[#4A4A4A] dark:text-[#CCCCCC]"
-                title="Neuen Team-Kanal anlegen"
+                type="button"
+                onClick={() => {
+                  setDrawerOpen(false);
+                  setNewModalMode('channel');
+                }}
+                className="text-[11px] font-bold text-[#1473e6] dark:text-[#60A5FA] hover:underline"
               >
-                <Plus className="h-4 w-4" />
+                + Neu
               </button>
             )}
+          </div>
+
+          {loadingChannels ? (
+            <div className="px-2 py-2 text-xs opacity-70">Lade Kanäle...</div>
+          ) : (
+            <div className="space-y-0.5">
+              {publicChannels.map((ch) => {
+                const active = ch._id === activeChannelId;
+                return (
+                  <button
+                    key={ch._id}
+                    type="button"
+                    onClick={() => {
+                      setActiveChannelId(ch._id);
+                      setDrawerOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-xl text-left transition min-h-[44px] ${
+                      active
+                        ? 'bg-[#1473e6] text-white shadow-sm'
+                        : 'text-[#242424] dark:text-[#DBDEE1] hover:bg-black/5 dark:hover:bg-white/10'
+                    }`}
+                  >
+                    <Hash className={`h-4 w-4 shrink-0 ${active ? 'text-white' : 'opacity-65'}`} />
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-sm truncate">{ch.displayName}</div>
+                      {ch.lastMessage && (
+                        <div className={`text-[11px] truncate ${active ? 'text-white/80' : 'opacity-65'}`}>
+                          {ch.lastMessage}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* 2. AKTIVE DIREKTNACHRICHTEN */}
+        <div>
+          <div className="flex items-center justify-between px-2 mb-1.5">
+            <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#5A5A5A] dark:text-[#949BA4]">
+              Direktnachrichten ({directChannels.length})
+            </span>
             <button
-              onClick={() => setNewModalMode('direct')}
-              className="p-1.5 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 text-[#4A4A4A] dark:text-[#CCCCCC]"
-              title="Direktnachricht starten"
+              type="button"
+              onClick={() => {
+                setDrawerOpen(false);
+                setNewModalMode('direct');
+              }}
+              className="text-[11px] font-bold text-[#1473e6] dark:text-[#60A5FA] hover:underline"
             >
-              <Users className="h-4 w-4" />
+              + Chat
             </button>
           </div>
-        </div>
 
-        <div className="flex-1 overflow-y-auto p-3 space-y-5">
-          <div>
-            <div className="flex items-center justify-between px-2 mb-1.5">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#666666] dark:text-[#969696]">
-                Team-Kanaele
-              </span>
-              {canCreateChannels && (
-                <button
-                  onClick={() => setNewModalMode('channel')}
-                  className="text-[11px] text-brand-600 hover:underline font-medium"
-                >
-                  + Neu
-                </button>
-              )}
+          {directChannels.length === 0 ? (
+            <div className="px-2 py-1 text-xs opacity-65">
+              Tippe unten auf ein Mitglied, um direkt zu schreiben.
             </div>
-
-            {loadingChannels ? (
-              <div className="px-2 py-3 text-xs text-[#666666] dark:text-[#969696]">Lade Kanaele...</div>
-            ) : (
-              <div className="space-y-1">
-                {publicChannels.map((ch) => {
-                  const active = ch._id === activeChannelId;
-                  return (
-                    <button
-                      key={ch._id}
-                      onClick={() => {
-                        setActiveChannelId(ch._id);
-                        setMobileShowChat(true);
-                      }}
-                      className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left transition ${
-                        active
-                          ? 'bg-brand-600 text-white shadow-sm'
-                          : 'hover:bg-[#D2D2D2] dark:hover:bg-[#3A3A3A] text-[#2E2E2E] dark:text-[#E0E0E0]'
-                      }`}
-                    >
-                      <Hash className={`h-4 w-4 shrink-0 ${active ? 'text-white/90' : 'text-brand-600'}`} />
-                      <div className="min-w-0 flex-1">
-                        <div className="text-sm font-semibold truncate">{ch.displayName}</div>
-                        {ch.lastMessage && (
-                          <div className={`text-[11px] truncate ${active ? 'text-white/75' : 'text-[#666666] dark:text-[#969696]'}`}>
-                            {ch.lastMessage}
-                          </div>
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between px-2 mb-1.5">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#666666] dark:text-[#969696]">
-                Direktnachrichten
-              </span>
-              <button
-                onClick={() => setNewModalMode('direct')}
-                className="text-[11px] text-brand-600 hover:underline font-medium"
-              >
-                + Chat
-              </button>
-            </div>
-
-            {directChannels.length === 0 ? (
-              <p className="px-2 text-xs text-[#666666] dark:text-[#969696]">
-                Noch keine 1:1-Chats gestartet.
-              </p>
-            ) : (
-              <div className="space-y-1">
-                {directChannels.map((ch) => {
-                  const active = ch._id === activeChannelId;
-                  return (
-                    <button
-                      key={ch._id}
-                      onClick={() => {
-                        setActiveChannelId(ch._id);
-                        setMobileShowChat(true);
-                      }}
-                      className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left transition ${
-                        active
-                          ? 'bg-brand-600 text-white shadow-sm'
-                          : 'hover:bg-[#D2D2D2] dark:hover:bg-[#3A3A3A] text-[#2E2E2E] dark:text-[#E0E0E0]'
-                      }`}
-                    >
-                      <div className="relative shrink-0">
-                        {ch.peerAvatarUrl ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img src={ch.peerAvatarUrl} alt={ch.displayName} className="h-8 w-8 rounded-full object-cover" />
-                        ) : (
-                          <div
-                            className={`h-8 w-8 rounded-full text-xs font-bold flex items-center justify-center ${
-                              active ? 'bg-white/20 text-white' : 'bg-brand-100 dark:bg-brand-900/40 text-brand-700 dark:text-brand-300'
-                            }`}
-                          >
-                            {getInitials(ch.displayName)}
-                          </div>
-                        )}
-                        <span
-                          className={`h-2.5 w-2.5 rounded-full absolute -bottom-0.5 -right-0.5 ring-2 ${
-                            active ? 'ring-brand-600' : 'ring-slate-50 dark:ring-slate-900'
-                          } ${isUserOnline(ch.peerLastSeenAt, ch.peerStatus, ch.peerIsLoggedIn) ? (STATUS_DOT[ch.peerStatus || 'online'] || 'bg-emerald-500') : 'bg-neutral-500'}`}
+          ) : (
+            <div className="space-y-0.5">
+              {directChannels.map((ch) => {
+                const active = ch._id === activeChannelId;
+                const peerOnline = isUserOnline(
+                  ch.peerLastSeenAt,
+                  ch.peerStatus || 'online',
+                  Boolean(ch.peerIsLoggedIn)
+                );
+                return (
+                  <button
+                    key={ch._id}
+                    type="button"
+                    onClick={() => {
+                      setActiveChannelId(ch._id);
+                      setDrawerOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition min-h-[46px] ${
+                      active
+                        ? 'bg-[#1473e6] text-white shadow-sm'
+                        : 'text-[#242424] dark:text-[#DBDEE1] hover:bg-black/5 dark:hover:bg-white/10'
+                    }`}
+                  >
+                    <div className="relative shrink-0">
+                      {ch.peerAvatarUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={ch.peerAvatarUrl}
+                          alt={ch.displayName}
+                          className="h-9 w-9 rounded-full object-cover"
                         />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-sm font-semibold truncate">{ch.displayName}</div>
-                        <div className={`text-[11px] truncate ${active ? 'text-white/75' : 'text-[#666666] dark:text-[#969696]'}`}>
-                          {ch.lastMessage || ch.peerStatusMessage || `@${ch.peerUsername}`}
+                      ) : (
+                        <div className="h-9 w-9 rounded-full bg-[#2E3238] text-white text-xs font-bold flex items-center justify-center">
+                          {getInitials(ch.displayName)}
                         </div>
+                      )}
+                      <span
+                        className={`h-3 w-3 rounded-full absolute -bottom-0.5 -right-0.5 ring-2 ${
+                          active ? 'ring-[#1473e6]' : 'ring-[#E2E2E2] dark:ring-[#23262C]'
+                        } ${
+                          peerOnline ? STATUS_DOT[ch.peerStatus || 'online'] || 'bg-emerald-500' : 'bg-neutral-500'
+                        }`}
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-sm truncate">{ch.displayName}</div>
+                      <div className={`text-[11px] truncate ${active ? 'text-white/80' : 'opacity-65'}`}>
+                        {ch.lastMessage || `@${ch.peerUsername}`}
                       </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* 3. ALLE MITGLIEDER (1-KLICK DIREKT SCHREIBEN WIE IN DISCORD) */}
+        <div>
+          <div className="flex items-center justify-between px-2 mb-1.5">
+            <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#5A5A5A] dark:text-[#949BA4] flex items-center gap-1.5">
+              <Users className="h-3 w-3" />
+              Mitglieder — {onlineMembersCount} online
+            </span>
+          </div>
+          <div className="space-y-0.5">
+            {filteredMembers.map((member) => {
+              const online = isUserOnline(member.lastSeenAt, member.status, member.isLoggedIn);
+              const busy = startingDmUserId === member._id;
+              return (
+                <button
+                  key={member._id}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleQuickStartDm(member)}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left hover:bg-black/5 dark:hover:bg-white/10 transition min-h-[44px]"
+                  title={`Direktnachricht mit ${member.displayName} oeffnen`}
+                >
+                  <div className="relative shrink-0">
+                    {member.avatarUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={member.avatarUrl}
+                        alt={member.displayName}
+                        className="h-8 w-8 rounded-full object-cover"
+                      />
+                    ) : (
+                      <div className="h-8 w-8 rounded-full bg-[#363B44] text-white text-[11px] font-bold flex items-center justify-center">
+                        {getInitials(member.displayName)}
+                      </div>
+                    )}
+                    <span
+                      className={`h-2.5 w-2.5 rounded-full absolute -bottom-0.5 -right-0.5 ring-2 ring-[#E2E2E2] dark:ring-[#23262C] ${
+                        online ? STATUS_DOT[member.status] || 'bg-emerald-500' : 'bg-neutral-500'
+                      }`}
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-bold truncate text-[#1E1E1E] dark:text-[#ECEFF4]">
+                      {member.displayName}
+                    </div>
+                    <div className="text-[10.5px] opacity-65 truncate">
+                      {busy
+                        ? 'Oeffne Chat...'
+                        : online
+                        ? member.statusMessage || 'Online'
+                        : `@${member.username}`}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="w-full flex-1 min-h-0 rounded-2xl bg-[#EDEDED] dark:bg-[#2B2E35] border border-[#B8B8B8] dark:border-[#3F444E] shadow-sm overflow-hidden flex relative">
+      {/* DESKTOP LINKE DISCORD-LEISTE (>= md immer sichtbar) */}
+      <aside className="hidden md:flex w-72 lg:w-76 shrink-0 border-r border-[#BDBDBD] dark:border-[#3A3F48] flex-col">
+        {renderSidebarContent()}
       </aside>
 
-      {/* RECHTE SPALTE: Aktiver Chatverlauf */}
-      <section className={`flex-1 min-w-0 flex flex-col relative ${mobileShowChat ? 'flex' : 'hidden md:flex'}`}>
+      {/* HANDY LINKER SLIDE-OVER DRAWER (< md, aufziehbar per Menue-Button links oben!) */}
+      {drawerOpen && (
+        <div
+          data-no-page-swipe="true"
+          className="md:hidden fixed inset-0 z-50 flex"
+        >
+          <div className="w-[82vw] max-w-[320px] h-full shadow-2xl border-r border-[#3F444E] overflow-hidden pt-safe pb-safe bg-[#E2E2E2] dark:bg-[#23262C]">
+            {renderSidebarContent()}
+          </div>
+          <div
+            className="flex-1 bg-black/60 backdrop-blur-[1px]"
+            onClick={() => setDrawerOpen(false)}
+          />
+        </div>
+      )}
+
+      {/* RECHTE HAUPTSPALTE: DISCORD-STYLE CHATVERLAUF */}
+      <section className="flex-1 min-w-0 flex flex-col relative bg-[#F5F6F8] dark:bg-[#2B2E35]">
         {!activeChannel ? (
-          <div className="flex-1 flex items-center justify-center text-sm text-[#666666] dark:text-[#969696] p-6">
-            Waehle links einen Kanal oder starte eine Direktnachricht.
+          <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center text-sm text-[#666666] dark:text-[#9CA3AF]">
+            <MessageSquare className="h-10 w-10 opacity-40" />
+            <p>Wähle einen Kanal oder ein Mitglied zum Schreiben aus.</p>
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              className="md:hidden rounded-xl bg-[#1473e6] text-white px-4 py-2.5 text-sm font-extrabold"
+            >
+              Kanäle &amp; Team öffnen
+            </button>
           </div>
         ) : (
           <>
-            {/* Chat-Header mit Angepinnten Nachrichten */}
-            <div className="px-4 sm:px-6 py-3 border-b border-[#BDBDBD] dark:border-[#464646] flex items-center justify-between gap-3 relative">
-              <div className="flex items-center gap-3 min-w-0">
+            {/* DISCORD CHAT-HEADER */}
+            <div className="px-2.5 sm:px-4 py-2.5 border-b border-[#C4C4C4] dark:border-[#383C45] bg-[#E8E9EC] dark:bg-[#24272D] flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                {/* Handy: Linke Kanal-/Benutzerleiste oeffnen */}
                 <button
-                  onClick={() => setMobileShowChat(false)}
-                  className="md:hidden p-1.5 rounded-lg hover:bg-[#DCDCDC] dark:hover:bg-[#3D3D3D]"
+                  type="button"
+                  onClick={() => setDrawerOpen(true)}
+                  className="md:hidden relative inline-flex items-center justify-center h-10 w-10 rounded-xl bg-black/5 dark:bg-white/10 active:bg-black/15 shrink-0"
+                  aria-label="Kanaele und Benutzer oeffnen"
+                  title="Kanäle & Benutzer"
                 >
-                  <ArrowLeft className="h-4 w-4" />
+                  <Menu className="h-5 w-5" />
+                  {channels.length > 1 && (
+                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#1473e6] text-white text-[10px] font-extrabold flex items-center justify-center">
+                      {channels.length}
+                    </span>
+                  )}
                 </button>
-                {activeChannel.isDirect ? (
-                  <div className="h-9 w-9 rounded-full bg-brand-100 dark:bg-brand-900/40 text-brand-700 dark:text-brand-300 text-xs font-bold flex items-center justify-center shrink-0">
-                    {getInitials(activeChannel.displayName)}
+
+                <button
+                  type="button"
+                  onClick={() => setDrawerOpen(true)}
+                  className="flex items-center gap-2.5 min-w-0 text-left md:cursor-default"
+                >
+                  {activeChannel.isDirect ? (
+                    <div className="relative shrink-0">
+                      {activeChannel.peerAvatarUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={activeChannel.peerAvatarUrl}
+                          alt={activeChannel.displayName}
+                          className="h-9 w-9 rounded-full object-cover"
+                        />
+                      ) : (
+                        <div className="h-9 w-9 rounded-full bg-[#1473e6] text-white text-xs font-extrabold flex items-center justify-center">
+                          {getInitials(activeChannel.displayName)}
+                        </div>
+                      )}
+                      <span
+                        className={`h-2.5 w-2.5 rounded-full absolute -bottom-0.5 -right-0.5 ring-2 ring-[#E8E9EC] dark:ring-[#24272D] ${
+                          isUserOnline(
+                            activeChannel.peerLastSeenAt,
+                            activeChannel.peerStatus || 'online',
+                            Boolean(activeChannel.peerIsLoggedIn)
+                          )
+                            ? STATUS_DOT[activeChannel.peerStatus || 'online'] || 'bg-emerald-500'
+                            : 'bg-neutral-500'
+                        }`}
+                      />
+                    </div>
+                  ) : (
+                    <div className="h-9 w-9 rounded-xl bg-[#1473e6]/15 text-[#1473e6] dark:text-[#60A5FA] flex items-center justify-center shrink-0">
+                      <Hash className="h-5 w-5" />
+                    </div>
+                  )}
+
+                  <div className="min-w-0">
+                    <h2 className="font-extrabold text-sm sm:text-base text-[#141414] dark:text-white truncate leading-tight">
+                      {activeChannel.isDirect ? activeChannel.displayName : `#${activeChannel.displayName}`}
+                    </h2>
+                    <p className="text-[11px] text-[#555555] dark:text-[#9CA3AF] truncate leading-tight">
+                      {activeChannel.isDirect
+                        ? activeChannel.peerStatusMessage || `@${activeChannel.peerUsername}`
+                        : activeChannel.description || 'Öffentlicher Team-Kanal'}
+                    </p>
                   </div>
-                ) : (
-                  <div className="h-9 w-9 rounded-xl bg-brand-50 dark:bg-brand-900/30 text-brand-600 flex items-center justify-center shrink-0">
-                    <Hash className="h-5 w-5" />
-                  </div>
-                )}
-                <div className="min-w-0">
-                  <h2 className="font-bold text-[#1E1E1E] dark:text-[#F2F2F2] truncate">
-                    {activeChannel.isDirect ? activeChannel.displayName : `#${activeChannel.displayName}`}
-                  </h2>
-                  <p className="text-xs text-[#5A5A5A] dark:text-[#A3A3A3] truncate">
-                    {activeChannel.isDirect
-                      ? activeChannel.peerStatusMessage || `@${activeChannel.peerUsername}`
-                      : activeChannel.description || 'Oeffentlicher Team-Kanal'}
-                  </p>
-                </div>
+                </button>
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
-                {/* Angepinnte Nachrichten Button (wie Discord) */}
+              {/* Rechte Aktionen: Suche, Angepinnt, Aktualisieren, Loeschen */}
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChatSearchOpen((v) => !v);
+                    if (chatSearchOpen) setChatSearchQuery('');
+                  }}
+                  className={`p-2 rounded-xl transition ${
+                    chatSearchOpen || chatSearchQuery
+                      ? 'bg-[#1473e6] text-white'
+                      : 'text-[#444444] dark:text-[#B5BAC1] hover:bg-black/10 dark:hover:bg-white/10'
+                  }`}
+                  title="Im Chat suchen"
+                  aria-label="Im Chat suchen"
+                >
+                  <Search className="h-4 w-4" />
+                </button>
+
                 <div className="relative">
                   <button
                     type="button"
                     onClick={() => setPinsOpen((v) => !v)}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                    className={`relative p-2 rounded-xl transition ${
                       pinsOpen || pinnedMessages.length > 0
-                        ? 'border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                        : 'border-transparent text-[#666666] dark:text-[#969696] hover:bg-[#DCDCDC] dark:hover:bg-[#3D3D3D]'
+                        ? 'text-amber-600 dark:text-amber-400 bg-amber-500/10'
+                        : 'text-[#444444] dark:text-[#B5BAC1] hover:bg-black/10 dark:hover:bg-white/10'
                     }`}
-                    title="Angepinnte Nachrichten anzeigen"
+                    title="Angepinnte Nachrichten"
+                    aria-label="Angepinnte Nachrichten"
                   >
-                    <Pin className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Angepinnt</span>
+                    <Pin className="h-4 w-4" />
                     {pinnedMessages.length > 0 && (
-                      <span className="px-1.5 py-0.2 rounded-full bg-amber-500 text-white text-[10px] font-bold">
+                      <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-white text-[9.5px] font-extrabold flex items-center justify-center">
                         {pinnedMessages.length}
                       </span>
                     )}
@@ -536,48 +891,48 @@ export function ChatModule({ user }: ChatModuleProps) {
                   {pinsOpen && (
                     <>
                       <div className="fixed inset-0 z-40" onClick={() => setPinsOpen(false)} />
-                      <div className="absolute right-0 mt-2 w-80 sm:w-96 max-h-[65vh] rounded-xl bg-[#EDEDED] dark:bg-[#2B2B2B] border border-[#A8A8A8] dark:border-[#4A4A4A] shadow-2xl overflow-hidden flex flex-col z-50">
-                        <div className="px-4 py-3 bg-[#DFDFDF] dark:bg-[#222222] border-b border-[#BDBDBD] dark:border-[#424242] flex items-center justify-between">
-                          <span className="text-xs font-bold flex items-center gap-1.5">
+                      <div className="absolute right-0 mt-2 w-[88vw] max-w-sm max-h-[65vh] rounded-2xl bg-[#EDEDED] dark:bg-[#23262C] border border-[#A8A8A8] dark:border-[#444A54] shadow-2xl overflow-hidden flex flex-col z-50">
+                        <div className="px-4 py-3 bg-[#DFDFDF] dark:bg-[#1B1E23] border-b border-[#BDBDBD] dark:border-[#363B44] flex items-center justify-between">
+                          <span className="text-xs font-extrabold flex items-center gap-1.5">
                             <Pin className="h-3.5 w-3.5 text-amber-500" />
                             Angepinnte Nachrichten ({pinnedMessages.length})
                           </span>
-                          <button onClick={() => setPinsOpen(false)} className="p-1 rounded hover:bg-[#CCCCCC] dark:hover:bg-[#3A3A3A]">
-                            <X className="h-3.5 w-3.5" />
+                          <button onClick={() => setPinsOpen(false)} className="p-1 rounded-lg hover:bg-black/10">
+                            <X className="h-4 w-4" />
                           </button>
                         </div>
-                        <div className="overflow-y-auto divide-y divide-[#D4D4D4] dark:divide-[#3E3E3E] p-2 space-y-1">
+                        <div className="overflow-y-auto divide-y divide-[#D4D4D4] dark:divide-[#353942] p-2 space-y-1">
                           {pinnedMessages.length === 0 ? (
-                            <p className="p-4 text-center text-xs text-[#666666] dark:text-[#9A9A9A]">
-                              Noch keine Nachrichten in diesem Kanal angepinnt. Fahre ueber eine Nachricht und klicke auf das Pin-Symbol.
+                            <p className="p-4 text-center text-xs opacity-70">
+                              Noch keine Nachrichten angepinnt. Tippe auf eine Nachricht, um sie anzupinnen.
                             </p>
                           ) : (
                             pinnedMessages.map((pm) => (
-                              <div key={pm._id} className="p-2.5 rounded-lg bg-[#F5F5F5] dark:bg-[#343434] space-y-1.5 text-xs">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="font-bold truncate">{pm.senderDisplayName}</span>
-                                  <span className="text-[10px] text-[#666666] dark:text-[#9A9A9A] shrink-0">
-                                    {new Date(pm.createdAt).toLocaleDateString('de-DE')}
-                                  </span>
+                              <div key={pm._id} className="p-2.5 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 space-y-1">
+                                <div className="flex items-center justify-between gap-2 text-[11px]">
+                                  <span className="font-bold">{pm.senderDisplayName}</span>
+                                  <span className="opacity-65">{formatDiscordTimestamp(pm.createdAt)}</span>
                                 </div>
-                                {pm.content && <p className="line-clamp-3 text-[#333333] dark:text-[#DCDCDC]">{pm.content}</p>}
-                                {pm.attachedNodeName && (
-                                  <div className="text-[11px] font-medium text-[#1473e6] truncate">📎 {pm.attachedNodeName}</div>
-                                )}
-                                <div className="flex items-center justify-between pt-1">
+                                <p className="text-xs line-clamp-2 opacity-90">
+                                  {pm.content || (pm.gifUrl ? '🎞️ GIF' : `📎 ${pm.attachedNodeName}`)}
+                                </p>
+                                <div className="flex items-center gap-2 pt-1">
                                   <button
                                     type="button"
-                                    onClick={() => jumpToMessage(pm._id)}
-                                    className="text-[11px] font-semibold text-[#1473e6] hover:underline"
+                                    onClick={() => {
+                                      setPinsOpen(false);
+                                      jumpToMessage(pm._id);
+                                    }}
+                                    className="text-[11px] font-bold text-[#1473e6] dark:text-[#60A5FA] hover:underline"
                                   >
                                     Zur Nachricht springen
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => void handleTogglePin(pm._id)}
-                                    className="text-[11px] text-rose-500 hover:underline inline-flex items-center gap-1"
+                                    className="text-[11px] font-semibold text-rose-500 hover:underline ml-auto"
                                   >
-                                    <PinOff className="h-3 w-3" /> Entpinnen
+                                    Lösen
                                   </button>
                                 </div>
                               </div>
@@ -590,17 +945,20 @@ export function ChatModule({ user }: ChatModuleProps) {
                 </div>
 
                 <button
+                  type="button"
                   onClick={() => void loadMessages(activeChannel._id, false)}
-                  className="p-2 rounded-lg text-[#666666] dark:text-[#969696] hover:bg-[#DCDCDC] dark:hover:bg-[#3D3D3D]"
-                  title="Nachrichten aktualisieren"
+                  className="hidden sm:inline-flex p-2 rounded-xl text-[#444444] dark:text-[#B5BAC1] hover:bg-black/10 dark:hover:bg-white/10"
+                  title="Aktualisieren"
                 >
                   <RefreshCw className={`h-4 w-4 ${loadingMessages ? 'animate-spin' : ''}`} />
                 </button>
+
                 {canDeleteActiveChannel && (
                   <button
+                    type="button"
                     onClick={() => void handleDeleteChannel(activeChannel)}
-                    className="p-2 rounded-lg text-[#666666] dark:text-[#969696] hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-600"
-                    title="Kanal loeschen"
+                    className="p-2 rounded-xl text-rose-500 hover:bg-rose-500/15"
+                    title="Kanal oder Chat loeschen"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
@@ -608,235 +966,387 @@ export function ChatModule({ user }: ChatModuleProps) {
               </div>
             </div>
 
-            {error && (
-              <div className="mx-5 mt-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs px-3.5 py-2.5 flex items-center justify-between">
-                <span>{error}</span>
-                <button onClick={() => setError(null)}><X className="h-3.5 w-3.5" /></button>
+            {/* IN-CHAT SUCHLEISTE (wie bei Discord) */}
+            {chatSearchOpen && (
+              <div className="px-3 py-2 bg-[#E2E4E8] dark:bg-[#1F2227] border-b border-[#C4C4C4] dark:border-[#353942] flex items-center gap-2 shrink-0">
+                <Search className="h-4 w-4 text-[#1473e6] shrink-0" />
+                <input
+                  type="text"
+                  autoFocus
+                  value={chatSearchQuery}
+                  onChange={(e) => setChatSearchQuery(e.target.value)}
+                  placeholder="Nachrichten in diesem Chat durchsuchen..."
+                  className="flex-1 bg-transparent text-xs sm:text-sm outline-none"
+                />
+                {chatSearchQuery && (
+                  <span className="text-[11px] font-bold opacity-75 shrink-0">
+                    {visibleMessages.length} Treffer
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChatSearchOpen(false);
+                    setChatSearchQuery('');
+                  }}
+                  className="p-1 rounded-lg hover:bg-black/10 dark:hover:bg-white/10"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
             )}
 
-            {/* Nachrichtenliste */}
-            <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
-              {loadingMessages && messages.length === 0 ? (
-                <div className="text-center text-xs text-[#666666] dark:text-[#969696] py-10">Lade Verlauf...</div>
-              ) : messages.length === 0 ? (
-                <div className="text-center py-12">
-                  <MessageSquare className="h-10 w-10 text-slate-300 dark:text-slate-700 mx-auto mb-2" />
-                  <p className="text-sm font-medium text-[#5A5A5A] dark:text-[#A3A3A3]">
-                    Noch keine Nachrichten in diesem Kanal.
-                  </p>
-                  <p className="text-xs text-[#666666] dark:text-[#969696] mt-0.5">
-                    Schreibe die erste Nachricht, teile Bilder/Dokumente mit Vorschau oder reagiere mit Emojis!
+            {error && (
+              <div className="mx-3 mt-2 rounded-xl bg-rose-500/15 border border-rose-500/50 px-3 py-2 text-xs text-rose-700 dark:text-rose-200 flex items-center justify-between gap-2 shrink-0">
+                <span className="font-semibold">{error}</span>
+                <button type="button" onClick={() => setError(null)}>
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* DISCORD NACHRICHTEN-FEED (linksbuendig, volle Breite, Gruppierung & Reply-Linie!) */}
+            <div className="flex-1 overflow-y-auto px-2.5 sm:px-5 py-3 space-y-0.5">
+              {loadingMessages && visibleMessages.length === 0 ? (
+                <div className="py-12 text-center text-xs opacity-65">Lade Nachrichten...</div>
+              ) : visibleMessages.length === 0 ? (
+                <div className="py-14 text-center space-y-2">
+                  <div className="h-14 w-14 mx-auto rounded-2xl bg-[#1473e6]/15 text-[#1473e6] flex items-center justify-center">
+                    {activeChannel.isDirect ? <MessageSquare className="h-7 w-7" /> : <Hash className="h-7 w-7" />}
+                  </div>
+                  <div className="text-base font-extrabold">
+                    {chatSearchQuery
+                      ? `Keine Treffer für „${chatSearchQuery}“`
+                      : activeChannel.isDirect
+                      ? `Direktnachricht mit ${activeChannel.displayName}`
+                      : `Willkommen in #${activeChannel.displayName}!`}
+                  </div>
+                  <p className="text-xs opacity-70 max-w-xs mx-auto">
+                    Schreibe die erste Nachricht, schicke ein Foto vom Stall oder tippe unten auf GIF!
                   </p>
                 </div>
               ) : (
-                messages.map((msg, idx) => {
+                visibleMessages.map((msg, index) => {
+                  const prevMsg = index > 0 ? visibleMessages[index - 1] : null;
+                  const msgDayKey = new Date(msg.createdAt).toDateString();
+                  const prevDayKey = prevMsg ? new Date(prevMsg.createdAt).toDateString() : null;
+                  const showDateDivider = msgDayKey !== prevDayKey;
+
+                  // Discord-Gruppierung: Gleicher Absender innerhalb 5 Min ohne Zitat-Antwort -> kompakt!
+                  const timeDiffMs = prevMsg
+                    ? new Date(msg.createdAt).getTime() - new Date(prevMsg.createdAt).getTime()
+                    : Infinity;
+                  const isCompactGroup =
+                    !showDateDivider &&
+                    !msg.replyTo &&
+                    Boolean(prevMsg) &&
+                    prevMsg?.senderId === msg.senderId &&
+                    timeDiffMs < 5 * 60 * 1000;
+
                   const isMine = msg.senderId === user._id;
                   const canDelete = isMine || user.role === 'admin';
                   const isHighlighted = highlightedMsgId === msg._id;
-                  const msgDate = new Date(msg.createdAt).toLocaleDateString('de-DE', {
-                    weekday: 'short',
-                    day: '2-digit',
-                    month: '2-digit',
-                    year: 'numeric',
-                  });
-                  const prevDate =
-                    idx > 0
-                      ? new Date(messages[idx - 1].createdAt).toLocaleDateString('de-DE', {
-                          weekday: 'short',
-                          day: '2-digit',
-                          month: '2-digit',
-                          year: 'numeric',
-                        })
+                  const roleTag = getRoleTagMeta(msg.senderRole, msg.senderIsChild);
+
+                  const attachmentInfo: ChatAttachmentInfo | null =
+                    msg.attachedNodeId && msg.attachedNodeName
+                      ? {
+                          nodeId: msg.attachedNodeId,
+                          name: msg.attachedNodeName,
+                          mimeType: msg.attachedNodeMimeType || 'application/octet-stream',
+                          size: msg.attachedNodeSize || 0,
+                          version: msg.attachedNodeVersion || 1,
+                        }
                       : null;
 
                   return (
                     <React.Fragment key={msg._id}>
-                      {msgDate !== prevDate && (
-                        <div className="flex items-center gap-3 my-2">
-                          <div className="flex-1 h-px bg-[#C4C4C4] dark:bg-[#444444]" />
-                          <span className="text-[11px] font-medium text-[#666666] dark:text-[#969696]">{msgDate}</span>
-                          <div className="flex-1 h-px bg-[#C4C4C4] dark:bg-[#444444]" />
+                      {/* Discord Tages-Trennlinie */}
+                      {showDateDivider && (
+                        <div className="flex items-center gap-3 py-3 select-none">
+                          <div className="flex-1 h-px bg-[#C8CBD0] dark:bg-[#3B3F49]" />
+                          <span className="text-[11px] font-bold text-[#5A5A5A] dark:text-[#949BA4]">
+                            {new Date(msg.createdAt).toLocaleDateString('de-DE', {
+                              day: 'numeric',
+                              month: 'long',
+                              year: 'numeric',
+                            })}
+                          </span>
+                          <div className="flex-1 h-px bg-[#C8CBD0] dark:bg-[#3B3F49]" />
                         </div>
                       )}
 
                       <div
                         id={`chat-msg-${msg._id}`}
-                        className={`group relative flex items-start gap-3 rounded-xl p-1.5 -mx-1.5 transition ${
-                          isMine ? 'flex-row-reverse' : ''
-                        } ${isHighlighted ? 'bg-[#1473e6]/20 ring-2 ring-[#1473e6]' : msg.pinned ? 'bg-amber-500/5 border border-amber-500/20' : ''}`}
+                        onClick={() => {
+                          if (window.innerWidth < 768) {
+                            setMobileActionMsg(msg);
+                          }
+                        }}
+                        className={`group relative rounded-xl px-2 sm:px-3 transition ${
+                          isCompactGroup ? 'py-0.5' : 'pt-2.5 pb-1 mt-1'
+                        } ${
+                          isHighlighted
+                            ? 'bg-amber-400/20 ring-2 ring-amber-400'
+                            : msg.pinned
+                            ? 'bg-amber-500/[0.06] hover:bg-amber-500/[0.11]'
+                            : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.04]'
+                        }`}
                       >
-                        {msg.senderAvatarUrl ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={msg.senderAvatarUrl}
-                            alt={msg.senderDisplayName}
-                            className="h-8 w-8 rounded-full object-cover shrink-0 mt-0.5"
-                          />
-                        ) : (
-                          <div className="h-8 w-8 rounded-full bg-brand-100 dark:bg-brand-900/40 text-brand-700 dark:text-brand-300 text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5">
-                            {getInitials(msg.senderDisplayName || msg.senderUsername)}
-                          </div>
+                        {/* DESKTOP FLOATING DISCORD ACTION BAR (beim Hover) */}
+                        <div className="hidden md:flex items-center gap-0.5 absolute -top-3.5 right-2 rounded-xl bg-[#EDEDED] dark:bg-[#1E2126] border border-[#BDBDBD] dark:border-[#404550] shadow-lg px-1 py-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition z-20">
+                          {QUICK_REACTIONS.slice(0, 4).map((em) => (
+                            <button
+                              key={em}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleToggleReaction(msg._id, em);
+                              }}
+                              className="h-7 w-7 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 text-sm flex items-center justify-center"
+                              title={`Mit ${em} reagieren`}
+                            >
+                              {em}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setReactPickerMsgId(reactPickerMsgId === msg._id ? null : msg._id);
+                            }}
+                            className="h-7 w-7 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 flex items-center justify-center text-[#555555] dark:text-[#B5BAC1]"
+                            title="Mehr Emojis"
+                          >
+                            <Smile className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setReplyTarget(msg);
+                              inputRef.current?.focus();
+                            }}
+                            className="h-7 w-7 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 flex items-center justify-center text-[#555555] dark:text-[#B5BAC1]"
+                            title="Antworten"
+                          >
+                            <Reply className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleTogglePin(msg._id);
+                            }}
+                            className={`h-7 w-7 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 flex items-center justify-center ${
+                              msg.pinned ? 'text-amber-500' : 'text-[#555555] dark:text-[#B5BAC1]'
+                            }`}
+                            title={msg.pinned ? 'Anpinnen aufheben' : 'Anpinnen'}
+                          >
+                            {msg.pinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
+                          </button>
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleDeleteMessage(msg._id);
+                              }}
+                              className="h-7 w-7 rounded-lg hover:bg-rose-500/15 text-rose-500 flex items-center justify-center"
+                              title="Nachricht loeschen"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          )}
+                        </div>
+
+                        {/* DISCORD REPLY-VERBINDUNGSLINIE (┌─ Name Vorschau) */}
+                        {msg.replyTo && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              jumpToMessage(msg.replyTo!.messageId);
+                            }}
+                            className="mb-1 ml-5 flex items-center gap-2 text-left text-xs text-[#5A5A5A] dark:text-[#B5BAC1] hover:text-[#1473e6] dark:hover:text-white max-w-full"
+                          >
+                            <span className="w-5 h-3 border-l-2 border-t-2 border-[#9CA3AF] dark:border-[#5C626E] rounded-tl-md shrink-0 mt-1.5" />
+                            <span className="font-bold text-[#1473e6] dark:text-[#60A5FA] shrink-0">
+                              @{msg.replyTo.senderDisplayName}
+                            </span>
+                            <span className="truncate opacity-85">
+                              {msg.replyTo.contentPreview ||
+                                (msg.replyTo.hasGif
+                                  ? '🎞️ GIF'
+                                  : msg.replyTo.attachedNodeName
+                                  ? `📎 ${msg.replyTo.attachedNodeName}`
+                                  : 'Nachricht')}
+                            </span>
+                          </button>
                         )}
 
-                        <div className={`max-w-[82%] sm:max-w-[74%] space-y-1 ${isMine ? 'items-end flex flex-col' : ''}`}>
-                          {/* Absender + Zeit + Pin-Badge + Discord Hover-Aktionsleiste */}
-                          <div className={`flex items-center gap-2 text-[11px] text-[#666666] dark:text-[#969696] px-1 flex-wrap ${isMine ? 'justify-end' : ''}`}>
-                            <span className="font-semibold text-[#4A4A4A] dark:text-[#CCCCCC]">
-                              {msg.senderDisplayName}
-                            </span>
-                            <span>
+                        <div className="flex items-start gap-3">
+                          {/* Linke Avatar-Spalte (40px, genau wie bei Discord) */}
+                          {isCompactGroup ? (
+                            <div className="w-10 shrink-0 text-[10px] text-right pr-1 pt-1 opacity-0 group-hover:opacity-60 select-none font-mono">
                               {new Date(msg.createdAt).toLocaleTimeString('de-DE', {
                                 hour: '2-digit',
                                 minute: '2-digit',
                               })}
-                            </span>
-                            {msg.pinned && (
-                              <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-600 dark:text-amber-400">
-                                <Pin className="h-2.5 w-2.5" /> Angepinnt
-                              </span>
-                            )}
-
-                            {/* Interaktive Discord-Aktionsleiste */}
-                            <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition inline-flex items-center gap-0.5 rounded-lg bg-[#E0E0E0] dark:bg-[#242424] border border-[#B8B8B8] dark:border-[#464646] px-1 py-0.5 shadow-sm relative">
-                              {QUICK_REACTIONS.map((em) => (
-                                <button
-                                  key={em}
-                                  type="button"
-                                  onClick={() => void handleToggleReaction(msg._id, em)}
-                                  className="h-5 w-5 rounded hover:bg-[#CFCFCF] dark:hover:bg-[#3A3A3A] flex items-center justify-center text-xs"
-                                  title={`Mit ${em} reagieren`}
-                                >
-                                  {em}
-                                </button>
-                              ))}
-                              <button
-                                type="button"
-                                onClick={() => setReactPickerMsgId(reactPickerMsgId === msg._id ? null : msg._id)}
-                                className="p-1 rounded hover:bg-[#CFCFCF] dark:hover:bg-[#3A3A3A] text-[#4A4A4A] dark:text-[#CCCCCC]"
-                                title="Weitere Emoji-Reaktion"
-                              >
-                                <Smile className="h-3 w-3" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setReplyTarget(msg);
-                                  inputRef.current?.focus();
-                                }}
-                                className="p-1 rounded hover:bg-[#CFCFCF] dark:hover:bg-[#3A3A3A] text-[#4A4A4A] dark:text-[#CCCCCC]"
-                                title="Auf diese Nachricht antworten"
-                              >
-                                <Reply className="h-3 w-3" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleTogglePin(msg._id)}
-                                className={`p-1 rounded hover:bg-[#CFCFCF] dark:hover:bg-[#3A3A3A] ${
-                                  msg.pinned ? 'text-amber-500' : 'text-[#4A4A4A] dark:text-[#CCCCCC]'
-                                }`}
-                                title={msg.pinned ? 'Nachricht entpinnen' : 'Nachricht anpinnen'}
-                              >
-                                {msg.pinned ? <PinOff className="h-3 w-3" /> : <Pin className="h-3 w-3" />}
-                              </button>
-                              {canDelete && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDeleteMessage(msg._id)}
-                                  className="p-1 rounded hover:bg-rose-500/20 text-rose-500"
-                                  title="Nachricht loeschen"
-                                >
-                                  <Trash2 className="h-3 w-3" />
-                                </button>
+                            </div>
+                          ) : (
+                            <div className="shrink-0 mt-0.5">
+                              {msg.senderAvatarUrl ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                  src={msg.senderAvatarUrl}
+                                  alt={msg.senderDisplayName}
+                                  className="h-10 w-10 rounded-full object-cover border border-black/15 dark:border-white/10"
+                                />
+                              ) : (
+                                <div className="h-10 w-10 rounded-full bg-[#1473e6] text-white text-xs font-extrabold flex items-center justify-center">
+                                  {getInitials(msg.senderDisplayName)}
+                                </div>
                               )}
                             </div>
-                          </div>
-
-                          {/* Zitat-Block wenn diese Nachricht eine Antwort ist */}
-                          {msg.replyTo && (
-                            <button
-                              type="button"
-                              onClick={() => jumpToMessage(msg.replyTo!.messageId)}
-                              className="flex items-center gap-1.5 rounded-lg bg-[#DFDFDF]/80 dark:bg-[#262626] border-l-2 border-[#1473e6] px-2.5 py-1 text-[11px] text-[#4A4A4A] dark:text-[#BDBDBD] hover:bg-[#D2D2D2] dark:hover:bg-[#2F2F2F] max-w-full text-left"
-                            >
-                              <CornerDownRight className="h-3 w-3 text-[#1473e6] shrink-0" />
-                              <span className="font-bold shrink-0">{msg.replyTo.senderDisplayName}:</span>
-                              <span className="truncate">
-                                {msg.replyTo.contentPreview || (msg.replyTo.attachedNodeName ? `📎 ${msg.replyTo.attachedNodeName}` : 'Nachricht')}
-                              </span>
-                            </button>
                           )}
 
-                          {/* Nachrichten-Blase */}
-                          <div
-                            className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed shadow-sm ${
-                              isMine
-                                ? 'bg-brand-600 text-white rounded-tr-sm'
-                                : 'bg-[#DFDFDF] dark:bg-[#383838] text-[#242424] dark:text-[#ECECEC] rounded-tl-sm'
-                            }`}
-                          >
+                          {/* Rechte Inhalts-Spalte (volle Breite!) */}
+                          <div className="min-w-0 flex-1 space-y-1">
+                            {!isCompactGroup && (
+                              <div className="flex items-center flex-wrap gap-1.5 leading-tight">
+                                <span
+                                  className={`font-extrabold text-[15px] sm:text-sm ${
+                                    isMine
+                                      ? 'text-[#1473e6] dark:text-[#7CC4FA]'
+                                      : 'text-[#141414] dark:text-white'
+                                  }`}
+                                >
+                                  {msg.senderDisplayName}
+                                </span>
+                                {roleTag && (
+                                  <span
+                                    className={`text-[9.5px] font-extrabold px-1.5 py-0.2 rounded border tracking-wide ${roleTag.cls}`}
+                                  >
+                                    {roleTag.label}
+                                  </span>
+                                )}
+                                <span className="text-[11px] text-[#666666] dark:text-[#949BA4] font-medium">
+                                  {formatDiscordTimestamp(msg.createdAt)}
+                                </span>
+                                {msg.pinned && (
+                                  <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-600 dark:text-amber-400">
+                                    <Pin className="h-3 w-3" /> Angepinnt
+                                  </span>
+                                )}
+                              </div>
+                            )}
+
                             {msg.content && (
                               <ChatMessageRichContent content={msg.content} isMine={isMine} />
                             )}
 
-                            {msg.attachedNodeId && msg.attachedNodeName && (
-                              <ChatAttachmentCard
-                                attachment={{
-                                  nodeId: msg.attachedNodeId,
-                                  name: msg.attachedNodeName,
-                                  mimeType: msg.attachedNodeMimeType,
-                                  size: msg.attachedNodeSize,
-                                  version: msg.attachedNodeVersion,
-                                }}
-                                isMine={isMine}
-                                onOpenPreview={(att) => void handleOpenAttachmentPreview(att)}
-                              />
+                            {/* GIF-Anzeige im Discord-Look */}
+                            {msg.gifUrl && (
+                              <div className="pt-1">
+                                <div className="inline-block rounded-2xl overflow-hidden border border-black/15 dark:border-white/10 bg-[#1B1E23] shadow-sm max-w-[300px] sm:max-w-[340px]">
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src={msg.gifUrl}
+                                    alt={msg.gifTitle || 'GIF'}
+                                    loading="lazy"
+                                    className="max-h-60 w-auto max-w-full object-contain block"
+                                  />
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Cloud-Datei / Foto Anhang */}
+                            {attachmentInfo && (
+                              <div className="pt-1 max-w-md" onClick={(e) => e.stopPropagation()}>
+                                <ChatAttachmentCard
+                                  attachment={attachmentInfo}
+                                  isMine={false}
+                                  onOpenPreview={(att) =>
+                                    setPreviewNode({
+                                      _id: att.nodeId,
+                                      name: att.name,
+                                      type: 'file',
+                                      ownerId: msg.senderId,
+                                      parentId: null,
+                                      ancestors: [],
+                                      mimeType: att.mimeType || 'application/octet-stream',
+                                      size: att.size ?? 0,
+                                      version: att.version ?? 1,
+                                      createdAt: msg.createdAt,
+                                      updatedAt: msg.createdAt,
+                                    })
+                                  }
+                                />
+                              </div>
+                            )}
+
+                            {/* Discord Reaktions-Pills */}
+                            {msg.reactions && msg.reactions.length > 0 && (
+                              <div
+                                className="flex flex-wrap items-center gap-1 pt-1"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {msg.reactions.map((r) => {
+                                  const reactedByMe = r.userIds.includes(user._id);
+                                  return (
+                                    <button
+                                      key={r.emoji}
+                                      type="button"
+                                      onClick={() => void handleToggleReaction(msg._id, r.emoji)}
+                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs font-bold border transition ${
+                                        reactedByMe
+                                          ? 'bg-[#1473e6]/20 border-[#1473e6] text-[#1473e6] dark:text-[#93C5FD]'
+                                          : 'bg-black/5 dark:bg-[#22252B] border-black/10 dark:border-white/10 hover:border-[#1473e6]/60'
+                                      }`}
+                                    >
+                                      <span className="text-sm leading-none">{r.emoji}</span>
+                                      <span>{r.userIds.length}</span>
+                                    </button>
+                                  );
+                                })}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setReactPickerMsgId(reactPickerMsgId === msg._id ? null : msg._id)
+                                  }
+                                  className="inline-flex items-center justify-center h-6 w-6 rounded-lg bg-black/5 dark:bg-white/5 hover:bg-black/10 dark:hover:bg-white/15 text-[#666666] dark:text-[#9CA3AF]"
+                                  title="Reaktion hinzufuegen"
+                                >
+                                  <Smile className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
                             )}
                           </div>
 
-                          {/* Emoji-Reaktionen unter der Nachricht (wie Discord) */}
-                          {(msg.reactions && msg.reactions.length > 0) && (
-                            <div className={`flex flex-wrap items-center gap-1 pt-0.5 ${isMine ? 'justify-end' : ''}`}>
-                              {msg.reactions.map((r) => {
-                                const mine = r.userIds.includes(user._id);
-                                return (
-                                  <button
-                                    key={r.emoji}
-                                    type="button"
-                                    onClick={() => void handleToggleReaction(msg._id, r.emoji)}
-                                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold border transition ${
-                                      mine
-                                        ? 'bg-[#1473e6]/20 border-[#1473e6] text-[#1473e6] dark:text-[#84B8F8]'
-                                        : 'bg-[#E2E2E2] dark:bg-[#282828] border-[#BEBEBE] dark:border-[#4A4A4A] hover:border-[#1473e6]'
-                                    }`}
-                                    title="Reaktion hinzufuegen / entfernen"
-                                  >
-                                    <span>{r.emoji}</span>
-                                    <span className="text-[11px]">{r.userIds.length}</span>
-                                  </button>
-                                );
-                              })}
-                              <button
-                                type="button"
-                                onClick={() => setReactPickerMsgId(reactPickerMsgId === msg._id ? null : msg._id)}
-                                className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-[#E2E2E2] dark:bg-[#282828] border border-[#BEBEBE] dark:border-[#4A4A4A] hover:border-[#1473e6] text-[#555555] dark:text-[#CCCCCC]"
-                                title="Reaktion hinzufuegen"
-                              >
-                                <Plus className="h-3 w-3" />
-                              </button>
-                            </div>
-                          )}
-
-                          {/* Emoji-Picker Popover fuer diese Nachricht */}
-                          {reactPickerMsgId === msg._id && (
-                            <div className="relative z-50">
-                              <EmojiPickerPopover
-                                onSelect={(emoji) => void handleToggleReaction(msg._id, emoji)}
-                                onClose={() => setReactPickerMsgId(null)}
-                              />
-                            </div>
-                          )}
+                          {/* Dezenter Mehr-Button auf Mobil fuer schnelle Aktionen */}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setMobileActionMsg(msg);
+                            }}
+                            className="md:hidden p-1 rounded-lg opacity-45 active:opacity-100 shrink-0"
+                            aria-label="Nachricht-Aktionen"
+                          >
+                            <MoreHorizontal className="h-4 w-4" />
+                          </button>
                         </div>
+
+                        {/* Emoji-Reaktions-Picker fuer diese Nachricht */}
+                        {reactPickerMsgId === msg._id && (
+                          <div className="relative" onClick={(e) => e.stopPropagation()}>
+                            <EmojiPickerPopover
+                              onSelect={(em) => void handleToggleReaction(msg._id, em)}
+                              onClose={() => setReactPickerMsgId(null)}
+                            />
+                          </div>
+                        )}
                       </div>
                     </React.Fragment>
                   );
@@ -845,99 +1355,212 @@ export function ChatModule({ user }: ChatModuleProps) {
               <div ref={messagesEndRef} />
             </div>
 
-            {/* Eingabe-Leiste */}
+            {/* ANTWORT- ODER ANHANG-VORSCHAULEISTE UEBER DER EINGABE */}
+            {replyTarget && (
+              <div className="mx-2.5 sm:mx-4 mb-1.5 px-3 py-2 rounded-xl bg-[#E2E4E8] dark:bg-[#22252B] border border-[#BDBDBD] dark:border-[#3E434E] flex items-center justify-between gap-2 text-xs shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Reply className="h-3.5 w-3.5 text-[#1473e6] shrink-0" />
+                  <span className="truncate">
+                    Antwort an <strong>{replyTarget.senderDisplayName}</strong>:{' '}
+                    <span className="opacity-75">
+                      {replyTarget.content
+                        ? replyTarget.content.slice(0, 70)
+                        : replyTarget.gifUrl
+                        ? '🎞️ GIF'
+                        : `📎 ${replyTarget.attachedNodeName}`}
+                    </span>
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReplyTarget(null)}
+                  className="p-1 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 shrink-0"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            {attachedFile && (
+              <div className="mx-2.5 sm:mx-4 mb-1.5 px-3 py-2 rounded-xl bg-[#1473e6]/15 border border-[#1473e6]/50 flex items-center justify-between gap-2 text-xs shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Paperclip className="h-3.5 w-3.5 text-[#1473e6] shrink-0" />
+                  <span className="font-bold truncate">{attachedFile.file.name}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAttachedFile(null)}
+                  className="p-1 rounded-lg hover:bg-black/10 shrink-0"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* @ERWAEHNUNG VORSCHLAGSLEISTE */}
+            {mentionSuggestions.length > 0 && (
+              <div className="mx-2.5 sm:mx-4 mb-1.5 rounded-xl bg-[#EDEDED] dark:bg-[#22252B] border border-[#BDBDBD] dark:border-[#424854] shadow-lg p-1.5 flex flex-wrap gap-1 shrink-0">
+                {mentionSuggestions.map((ms) => (
+                  <button
+                    key={ms.handle}
+                    type="button"
+                    onClick={() => applyMention(ms.handle)}
+                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-[#2E323B] hover:bg-[#1473e6] hover:text-white text-xs font-bold border border-[#CCCCCC] dark:border-[#444A54] transition"
+                  >
+                    @{ms.handle}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* DISCORD UNTERE PILL-EINGABELEISTE (+ | Textfeld | GIF | Emoji | Senden) */}
             <form
               onSubmit={handleSend}
-              className="p-3 sm:p-4 border-t border-[#BDBDBD] dark:border-[#464646] bg-[#DFDFDF] dark:bg-[#282828] space-y-2"
+              className="px-2 sm:px-4 pb-2.5 pt-1.5 bg-[#E8E9EC] dark:bg-[#24272D] border-t border-[#C4C4C4] dark:border-[#383C45] relative shrink-0"
             >
-              {/* Antwort-Vorschau ueber der Eingabe */}
-              {replyTarget && (
-                <div className="flex items-center justify-between gap-2 rounded-xl bg-[#E8EEF5] dark:bg-[#1E334D] border border-[#96B8E0] dark:border-[#345B8A] px-3 py-2 text-xs">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Reply className="h-3.5 w-3.5 text-[#1473e6] shrink-0" />
-                    <span className="font-bold shrink-0">Antwort an {replyTarget.senderDisplayName}:</span>
-                    <span className="truncate opacity-80">
-                      {replyTarget.content || (replyTarget.attachedNodeName ? `📎 ${replyTarget.attachedNodeName}` : '')}
-                    </span>
+              {/* Versteckter Direkt-Foto/Datei-Input fuer das Handy */}
+              <input
+                ref={quickPhotoInputRef}
+                type="file"
+                accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.txt"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleQuickPhotoUpload(f);
+                }}
+              />
+
+              {/* "+" Anhang-Schnellmenue */}
+              {attachMenuOpen && (
+                <>
+                  <div className="fixed inset-0 z-40" onClick={() => setAttachMenuOpen(false)} />
+                  <div className="absolute bottom-16 left-2 sm:left-4 w-64 rounded-2xl bg-[#EDEDED] dark:bg-[#23262C] border border-[#A8A8A8] dark:border-[#444A54] shadow-2xl p-2 space-y-1 z-50">
+                    <button
+                      type="button"
+                      onClick={() => quickPhotoInputRef.current?.click()}
+                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 text-xs font-bold text-left"
+                    >
+                      <ImageIcon className="h-4 w-4 text-emerald-500 shrink-0" />
+                      <span>Foto oder Datei vom Gerät</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAttachMenuOpen(false);
+                        setAttachOpen(true);
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 text-xs font-bold text-left"
+                    >
+                      <FolderOpen className="h-4 w-4 text-[#1473e6] shrink-0" />
+                      <span>Aus Cloud-Dateien wählen</span>
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setReplyTarget(null)}
-                    className="p-1 rounded hover:bg-black/10 shrink-0"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+                </>
               )}
 
-              {/* Angehaengte Datei Vorschau */}
-              {attachedFile && (
-                <div className="flex items-center justify-between gap-2 rounded-xl bg-brand-50 dark:bg-brand-900/30 border border-brand-200 dark:border-brand-800 px-3 py-2 text-xs">
-                  <div className="flex items-center gap-2 min-w-0 text-brand-700 dark:text-brand-300 font-medium">
-                    <Paperclip className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">{attachedFile.file.name}</span>
-                    {attachedFile.autoShare && !attachedFile.file.isGlobal && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-brand-600/15">
-                        Auto-Freigabe
-                      </span>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setAttachedFile(null)}
-                    className="p-1 rounded hover:bg-brand-200/50 text-brand-700 dark:text-brand-300"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
-
-              <div className="flex items-end gap-2 relative">
-                {emojiOpen && (
-                  <EmojiPickerPopover
-                    onSelect={(emoji) => setDraft((prev) => prev + emoji)}
-                    onClose={() => setEmojiOpen(false)}
-                  />
-                )}
-                <button
-                  type="button"
-                  onClick={() => setEmojiOpen((v) => !v)}
-                  className="p-2.5 rounded-xl border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#262626] hover:bg-slate-100 dark:hover:bg-slate-700 text-[#4A4A4A] dark:text-[#CCCCCC] transition shrink-0"
-                  title="Emoji einfuegen"
-                >
-                  <Smile className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAttachOpen(true)}
-                  className="p-2.5 rounded-xl border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#262626] hover:bg-slate-100 dark:hover:bg-slate-700 text-[#4A4A4A] dark:text-[#CCCCCC] transition shrink-0"
-                  title="Cloud-Datei anhaengen oder vom PC hochladen"
-                >
-                  <Paperclip className="h-4 w-4" />
-                </button>
-
-                <textarea
-                  ref={inputRef}
-                  rows={1}
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      void handleSend();
-                    }
+              {/* Emoji & GIF Picker */}
+              {pickerMode === 'emoji' && (
+                <EmojiPickerPopover
+                  onSelect={(em) => {
+                    setDraft((prev) => `${prev}${em}`);
+                    inputRef.current?.focus();
                   }}
-                  placeholder={`Nachricht an ${activeChannel.isDirect ? activeChannel.displayName : `#${activeChannel.displayName}`} schreiben...`}
-                  className="flex-1 resize-none rounded-xl border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#262626] px-3.5 py-2.5 text-sm outline-none focus:border-brand-600 max-h-32"
+                  onSwitchToGif={() => setPickerMode('gif')}
+                  onClose={() => setPickerMode('none')}
                 />
+              )}
 
+              {pickerMode === 'gif' && (
+                <GifPickerPopover
+                  isAdmin={user.role === 'admin'}
+                  onSelectGif={(url, title) => void handleSendGif(url, title)}
+                  onSwitchToEmoji={() => setPickerMode('emoji')}
+                  onClose={() => setPickerMode('none')}
+                />
+              )}
+
+              <div className="flex items-end gap-1.5 sm:gap-2">
+                {/* Runder "+" Button (wie Discord links) */}
+                <button
+                  type="button"
+                  disabled={uploadingQuickPhoto}
+                  onClick={() => {
+                    setPickerMode('none');
+                    setAttachMenuOpen((v) => !v);
+                  }}
+                  className="h-10 w-10 rounded-full bg-[#D4D6DC] dark:bg-[#353942] hover:bg-[#1473e6] hover:text-white text-[#2E3238] dark:text-[#E5E7EB] flex items-center justify-center shrink-0 transition"
+                  title="Foto oder Datei senden"
+                  aria-label="Foto oder Datei anhaengen"
+                >
+                  <Plus className={`h-5 w-5 transition-transform ${attachMenuOpen ? 'rotate-45' : ''}`} />
+                </button>
+
+                {/* Zentrale Discord Pill mit Textfeld + GIF + Emoji */}
+                <div className="flex-1 min-w-0 flex items-end gap-1 rounded-3xl bg-white dark:bg-[#1B1E23] border border-[#B8B8B8] dark:border-[#3E434E] focus-within:border-[#1473e6] px-3 py-1.5">
+                  <textarea
+                    ref={inputRef}
+                    rows={1}
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        void handleSend();
+                      }
+                    }}
+                    placeholder={
+                      activeChannel.isDirect
+                        ? `Nachricht an @${activeChannel.displayName}...`
+                        : `Nachricht an #${activeChannel.displayName}...`
+                    }
+                    className="flex-1 min-w-0 bg-transparent text-sm text-[#1E1E1E] dark:text-[#F0F2F5] placeholder:text-[#777777] dark:placeholder:text-[#8E95A0] outline-none resize-none max-h-28 py-1 leading-snug"
+                  />
+
+                  {/* GIF Button (wie bei Discord!) */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttachMenuOpen(false);
+                      setPickerMode((m) => (m === 'gif' ? 'none' : 'gif'));
+                    }}
+                    className={`h-8 px-2 rounded-lg text-[11px] font-black tracking-wide shrink-0 transition border ${
+                      pickerMode === 'gif'
+                        ? 'bg-[#1473e6] text-white border-[#1473e6]'
+                        : 'bg-black/5 dark:bg-white/10 border-black/15 dark:border-white/15 text-[#333333] dark:text-[#E5E7EB] hover:border-[#1473e6]'
+                    }`}
+                    title="GIF senden"
+                  >
+                    GIF
+                  </button>
+
+                  {/* Emoji Button */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttachMenuOpen(false);
+                      setPickerMode((m) => (m === 'emoji' ? 'none' : 'emoji'));
+                    }}
+                    className={`h-8 w-8 rounded-full flex items-center justify-center shrink-0 transition ${
+                      pickerMode === 'emoji'
+                        ? 'bg-[#1473e6] text-white'
+                        : 'text-[#555555] dark:text-[#B5BAC1] hover:bg-black/10 dark:hover:bg-white/10'
+                    }`}
+                    title="Emoji einfuegen"
+                    aria-label="Emoji einfuegen"
+                  >
+                    <Smile className="h-5 w-5" />
+                  </button>
+                </div>
+
+                {/* Senden-Button */}
                 <button
                   type="submit"
                   disabled={sending || (!draft.trim() && !attachedFile)}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white font-semibold px-4 py-2.5 text-sm shadow-sm transition shrink-0"
+                  className="h-10 w-10 rounded-full bg-[#1473e6] hover:bg-[#0d66d0] disabled:opacity-45 text-white flex items-center justify-center shrink-0 shadow-sm transition"
+                  title="Senden"
+                  aria-label="Nachricht senden"
                 >
-                  <Send className="h-4 w-4" />
-                  <span className="hidden sm:inline">Senden</span>
+                  <Send className="h-4 w-4 ml-0.5" />
                 </button>
               </div>
             </form>
@@ -945,16 +1568,125 @@ export function ChatModule({ user }: ChatModuleProps) {
         )}
       </section>
 
-      {/* Modals */}
+      {/* HANDY DISCORD-AKTIONSMENUE (Bottom-Sheet beim Antippen einer Nachricht) */}
+      {mobileActionMsg && (
+        <div
+          data-no-page-swipe="true"
+          className="md:hidden fixed inset-0 z-50 bg-black/55 backdrop-blur-[1px] flex flex-col justify-end"
+        >
+          <div className="flex-1" onClick={() => setMobileActionMsg(null)} />
+          <div className="rounded-t-3xl bg-[#EDEDED] dark:bg-[#23262C] border-t-2 border-[#B0B0B0] dark:border-[#444A54] p-4 space-y-3 pb-safe shadow-2xl">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#CCCCCC] dark:border-[#363B44]">
+              <div className="min-w-0">
+                <div className="text-xs font-extrabold truncate">
+                  {mobileActionMsg.senderDisplayName}
+                </div>
+                <div className="text-[11px] opacity-70 truncate">
+                  {mobileActionMsg.content ||
+                    (mobileActionMsg.gifUrl ? '🎞️ GIF' : mobileActionMsg.attachedNodeName || 'Nachricht')}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileActionMsg(null)}
+                className="p-1.5 rounded-xl bg-black/10 dark:bg-white/10"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* 6 grosse Schnell-Reaktions-Emojis + Mehr */}
+            <div className="flex items-center justify-between gap-1">
+              {QUICK_REACTIONS.map((em) => (
+                <button
+                  key={em}
+                  type="button"
+                  onClick={() => void handleToggleReaction(mobileActionMsg._id, em)}
+                  className="h-11 flex-1 rounded-xl bg-white dark:bg-[#2E323B] text-xl flex items-center justify-center active:scale-90 transition shadow-sm"
+                >
+                  {em}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  const id = mobileActionMsg._id;
+                  setMobileActionMsg(null);
+                  setReactPickerMsgId(id);
+                }}
+                className="h-11 w-11 rounded-xl bg-[#1473e6]/15 text-[#1473e6] dark:text-[#60A5FA] flex items-center justify-center shrink-0"
+                title="Mehr Emojis"
+              >
+                <Plus className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Aktionen */}
+            <div className="grid grid-cols-2 gap-2 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => {
+                  setReplyTarget(mobileActionMsg);
+                  setMobileActionMsg(null);
+                  inputRef.current?.focus();
+                }}
+                className="flex items-center justify-center gap-2 rounded-xl bg-white dark:bg-[#2E323B] py-3 px-3 min-h-[44px]"
+              >
+                <Reply className="h-4 w-4 text-[#1473e6]" /> Antworten
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleTogglePin(mobileActionMsg._id)}
+                className="flex items-center justify-center gap-2 rounded-xl bg-white dark:bg-[#2E323B] py-3 px-3 min-h-[44px]"
+              >
+                {mobileActionMsg.pinned ? (
+                  <>
+                    <PinOff className="h-4 w-4 text-amber-500" /> Pin lösen
+                  </>
+                ) : (
+                  <>
+                    <Pin className="h-4 w-4 text-amber-500" /> Anpinnen
+                  </>
+                )}
+              </button>
+
+              {mobileActionMsg.content && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(mobileActionMsg.content);
+                    setMobileActionMsg(null);
+                  }}
+                  className="flex items-center justify-center gap-2 rounded-xl bg-white dark:bg-[#2E323B] py-3 px-3 min-h-[44px]"
+                >
+                  <Copy className="h-4 w-4 text-emerald-500" /> Text kopieren
+                </button>
+              )}
+
+              {(mobileActionMsg.senderId === user._id || user.role === 'admin') && (
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteMessage(mobileActionMsg._id)}
+                  className="flex items-center justify-center gap-2 rounded-xl bg-rose-500/15 text-rose-600 dark:text-rose-300 py-3 px-3 min-h-[44px]"
+                >
+                  <Trash2 className="h-4 w-4" /> Löschen
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {newModalMode && (
         <NewChannelModal
           initialMode={newModalMode}
           canCreateChannels={canCreateChannels}
           users={directoryUsers}
           onCreated={async (channelId) => {
+            setNewModalMode(null);
             await loadChannels(false);
             setActiveChannelId(channelId);
-            setMobileShowChat(true);
           }}
           onClose={() => setNewModalMode(null)}
         />
@@ -965,6 +1697,7 @@ export function ChatModule({ user }: ChatModuleProps) {
           onSelect={(file, autoShare) => {
             setAttachedFile({ file, autoShare });
             setAttachOpen(false);
+            inputRef.current?.focus();
           }}
           onClose={() => setAttachOpen(false)}
         />
@@ -974,11 +1707,6 @@ export function ChatModule({ user }: ChatModuleProps) {
         <FilePreviewModal
           node={previewNode}
           canDownload={true}
-          canEdit={
-            previewNode.ownerId === user._id ||
-            user.role === 'admin' ||
-            previewNode.sharedRole === 'edit'
-          }
           onClose={() => setPreviewNode(null)}
         />
       )}

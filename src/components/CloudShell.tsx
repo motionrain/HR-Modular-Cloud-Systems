@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { canAccessAdminPanel, canManageFinance, getRoleLabel } from '@/lib/roles';
 import {
   LogOut,
@@ -10,11 +10,14 @@ import {
   Menu,
   X,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   UserMinus,
   XCircle,
   LayoutGrid,
   Download,
   Smartphone,
+  Eye,
 } from 'lucide-react';
 import { ModuleId, PublicUser, SystemSummary, UserAbsenceRecord } from '@/types';
 import { formatBytesClient, getInitials, getQuotaPercent } from '@/lib/format';
@@ -30,7 +33,6 @@ import { TasksModule } from '@/components/modules/TasksModule';
 import { ChatModule } from '@/components/modules/ChatModule';
 import { ProfileModule } from '@/components/modules/ProfileModule';
 import { AdminModule } from '@/components/modules/AdminModule';
-import { PluginsModule } from '@/components/modules/PluginsModule';
 import { ManualModule } from '@/components/modules/ManualModule';
 import { UserAbsenceModal } from '@/components/pony/UserAbsenceModal';
 import { ParentApprovalBanner } from '@/components/pony/ParentApprovalBanner';
@@ -48,7 +50,6 @@ import {
   IconChat,
   IconMail,
   IconManual,
-  IconPlugins,
   IconAdmin,
   IconProfile,
   IconStorage,
@@ -76,15 +77,39 @@ const MOBILE_MODULE_TITLES: Record<ModuleId, string> = {
   tasks: 'Aufgaben',
   calendar: 'Termine',
   shifts: 'Eventplaner',
-  finance: 'Vereins-Finanzen',
+  finance: 'Finanzen',
   mail: 'Cloud-Mail',
   team: 'Mitglieder',
   chat: 'Team-Chat',
   manual: 'Anleitung',
   plugins: 'Plugins',
-  admin: 'Admin-Center',
-  profile: 'Mein Profil',
+  admin: 'Admin',
+  profile: 'Profil',
 };
+
+const TEXT_SCALE_KEY = 'hr_cloud_large_text_v1';
+const INSTALL_DISMISSED_KEY = 'hr_cloud_pwa_banner_dismissed_v1';
+
+/** Prueft, ob ein Touch innerhalb eines horizontal scrollbaren Bereichs oder Formularfelds gestartet wurde */
+function isTouchInsideHorizontalScrollOrInput(target: EventTarget | null, boundary: HTMLElement | null): boolean {
+  let el = target as HTMLElement | null;
+  while (el && el !== boundary) {
+    const tag = el.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'OPTION') {
+      return true;
+    }
+    if (el.dataset?.noPageSwipe === 'true') {
+      return true;
+    }
+    const style = window.getComputedStyle(el);
+    const ox = style.overflowX;
+    if ((ox === 'auto' || ox === 'scroll') && el.scrollWidth > el.clientWidth + 8) {
+      return true;
+    }
+    el = el.parentElement;
+  }
+  return false;
+}
 
 export function CloudShell({
   user,
@@ -95,14 +120,26 @@ export function CloudShell({
 }: CloudShellProps) {
   const [activeModule, setActiveModule] = useState<ModuleId>('pony');
   const [homeTab, setHomeTab] = useState<'pony' | 'dashboard'>('pony');
-  // Desktop-Sidebar (nur >= lg sichtbar) + separater Mobile-Drawer / App-Menue
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [absenceModalOpen, setAbsenceModalOpen] = useState(false);
   const [myActiveAbsence, setMyActiveAbsence] = useState<UserAbsenceRecord | null>(null);
   const [globalSearch, setGlobalSearch] = useState('');
-  const [installBannerDismissed, setInstallBannerDismissed] = useState(false);
+  const [installBannerDismissed, setInstallBannerDismissed] = useState(true);
+  const [largeTextMode, setLargeTextMode] = useState(false);
+
+  // Seitwaerts-Wischen fuer Handy-Seitenwechsel
+  const [swipeDirAnim, setSwipeDirAnim] = useState<'left' | 'right' | null>(null);
+  const [swipePreview, setSwipePreview] = useState<{ direction: 'prev' | 'next'; label: string } | null>(null);
+  const mainRef = useRef<HTMLElement | null>(null);
+  const touchStateRef = useRef<{
+    x: number;
+    y: number;
+    t: number;
+    blocked: boolean;
+  } | null>(null);
+
   const pwa = usePwaInstall();
 
   const isAdmin = user.role === 'admin';
@@ -110,6 +147,41 @@ export function CloudShell({
   const hasFinanceAccess = canManageFinance(user.role);
   const canChat = user.permissions.canUseChat || isAdmin;
   const isDark = (user.profile.theme || 'dark') === 'dark';
+
+  // Sehhilfe ("Grosse Schrift") + PWA-Banner-Status aus localStorage laden
+  useEffect(() => {
+    try {
+      const savedLarge = window.localStorage.getItem(TEXT_SCALE_KEY) === '1';
+      setLargeTextMode(savedLarge);
+      document.documentElement.classList.toggle('hr-large-text', savedLarge);
+      const dismissed = window.localStorage.getItem(INSTALL_DISMISSED_KEY) === '1';
+      setInstallBannerDismissed(dismissed);
+    } catch {
+      setInstallBannerDismissed(false);
+    }
+  }, []);
+
+  const toggleLargeText = () => {
+    setLargeTextMode((prev) => {
+      const next = !prev;
+      document.documentElement.classList.toggle('hr-large-text', next);
+      try {
+        window.localStorage.setItem(TEXT_SCALE_KEY, next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const dismissInstallBanner = () => {
+    setInstallBannerDismissed(true);
+    try {
+      window.localStorage.setItem(INSTALL_DISMISSED_KEY, '1');
+    } catch {
+      // ignore
+    }
+  };
 
   // Live-Praesenz Heartbeat alle 60 Sekunden solange Browser-Tab sichtbar
   useEffect(() => {
@@ -153,12 +225,16 @@ export function CloudShell({
 
   const quotaPct = getQuotaPercent(user.usedBytes, user.quotaBytes);
 
-  const navigateTo = (id: ModuleId) => {
+  const navigateTo = (id: ModuleId, anim?: 'left' | 'right') => {
     if (id === 'pony') setHomeTab('pony');
     if (id === 'dashboard') setHomeTab('dashboard');
+    setSwipeDirAnim(anim || null);
     setActiveModule(id);
     setMobileMenuOpen(false);
     setUserMenuOpen(false);
+    if (mainRef.current) {
+      mainRef.current.scrollTo({ top: 0, behavior: 'auto' });
+    }
   };
 
   const navItems: Array<{
@@ -180,12 +256,11 @@ export function CloudShell({
     { id: 'finance', label: 'Finanzen', shortLabel: 'Finanzen', icon: IconFinance, visible: hasFinanceAccess, tileAccent: 'bg-emerald-600/15 text-emerald-500 border-emerald-500/40' },
     { id: 'team', label: 'Benutzer', shortLabel: 'Team', icon: IconTeam, visible: true, tileAccent: 'bg-sky-600/15 text-sky-500 border-sky-500/40' },
     { id: 'manual', label: 'Anleitung', shortLabel: 'Hilfe', icon: IconManual, visible: true, tileAccent: 'bg-slate-500/15 text-slate-400 border-slate-500/40' },
-    { id: 'plugins', label: 'Plugins', shortLabel: 'Plugins', icon: IconPlugins, visible: true, tileAccent: 'bg-purple-500/15 text-purple-400 border-purple-500/40' },
     { id: 'admin', label: 'Admin', shortLabel: 'Admin', icon: IconAdmin, visible: hasAdminPanel, tileAccent: 'bg-rose-500/15 text-rose-400 border-rose-500/40' },
     { id: 'profile', label: 'Mein Profil', shortLabel: 'Profil', icon: IconProfile, visible: true, tileAccent: 'bg-blue-500/15 text-blue-400 border-blue-500/40' },
   ];
 
-  // Die 4 wichtigsten Schnell-Tabs in der unteren Handy-App-Leiste (+ 5. Button "Mehr")
+  // Die 4 Haupt-Seiten fuer untere App-Leiste & Seitwaerts-Wischen (+ 5. Button "Mehr")
   const mobileBottomPrimaryIds: ModuleId[] = canChat
     ? ['pony', 'shifts', 'chat', 'calendar']
     : ['pony', 'shifts', 'calendar', 'files'];
@@ -194,7 +269,84 @@ export function CloudShell({
     .map((id) => navItems.find((item) => item.id === id))
     .filter((item): item is (typeof navItems)[number] => Boolean(item && item.visible));
 
-  const isInMoreMenu = !mobileBottomPrimaryIds.includes(activeModule);
+  const currentPrimaryIdx = mobileBottomPrimaryIds.indexOf(activeModule);
+  const isInMoreMenu = currentPrimaryIdx === -1;
+
+  // Touch-Gesten: Seitwaerts wischen fuer naechste / vorherige Seite (nur auf Mobil/Tablet < 1024px)
+  const handleMainTouchStart = (e: React.TouchEvent<HTMLElement>) => {
+    if (window.innerWidth >= 1024 || e.touches.length !== 1) {
+      touchStateRef.current = null;
+      return;
+    }
+    const t = e.touches[0];
+    const blocked = isTouchInsideHorizontalScrollOrInput(e.target, mainRef.current);
+    touchStateRef.current = { x: t.clientX, y: t.clientY, t: Date.now(), blocked };
+    setSwipePreview(null);
+  };
+
+  const handleMainTouchMove = (e: React.TouchEvent<HTMLElement>) => {
+    const st = touchStateRef.current;
+    if (!st || st.blocked || e.touches.length !== 1) return;
+
+    const dx = e.touches[0].clientX - st.x;
+    const dy = e.touches[0].clientY - st.y;
+
+    // Wenn Nutzer klar vertikal scrollt, Swipe sofort abbrechen
+    if (Math.abs(dy) > 22 && Math.abs(dy) > Math.abs(dx)) {
+      st.blocked = true;
+      setSwipePreview(null);
+      return;
+    }
+
+    if (Math.abs(dx) > 24 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+      // Von einer "Mehr"-Unterseite nach rechts wischen fuehrt direkt zurueck zum Pony-Plan
+      if (currentPrimaryIdx === -1) {
+        if (dx > 0) {
+          setSwipePreview({ direction: 'prev', label: MOBILE_MODULE_TITLES[mobileBottomPrimaryIds[0]] });
+        } else {
+          setSwipePreview(null);
+        }
+        return;
+      }
+
+      if (dx < 0 && currentPrimaryIdx < mobileBottomPrimaryIds.length - 1) {
+        const nextId = mobileBottomPrimaryIds[currentPrimaryIdx + 1];
+        setSwipePreview({ direction: 'next', label: MOBILE_MODULE_TITLES[nextId] });
+      } else if (dx > 0 && currentPrimaryIdx > 0) {
+        const prevId = mobileBottomPrimaryIds[currentPrimaryIdx - 1];
+        setSwipePreview({ direction: 'prev', label: MOBILE_MODULE_TITLES[prevId] });
+      } else {
+        setSwipePreview(null);
+      }
+    }
+  };
+
+  const handleMainTouchEnd = (e: React.TouchEvent<HTMLElement>) => {
+    const st = touchStateRef.current;
+    touchStateRef.current = null;
+    setSwipePreview(null);
+    if (!st || st.blocked || e.changedTouches.length !== 1) return;
+
+    const dx = e.changedTouches[0].clientX - st.x;
+    const dy = e.changedTouches[0].clientY - st.y;
+    const dt = Date.now() - st.t;
+    const absDx = Math.abs(dx);
+    const absDy = Math.abs(dy);
+
+    const isSwipe = (absDx >= 64 || (absDx >= 42 && dt < 260)) && absDx > absDy * 1.4;
+    if (!isSwipe) return;
+
+    if (currentPrimaryIdx === -1) {
+      if (dx > 0) navigateTo(mobileBottomPrimaryIds[0], 'left');
+      return;
+    }
+
+    if (dx < 0 && currentPrimaryIdx < mobileBottomPrimaryIds.length - 1) {
+      navigateTo(mobileBottomPrimaryIds[currentPrimaryIdx + 1], 'right');
+    } else if (dx > 0 && currentPrimaryIdx > 0) {
+      navigateTo(mobileBottomPrimaryIds[currentPrimaryIdx - 1], 'left');
+    }
+  };
 
   const toggleTheme = () => {
     const nextTheme = isDark ? 'light' : 'dark';
@@ -211,9 +363,9 @@ export function CloudShell({
 
   return (
     <div className="h-[100dvh] overflow-hidden flex flex-col bg-[#D6D6D6] dark:bg-[#262626] text-[#242424] dark:text-[#E5E5E5]">
-      {/* TOP APPLICATION BAR (Desktop Studio-Bar / Mobile schlanke App-Leiste) */}
-      <header className="pt-safe sticky top-0 z-30 bg-[#C8C8C8] dark:bg-[#1F1F1F] border-b border-[#A8A8A8] dark:border-[#3D3D3D] shadow-sm shrink-0">
-        <div className="h-13 py-1.5 sm:py-2 flex items-center justify-between px-2.5 sm:px-3 lg:px-4 gap-2">
+      {/* TOP APPLICATION BAR — Maximal schlank auf dem Handy, Studio-Bar am Desktop */}
+      <header className="pt-safe sticky top-0 z-30 bg-[#C8C8C8] dark:bg-[#1C1E22] border-b border-[#A8A8A8] dark:border-[#3A3E46] shadow-sm shrink-0">
+        <div className="h-12 sm:h-13 flex items-center justify-between px-2.5 sm:px-3 lg:px-4 gap-2">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             {/* Desktop Sidebar-Schalter */}
             <button
@@ -230,13 +382,13 @@ export function CloudShell({
               onClick={() => navigateTo('pony')}
               className="flex items-center gap-2 pr-1 min-w-0"
             >
-              <HRBrandLogo className="h-8 w-8 shrink-0" />
+              <HRBrandLogo className="h-7 w-7 sm:h-8 sm:w-8 shrink-0" />
               <div className="flex flex-col text-left leading-tight min-w-0">
-                <span className="text-sm font-extrabold tracking-tight text-[#1E1E1E] dark:text-[#F2F2F2] truncate">
+                <span className="text-base lg:text-sm font-extrabold tracking-tight text-[#141414] dark:text-white truncate">
                   <span className="lg:hidden">{MOBILE_MODULE_TITLES[activeModule]}</span>
                   <span className="hidden lg:inline">HR Modular Cloud</span>
                 </span>
-                <span className="text-[10px] font-medium text-[#525252] dark:text-[#999999] hidden sm:inline">
+                <span className="text-[10px] font-medium text-[#525252] dark:text-[#999999] hidden lg:inline">
                   Studio Edition
                 </span>
               </div>
@@ -267,7 +419,7 @@ export function CloudShell({
             </nav>
           </div>
 
-          {/* Rechte Seite: Suche (Desktop), Abwesend melden, Theme, Benutzer-Menue */}
+          {/* Rechte Seite: Schlank & gut erkennbar (Sehhilfe A+, Abwesend, Profil) */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <div className="relative hidden md:block w-52 lg:w-64">
               <Search className="h-3.5 w-3.5 text-[#555555] dark:text-[#999999] absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -280,20 +432,36 @@ export function CloudShell({
               />
             </div>
 
+            {/* Sehhilfe: Schriftgroesse & Kontrast 1-Tipp-Schalter (A / A+) */}
+            <button
+              type="button"
+              onClick={toggleLargeText}
+              className={`inline-flex items-center justify-center gap-1 px-2.5 h-9 rounded-lg text-xs font-extrabold border transition ${
+                largeTextMode
+                  ? 'bg-[#1473e6] text-white border-[#1473e6] shadow-sm'
+                  : 'border-[#A8A8A8] dark:border-[#4A4E58] bg-[#DCDCDC] dark:bg-[#2B2E36] text-[#1E1E1E] dark:text-[#F0F0F0]'
+              }`}
+              title={largeTextMode ? 'Normale Schriftgroesse' : 'Grosse Schrift & hoher Kontrast (Sehhilfe)'}
+              aria-label="Schriftgroesse umschalten"
+            >
+              <span className="text-sm leading-none">A{largeTextMode ? '−' : '+'}</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setAbsenceModalOpen(true)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold border transition min-h-[36px] ${
+              className={`inline-flex items-center justify-center gap-1.5 px-2.5 h-9 rounded-lg text-xs font-bold border transition ${
                 myActiveAbsence
                   ? 'bg-rose-600 text-white border-rose-500 shadow-sm'
-                  : 'border-[#A8A8A8] dark:border-[#4A4A4A] bg-[#DCDCDC] dark:bg-[#2D2D2D] hover:border-rose-500 hover:text-rose-600 dark:hover:text-rose-400 text-[#2B2B2B] dark:text-[#E5E5E5]'
+                  : 'border-[#A8A8A8] dark:border-[#4A4E58] bg-[#DCDCDC] dark:bg-[#2B2E36] hover:border-rose-500 text-[#2B2B2B] dark:text-[#E5E5E5]'
               }`}
               title="Krankheit, Urlaub oder Abwesenheit melden"
+              aria-label="Abwesend melden"
             >
               {myActiveAbsence ? (
                 <>
                   <XCircle className="h-4 w-4 shrink-0" />
-                  <span>Abwesend</span>
+                  <span className="hidden sm:inline">Abwesend</span>
                 </>
               ) : (
                 <>
@@ -303,10 +471,11 @@ export function CloudShell({
               )}
             </button>
 
+            {/* Hell/Dunkel-Button am Desktop direkt sichtbar (mobil im Benutzer-Menue, damit die Leiste schlank bleibt) */}
             <button
               type="button"
               onClick={toggleTheme}
-              className="p-2 sm:p-1.5 rounded-lg border border-[#A8A8A8] dark:border-[#444444] bg-[#DCDCDC] dark:bg-[#2D2D2D] hover:bg-[#EAEAEA] dark:hover:bg-[#3A3A3A] text-[#333333] dark:text-[#DCDCDC] transition min-h-[36px] min-w-[36px] flex items-center justify-center"
+              className="hidden sm:flex p-1.5 h-9 w-9 rounded-lg border border-[#A8A8A8] dark:border-[#444444] bg-[#DCDCDC] dark:bg-[#2D2D2D] hover:bg-[#EAEAEA] dark:hover:bg-[#3A3A3A] text-[#333333] dark:text-[#DCDCDC] transition items-center justify-center"
               title={isDark ? 'Helles Design' : 'Dunkles Design'}
             >
               {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
@@ -316,7 +485,8 @@ export function CloudShell({
               <button
                 type="button"
                 onClick={() => setUserMenuOpen((v) => !v)}
-                className="flex items-center gap-1.5 sm:gap-2 pl-1 pr-1.5 sm:pr-2 py-1 rounded-lg hover:bg-[#B8B8B8] dark:hover:bg-[#333333] transition"
+                className="flex items-center gap-1.5 pl-1 pr-1 sm:pr-2 py-1 rounded-lg hover:bg-[#B8B8B8] dark:hover:bg-[#333333] transition"
+                aria-label="Benutzer-Menue oeffnen"
               >
                 <div className="relative">
                   {user.profile.avatarUrl ? (
@@ -332,7 +502,7 @@ export function CloudShell({
                     </div>
                   )}
                   <span
-                    className={`h-2.5 w-2.5 rounded-full absolute -bottom-0.5 -right-0.5 ring-2 ring-[#C8C8C8] dark:ring-[#1F1F1F] ${
+                    className={`h-2.5 w-2.5 rounded-full absolute -bottom-0.5 -right-0.5 ring-2 ring-[#C8C8C8] dark:ring-[#1C1E22] ${
                       myActiveAbsence
                         ? 'bg-rose-600'
                         : STATUS_COLORS[user.profile.status] || 'bg-emerald-500'
@@ -342,7 +512,7 @@ export function CloudShell({
                 <span className="hidden sm:inline text-xs font-semibold max-w-[120px] truncate text-[#1E1E1E] dark:text-[#EEEEEE]">
                   {user.profile.displayName || user.username}
                 </span>
-                <ChevronDown className="h-3.5 w-3.5 text-[#555555] dark:text-[#AAAAAA]" />
+                <ChevronDown className="h-3.5 w-3.5 text-[#555555] dark:text-[#AAAAAA] hidden sm:inline" />
               </button>
 
               {userMenuOpen && (
@@ -357,6 +527,36 @@ export function CloudShell({
                         @{user.username} • {getRoleLabel(user.role)}
                       </div>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={toggleLargeText}
+                      className="w-full px-4 py-2.5 text-left text-xs font-bold hover:bg-[#DCDCDC] dark:hover:bg-[#3C3C3C] flex items-center justify-between gap-2"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Eye className="h-4 w-4 text-[#1473e6]" />
+                        Grosse Schrift (Sehhilfe)
+                      </span>
+                      <span
+                        className={`text-[10px] px-2 py-0.5 rounded-full font-extrabold ${
+                          largeTextMode ? 'bg-[#1473e6] text-white' : 'bg-black/10 dark:bg-white/15'
+                        }`}
+                      >
+                        {largeTextMode ? 'AN' : 'AUS'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        toggleTheme();
+                        setUserMenuOpen(false);
+                      }}
+                      className="w-full px-4 py-2.5 text-left text-xs font-semibold hover:bg-[#DCDCDC] dark:hover:bg-[#3C3C3C] flex items-center gap-2.5"
+                    >
+                      {isDark ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-indigo-500" />}
+                      {isDark ? 'Helles Design aktivieren' : 'Dunkles Design aktivieren'}
+                    </button>
 
                     <button
                       type="button"
@@ -400,7 +600,7 @@ export function CloudShell({
                         className="w-full px-4 py-2.5 text-left text-xs font-semibold hover:bg-[#DCDCDC] dark:hover:bg-[#3C3C3C] flex items-center gap-2.5"
                       >
                         <IconAdmin className="h-4 w-4 text-[#555555] dark:text-[#AAAAAA]" />
-                        Admin-Center &amp; Quotas
+                        Admin-Center &amp; Backups
                       </button>
                     )}
 
@@ -419,10 +619,29 @@ export function CloudShell({
             </div>
           </div>
         </div>
+
+        {/* Dezente Wisch-Seiten-Punkte direkt unter der schlanken Handy-Leiste */}
+        {currentPrimaryIdx !== -1 && (
+          <div className="lg:hidden flex items-center justify-center gap-1.5 pb-1.5 -mt-0.5">
+            {mobileBottomPrimaryIds.map((id, idx) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => navigateTo(id, idx > currentPrimaryIdx ? 'right' : 'left')}
+                aria-label={MOBILE_MODULE_TITLES[id]}
+                className={`h-1.5 rounded-full transition-all ${
+                  idx === currentPrimaryIdx
+                    ? 'w-5 bg-[#1473e6]'
+                    : 'w-1.5 bg-[#888888]/50 dark:bg-white/25'
+                }`}
+              />
+            ))}
+          </div>
+        )}
       </header>
 
-      {/* BODY: DESKTOP SIDEBAR (nur >= lg!) + HAUPTBEREICH */}
-      <div className="flex flex-1 min-h-0">
+      {/* BODY: DESKTOP SIDEBAR (nur >= lg!) + HAUPTBEREICH MIT WISCHGESTE */}
+      <div className="flex flex-1 min-h-0 relative">
         {desktopSidebarOpen && (
           <aside className="hidden lg:flex w-56 shrink-0 bg-[#E2E2E2] dark:bg-[#2C2C2C] border-r border-[#B4B4B4] dark:border-[#424242] flex-col justify-between p-2.5 overflow-y-auto">
             <div className="space-y-0.5">
@@ -479,134 +698,172 @@ export function CloudShell({
           </aside>
         )}
 
-        <main className="flex-1 min-w-0 min-h-0 p-2.5 sm:p-4 overflow-y-auto flex flex-col gap-3">
+        {/* Visuelle Wisch-Vorschau-Pille waehrend des Seitwaerts-Wischens */}
+        {swipePreview && (
+          <div
+            className={`lg:hidden pointer-events-none fixed top-1/2 -translate-y-1/2 z-40 rounded-2xl bg-[#1473e6] text-white px-3.5 py-2.5 text-sm font-extrabold shadow-2xl flex items-center gap-1.5 ${
+              swipePreview.direction === 'prev' ? 'left-3' : 'right-3'
+            }`}
+          >
+            {swipePreview.direction === 'prev' && <ChevronLeft className="h-5 w-5" />}
+            <span>{swipePreview.label}</span>
+            {swipePreview.direction === 'next' && <ChevronRight className="h-5 w-5" />}
+          </div>
+        )}
+
+        <main
+          ref={mainRef}
+          onTouchStart={handleMainTouchStart}
+          onTouchMove={handleMainTouchMove}
+          onTouchEnd={handleMainTouchEnd}
+          className="flex-1 min-w-0 min-h-0 p-2 sm:p-4 overflow-y-auto flex flex-col gap-2.5 sm:gap-3"
+        >
+          {/* Kompaktes PWA-Banner (dauerhaft ausblendbar) */}
           {!pwa.isInstalled && !installBannerDismissed && (pwa.isMobile || pwa.canNativeInstall) && (
-            <div className="rounded-xl bg-[#1473e6]/15 border border-[#1473e6]/50 px-3 py-2 flex items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 min-w-0">
+            <div className="rounded-xl bg-[#1473e6]/15 border border-[#1473e6]/50 px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs shrink-0">
+              <div className="flex items-center gap-1.5 min-w-0">
                 <Smartphone className="h-4 w-4 text-[#1473e6] dark:text-[#60A5FA] shrink-0" />
-                <span className="font-bold truncate">
-                  HR Cloud als App auf dem Startbildschirm speichern
-                </span>
+                <span className="font-bold truncate">Als App installieren</span>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
                   onClick={() => void pwa.triggerInstall()}
-                  className="inline-flex items-center gap-1 rounded-lg bg-[#1473e6] hover:bg-[#0d66d0] text-white px-2.5 py-1 font-extrabold text-[11px] shadow-sm"
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#1473e6] text-white px-2.5 py-1 font-extrabold text-xs shadow-sm"
                 >
-                  <Download className="h-3.5 w-3.5" /> Installieren
+                  <Download className="h-3.5 w-3.5" /> Laden
                 </button>
                 <button
                   type="button"
-                  onClick={() => setInstallBannerDismissed(true)}
+                  onClick={dismissInstallBanner}
                   className="p-1 rounded-lg hover:bg-black/10 dark:hover:bg-white/10"
-                  title="Ausblenden"
+                  title="Nicht mehr anzeigen"
+                  aria-label="Banner schliessen"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-4 w-4" />
                 </button>
               </div>
             </div>
           )}
+
           <ParentApprovalBanner currentUser={user} />
 
-          {(activeModule === 'pony' || activeModule === 'dashboard') && (
-            <div className="w-full space-y-3">
-              {/* Startseiten-Tab-Umschalter: Pony-Einteilungsplan (Standard) | Dashboard */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#B8B8B8] dark:border-[#424242] pb-2">
-                <div className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto rounded-xl bg-[#C8C8C8] dark:bg-[#1E1E1E] p-1 border border-[#A8A8A8] dark:border-[#3E3E3E] shadow-sm">
-                  <button
-                    type="button"
-                    onClick={() => navigateTo('pony')}
-                    className={`inline-flex items-center justify-center gap-2 px-3 sm:px-4 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-bold transition ${
-                      (activeModule === 'pony' || homeTab === 'pony') && activeModule !== 'dashboard'
-                        ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
-                        : 'text-[#333333] dark:text-[#CCCCCC] hover:bg-black/5 dark:hover:bg-white/5'
-                    }`}
-                  >
-                    <IconPony className="h-4 w-4 shrink-0" />
-                    <span>Pony-Plan</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigateTo('dashboard')}
-                    className={`inline-flex items-center justify-center gap-2 px-3 sm:px-4 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-bold transition ${
-                      activeModule === 'dashboard'
-                        ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
-                        : 'text-[#333333] dark:text-[#CCCCCC] hover:bg-black/5 dark:hover:bg-white/5'
-                    }`}
-                  >
-                    <IconDashboard className="h-4 w-4 shrink-0" />
-                    <span>Dashboard</span>
-                  </button>
+          <div
+            key={activeModule}
+            className={`w-full flex-1 min-h-0 flex flex-col gap-3 ${
+              swipeDirAnim === 'right'
+                ? 'hr-swipe-in-right'
+                : swipeDirAnim === 'left'
+                ? 'hr-swipe-in-left'
+                : ''
+            }`}
+          >
+            {(activeModule === 'pony' || activeModule === 'dashboard') && (
+              <div className="w-full space-y-2.5 sm:space-y-3">
+                {/* Startseiten-Tab-Umschalter: nur auf Desktop/Tablet (>= md) — mobil spart das 60px Platz! */}
+                <div className="hidden md:flex flex-wrap items-center justify-between gap-2 border-b border-[#B8B8B8] dark:border-[#424242] pb-2">
+                  <div className="inline-flex rounded-xl bg-[#C8C8C8] dark:bg-[#1E1E1E] p-1 border border-[#A8A8A8] dark:border-[#3E3E3E] shadow-sm">
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('pony')}
+                      className={`inline-flex items-center justify-center gap-2 px-4 py-1.5 rounded-lg text-sm font-bold transition ${
+                        (activeModule === 'pony' || homeTab === 'pony') && activeModule !== 'dashboard'
+                          ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
+                          : 'text-[#333333] dark:text-[#CCCCCC] hover:bg-black/5 dark:hover:bg-white/5'
+                      }`}
+                    >
+                      <IconPony className="h-4 w-4 shrink-0" />
+                      <span>Pony-Plan</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('dashboard')}
+                      className={`inline-flex items-center justify-center gap-2 px-4 py-1.5 rounded-lg text-sm font-bold transition ${
+                        activeModule === 'dashboard'
+                          ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
+                          : 'text-[#333333] dark:text-[#CCCCCC] hover:bg-black/5 dark:hover:bg-white/5'
+                      }`}
+                    >
+                      <IconDashboard className="h-4 w-4 shrink-0" />
+                      <span>Dashboard</span>
+                    </button>
+                  </div>
+
+                  <span className="text-[11px] text-[#555555] dark:text-[#9E9E9E]">
+                    Startseite • Schnellwechsel zwischen Pony-Einteilungsplan &amp; Dashboard
+                  </span>
                 </div>
 
-                <span className="text-[11px] text-[#555555] dark:text-[#9E9E9E] hidden sm:inline">
-                  Startseite • Schnellwechsel zwischen Pony-Einteilungsplan &amp; Dashboard
-                </span>
+                {activeModule === 'dashboard' ? (
+                  <DashboardView
+                    user={user}
+                    summary={summary}
+                    onNavigate={navigateTo}
+                    onRefresh={onRefresh}
+                  />
+                ) : (
+                  <PonyPlanModule user={user} />
+                )}
               </div>
+            )}
 
-              {activeModule === 'dashboard' ? (
-                <DashboardView
-                  user={user}
-                  summary={summary}
-                  onNavigate={navigateTo}
-                  onRefresh={onRefresh}
-                />
-              ) : (
-                <PonyPlanModule user={user} />
-              )}
-            </div>
-          )}
-
-          {activeModule === 'files' && (
-            <FilesModule user={user} searchQuery={globalSearch} onQuotaRefresh={onRefresh} />
-          )}
-          {activeModule === 'team' && (
-            <TeamDirectoryModule
-              currentUser={user}
-              searchQuery={globalSearch}
-              onOpenChat={() => navigateTo('chat')}
-            />
-          )}
-          {activeModule === 'calendar' && <CalendarModule user={user} />}
-          {activeModule === 'shifts' && <ShiftsModule user={user} />}
-          {activeModule === 'finance' && hasFinanceAccess && <FinanceModule user={user} />}
-          {activeModule === 'mail' && <MailModule user={user} />}
-          {activeModule === 'tasks' && <TasksModule user={user} />}
-          {activeModule === 'chat' && <ChatModule user={user} />}
-          {activeModule === 'profile' && (
-            <ProfileModule user={user} onUserChange={onUserChange} onRefresh={onRefresh} />
-          )}
-          {activeModule === 'admin' && hasAdminPanel && (
-            <AdminModule currentUser={user} onRefresh={onRefresh} />
-          )}
-          {activeModule === 'manual' && <ManualModule user={user} />}
-          {activeModule === 'plugins' && <PluginsModule user={user} />}
+            {activeModule === 'files' && (
+              <FilesModule user={user} searchQuery={globalSearch} onQuotaRefresh={onRefresh} />
+            )}
+            {activeModule === 'team' && (
+              <TeamDirectoryModule
+                currentUser={user}
+                searchQuery={globalSearch}
+                onOpenChat={() => navigateTo('chat')}
+              />
+            )}
+            {activeModule === 'calendar' && <CalendarModule user={user} />}
+            {activeModule === 'shifts' && <ShiftsModule user={user} />}
+            {activeModule === 'finance' && hasFinanceAccess && <FinanceModule user={user} />}
+            {activeModule === 'mail' && <MailModule user={user} />}
+            {activeModule === 'tasks' && <TasksModule user={user} />}
+            {activeModule === 'chat' && <ChatModule user={user} />}
+            {activeModule === 'profile' && (
+              <ProfileModule user={user} onUserChange={onUserChange} onRefresh={onRefresh} />
+            )}
+            {activeModule === 'admin' && hasAdminPanel && (
+              <AdminModule currentUser={user} onRefresh={onRefresh} />
+            )}
+            {activeModule === 'manual' && <ManualModule user={user} />}
+          </div>
         </main>
       </div>
 
       {/* ====================================================================
-          MOBILE UNTERE APP-NAVIGATIONSLEISTE (nur Handy/Tablet < lg)
-          Grosse, kindgerechte Daumen-Buttons fuer Stall & Events!
+          MOBILE UNTERE APP-NAVIGATIONSLEISTE (groessere, kontrastreiche Buttons)
          ==================================================================== */}
       <nav className="lg:hidden shrink-0 bg-[#C8C8C8] dark:bg-[#1A1C20] border-t border-[#A8A8A8] dark:border-[#3A3E46] px-1.5 pt-1.5 pb-safe z-30 shadow-[0_-4px_16px_rgba(0,0,0,0.18)]">
         <div className="grid grid-cols-5 gap-1">
-          {mobileBottomItems.map((item) => {
+          {mobileBottomItems.map((item, idx) => {
             const Icon = item.icon;
             const active = activeModule === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => navigateTo(item.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl transition min-h-[52px] ${
+                onClick={() =>
+                  navigateTo(
+                    item.id,
+                    currentPrimaryIdx !== -1 && idx !== currentPrimaryIdx
+                      ? idx > currentPrimaryIdx
+                        ? 'right'
+                        : 'left'
+                      : undefined
+                  )
+                }
+                className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl transition min-h-[54px] ${
                   active
                     ? 'bg-[#1473e6] text-white shadow-sm'
-                    : 'text-[#2C2C2C] dark:text-[#C8CDD5] active:bg-black/10 dark:active:bg-white/10'
+                    : 'text-[#1E1E1E] dark:text-[#DCE0E8] active:bg-black/10 dark:active:bg-white/10'
                 }`}
               >
                 <Icon className="h-5 w-5 shrink-0" />
-                <span className="text-[11px] font-extrabold leading-tight truncate max-w-full">
+                <span className="text-xs font-extrabold leading-tight truncate max-w-full">
                   {item.shortLabel}
                 </span>
               </button>
@@ -616,31 +873,31 @@ export function CloudShell({
           <button
             type="button"
             onClick={() => setMobileMenuOpen((v) => !v)}
-            className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl transition min-h-[52px] ${
+            className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl transition min-h-[54px] ${
               mobileMenuOpen || isInMoreMenu
                 ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
-                : 'text-[#2C2C2C] dark:text-[#C8CDD5] active:bg-black/10 dark:active:bg-white/10'
+                : 'text-[#1E1E1E] dark:text-[#DCE0E8] active:bg-black/10 dark:active:bg-white/10'
             }`}
           >
             <LayoutGrid className="h-5 w-5 shrink-0" />
-            <span className="text-[11px] font-extrabold leading-tight">Mehr</span>
+            <span className="text-xs font-extrabold leading-tight">Mehr</span>
           </button>
         </div>
       </nav>
 
       {/* ====================================================================
-          MOBILE "MEHR"-APP-STARTER SHEET (Grosse Kacheln fuer Kinder & Eltern)
+          MOBILE "MEHR"-APP-STARTER SHEET (Grosse Kacheln + Sehhilfe-Schalter)
          ==================================================================== */}
       {mobileMenuOpen && (
         <div className="lg:hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex flex-col justify-end">
           <div className="flex-1" onClick={() => setMobileMenuOpen(false)} />
-          <div className="rounded-t-3xl bg-[#EDEDED] dark:bg-[#24272D] border-t-2 border-[#B0B0B0] dark:border-[#444A54] shadow-2xl max-h-[82dvh] flex flex-col overflow-hidden pb-safe">
+          <div className="rounded-t-3xl bg-[#EDEDED] dark:bg-[#24272D] border-t-2 border-[#B0B0B0] dark:border-[#444A54] shadow-2xl max-h-[84dvh] flex flex-col overflow-hidden pb-safe">
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#CCCCCC] dark:border-[#3A3F48]">
               <div className="flex items-center gap-2.5">
                 <HRBrandLogo className="h-7 w-7" />
                 <div>
-                  <div className="font-extrabold text-sm">Alle Bereiche</div>
-                  <div className="text-[11px] text-[#5A5A5A] dark:text-[#9CA3AF]">
+                  <div className="font-extrabold text-base">Alle Bereiche</div>
+                  <div className="text-xs text-[#5A5A5A] dark:text-[#B0B7C3]">
                     Hallo {user.profile.displayName || user.username} • {getRoleLabel(user.role)}
                   </div>
                 </div>
@@ -649,43 +906,63 @@ export function CloudShell({
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
                 className="p-2 rounded-xl bg-black/10 dark:bg-white/10"
+                aria-label="Menue schliessen"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
-              {/* Schnellaktion: Abwesend melden */}
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setAbsenceModalOpen(true);
-                }}
-                className="w-full rounded-2xl bg-rose-600 hover:bg-rose-700 text-white px-4 py-3.5 font-extrabold text-sm flex items-center justify-center gap-2.5 shadow-md"
-              >
-                <UserMinus className="h-5 w-5" />
-                <span>
-                  {myActiveAbsence
-                    ? 'Meine Abwesenheit verwalten (Aktiv)'
-                    : 'Krank / Urlaub / Abwesend melden'}
-                </span>
-              </button>
-
-              {/* Schnellaktion: Als App installieren (PWA) */}
-              {!pwa.isInstalled && (
+            <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
+              {/* Schnellaktionen: Abwesend + Grosse Schrift */}
+              <div className="grid grid-cols-1 gap-2">
                 <button
                   type="button"
                   onClick={() => {
                     setMobileMenuOpen(false);
-                    void pwa.triggerInstall();
+                    setAbsenceModalOpen(true);
                   }}
-                  className="w-full rounded-2xl bg-[#1473e6] hover:bg-[#0d66d0] text-white px-4 py-3 font-extrabold text-sm flex items-center justify-center gap-2.5 shadow-md"
+                  className="w-full rounded-2xl bg-rose-600 hover:bg-rose-700 text-white px-4 py-3.5 font-extrabold text-sm flex items-center justify-center gap-2.5 shadow-md"
                 >
-                  <Download className="h-5 w-5" />
-                  <span>Als App auf dem Handy installieren</span>
+                  <UserMinus className="h-5 w-5" />
+                  <span>
+                    {myActiveAbsence
+                      ? 'Meine Abwesenheit verwalten (Aktiv)'
+                      : 'Krank / Urlaub / Abwesend melden'}
+                  </span>
                 </button>
-              )}
+
+                <button
+                  type="button"
+                  onClick={toggleLargeText}
+                  className={`w-full rounded-2xl px-4 py-3 font-extrabold text-sm flex items-center justify-between border-2 transition ${
+                    largeTextMode
+                      ? 'bg-[#1473e6] text-white border-[#1473e6]'
+                      : 'bg-white dark:bg-[#2E323A] border-[#C8C8C8] dark:border-[#424852]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Eye className="h-5 w-5" />
+                    Grosse Schrift &amp; klarer Kontrast
+                  </span>
+                  <span className="text-xs px-2.5 py-0.5 rounded-full bg-black/15">
+                    {largeTextMode ? 'EIN' : 'AUS'}
+                  </span>
+                </button>
+
+                {!pwa.isInstalled && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      void pwa.triggerInstall();
+                    }}
+                    className="w-full rounded-2xl bg-[#2E3238] dark:bg-[#1473e6]/20 border-2 border-[#1473e6] text-white dark:text-[#93C5FD] px-4 py-3 font-extrabold text-sm flex items-center justify-center gap-2"
+                  >
+                    <Download className="h-5 w-5" />
+                    <span>Als App auf dem Handy installieren</span>
+                  </button>
+                )}
+              </div>
 
               {/* Grosse App-Kacheln */}
               <div className="grid grid-cols-3 gap-2.5">
@@ -699,7 +976,7 @@ export function CloudShell({
                         key={item.id}
                         type="button"
                         onClick={() => navigateTo(item.id)}
-                        className={`rounded-2xl p-3 border-2 flex flex-col items-center justify-center gap-2 text-center transition min-h-[86px] ${
+                        className={`rounded-2xl p-3 border-2 flex flex-col items-center justify-center gap-2 text-center transition min-h-[90px] ${
                           active
                             ? 'bg-[#1473e6] text-white border-[#1473e6] shadow-md'
                             : 'bg-white dark:bg-[#2E323A] border-[#C8C8C8] dark:border-[#424852] active:scale-[0.98]'

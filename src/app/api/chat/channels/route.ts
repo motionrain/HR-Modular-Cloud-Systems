@@ -52,6 +52,8 @@ export async function GET() {
             .aggregate<{
               _id: string;
               lastContent: string;
+              lastGifUrl?: string | null;
+              lastAttachedName?: string | null;
               lastAt: string;
               lastSender: string;
               messageCount: number;
@@ -62,6 +64,8 @@ export async function GET() {
                 $group: {
                   _id: '$channelId',
                   lastContent: { $first: '$content' },
+                  lastGifUrl: { $first: '$gifUrl' },
+                  lastAttachedName: { $first: '$attachedNodeName' },
                   lastAt: { $first: '$createdAt' },
                   lastSender: { $first: '$senderDisplayName' },
                   messageCount: { $sum: 1 },
@@ -87,7 +91,7 @@ export async function GET() {
           peerStatusMessage: peer?.profile.statusMessage || '',
           peerLastSeenAt: peer?.lastSeenAt || null,
           peerIsLoggedIn: Boolean(peer?.isLoggedIn),
-          lastMessage: meta?.lastContent || '',
+          lastMessage: meta?.lastContent || (meta?.lastGifUrl ? '🎞️ GIF' : meta?.lastAttachedName ? `📎 ${meta.lastAttachedName}` : ''),
           lastMessageAt: meta?.lastAt || ch.createdAt,
           lastSender: meta?.lastSender || '',
           messageCount: meta?.messageCount || 0,
@@ -96,7 +100,7 @@ export async function GET() {
       return {
         ...ch,
         displayName: ch.name,
-        lastMessage: meta?.lastContent || '',
+        lastMessage: meta?.lastContent || (meta?.lastGifUrl ? '🎞️ GIF' : meta?.lastAttachedName ? `📎 ${meta.lastAttachedName}` : ''),
         lastMessageAt: meta?.lastAt || ch.createdAt,
         lastSender: meta?.lastSender || '',
         messageCount: meta?.messageCount || 0,

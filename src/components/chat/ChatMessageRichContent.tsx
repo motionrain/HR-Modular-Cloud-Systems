@@ -5,6 +5,7 @@ import { ExternalLink, Play } from 'lucide-react';
 
 const URL_REGEX = /(https?:\/\/[^\s<>"']+)/gi;
 const IMAGE_URL_REGEX = /\.(png|jpe?g|webp|gif)(\?.*)?$/i;
+const INLINE_MD_REGEX = /(\*\*[^*\n]+\*\*|~~[^~\n]+~~|`[^`\n]+`|\*[^*\n]+\*|@[a-zA-Z0-9äöüÄÖÜß._-]{2,32})/g;
 
 function extractYouTubeId(rawUrl: string): string | null {
   try {
@@ -34,6 +35,51 @@ function cleanTrailingPunctuation(url: string): string {
   return url.replace(/[.,;:!?)]+$/, '');
 }
 
+function renderFormattedTextSegment(segment: string, keyPrefix: string): React.ReactNode[] {
+  const tokens = segment.split(INLINE_MD_REGEX);
+  return tokens.map((tok, i) => {
+    const k = `${keyPrefix}_${i}`;
+    if (tok.startsWith('**') && tok.endsWith('**') && tok.length > 4) {
+      return (
+        <strong key={k} className="font-extrabold text-[#111111] dark:text-white">
+          {tok.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (tok.startsWith('~~') && tok.endsWith('~~') && tok.length > 4) {
+      return (
+        <del key={k} className="opacity-70">
+          {tok.slice(2, -2)}
+        </del>
+      );
+    }
+    if (tok.startsWith('`') && tok.endsWith('`') && tok.length > 2) {
+      return (
+        <code
+          key={k}
+          className="px-1.5 py-0.5 rounded bg-black/10 dark:bg-black/40 font-mono text-[0.9em]"
+        >
+          {tok.slice(1, -1)}
+        </code>
+      );
+    }
+    if (tok.startsWith('*') && tok.endsWith('*') && tok.length > 2) {
+      return <em key={k}>{tok.slice(1, -1)}</em>;
+    }
+    if (tok.startsWith('@') && tok.length >= 3) {
+      return (
+        <span
+          key={k}
+          className="px-1 py-0.2 rounded bg-[#1473e6]/20 text-[#1473e6] dark:text-[#7CC4FA] font-bold"
+        >
+          {tok}
+        </span>
+      );
+    }
+    return <React.Fragment key={k}>{tok}</React.Fragment>;
+  });
+}
+
 interface LinkMeta {
   url: string;
   title: string;
@@ -44,7 +90,7 @@ interface LinkMeta {
 
 const CLIENT_META_CACHE = new Map<string, LinkMeta | null>();
 
-function LinkPreviewCard({ url, isMine }: { url: string; isMine: boolean }) {
+function LinkPreviewCard({ url }: { url: string }) {
   const [meta, setMeta] = useState<LinkMeta | null | undefined>(() =>
     CLIENT_META_CACHE.has(url) ? CLIENT_META_CACHE.get(url) : undefined
   );
@@ -63,7 +109,9 @@ function LinkPreviewCard({ url, isMine }: { url: string; isMine: boolean }) {
         CLIENT_META_CACHE.set(url, null);
         if (active) setMeta(null);
       });
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [meta, url]);
 
   if (!meta) return null;
@@ -73,49 +121,47 @@ function LinkPreviewCard({ url, isMine }: { url: string; isMine: boolean }) {
       href={url}
       target="_blank"
       rel="noopener noreferrer"
-      className={`mt-2 block rounded-lg border-l-4 border-[#1473e6] p-2.5 text-left transition max-w-md ${
-        isMine
-          ? 'bg-black/25 hover:bg-black/35 text-white'
-          : 'bg-[#E2E2E2] dark:bg-[#262626] hover:bg-[#D8D8D8] dark:hover:bg-[#202020] text-[#1E1E1E] dark:text-[#F0F0F0]'
-      }`}
+      className="mt-2 flex items-start justify-between gap-3 rounded-xl border border-[#C4C4C4] dark:border-[#3F444E] border-l-4 border-l-[#1473e6] bg-[#E5E7EB] dark:bg-[#23262C] hover:bg-[#DCDEE3] dark:hover:bg-[#1E2126] p-3 text-left transition max-w-lg"
     >
-      <div className="flex items-center justify-between gap-2 text-[10px] opacity-80 mb-0.5">
-        <span className="font-semibold truncate">{meta.siteName}</span>
-        <ExternalLink className="h-3 w-3 shrink-0" />
+      <div className="min-w-0 flex-1 space-y-1">
+        <div className="flex items-center gap-1.5 text-[11px] text-[#5A5A5A] dark:text-[#9CA3AF]">
+          <span className="font-semibold truncate">{meta.siteName}</span>
+          <ExternalLink className="h-3 w-3 shrink-0" />
+        </div>
+        <div className="text-sm font-bold text-[#1473e6] dark:text-[#60A5FA] leading-snug line-clamp-2">
+          {meta.title}
+        </div>
+        {meta.description && (
+          <div className="text-xs text-[#374151] dark:text-[#CBD5E1] line-clamp-3 leading-relaxed">
+            {meta.description}
+          </div>
+        )}
       </div>
-      <div className="text-xs font-bold leading-snug line-clamp-2">{meta.title}</div>
-      {meta.description && (
-        <div className="text-[11px] opacity-85 mt-1 line-clamp-2">{meta.description}</div>
-      )}
       {meta.image && (
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={meta.image}
           alt={meta.title}
           loading="lazy"
-          className="mt-2 rounded-md max-h-44 w-full object-cover"
+          className="h-16 w-16 sm:h-20 sm:w-20 rounded-lg object-cover shrink-0 border border-black/15"
         />
       )}
     </a>
   );
 }
 
-function YouTubeEmbedCard({ videoId, url, isMine }: { videoId: string; url: string; isMine: boolean }) {
+function YouTubeEmbedCard({ videoId, url }: { videoId: string; url: string }) {
   const [playing, setPlaying] = useState(false);
 
   return (
-    <div
-      className={`mt-2 rounded-lg border-l-4 border-red-600 overflow-hidden w-full max-w-md ${
-        isMine ? 'bg-black/30 text-white' : 'bg-[#E2E2E2] dark:bg-[#242424] text-[#1E1E1E] dark:text-[#F0F0F0]'
-      }`}
-    >
-      <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]">
-        <span className="font-bold text-red-500">YouTube</span>
+    <div className="mt-2 rounded-xl border border-[#C4C4C4] dark:border-[#3F444E] border-l-4 border-l-red-600 overflow-hidden w-full max-w-md bg-[#E5E7EB] dark:bg-[#23262C]">
+      <div className="px-3 py-1.5 flex items-center justify-between gap-2 text-xs">
+        <span className="font-extrabold text-red-500">YouTube</span>
         <a
           href={url}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 opacity-80 hover:opacity-100 underline truncate max-w-[240px]"
+          className="inline-flex items-center gap-1 opacity-80 hover:opacity-100 underline truncate max-w-[220px]"
         >
           <span>Auf YouTube oeffnen</span>
           <ExternalLink className="h-3 w-3 shrink-0" />
@@ -154,7 +200,14 @@ function YouTubeEmbedCard({ videoId, url, isMine }: { videoId: string; url: stri
   );
 }
 
-export function ChatMessageRichContent({ content, isMine }: { content: string; isMine: boolean }) {
+export function ChatMessageRichContent({
+  content,
+  isMine: _isMine,
+}: {
+  content: string;
+  isMine?: boolean;
+}) {
+  void _isMine;
   const parts = content.split(URL_REGEX);
   const uniqueUrls: string[] = [];
   const seen = new Set<string>();
@@ -170,8 +223,8 @@ export function ChatMessageRichContent({ content, isMine }: { content: string; i
   }
 
   return (
-    <div className="space-y-1">
-      <p className="whitespace-pre-wrap break-words">
+    <div className="space-y-1.5">
+      <p className="whitespace-pre-wrap break-words text-[14.5px] sm:text-sm leading-relaxed text-[#1E1E1E] dark:text-[#ECEFF4]">
         {parts.map((part, idx) => {
           if (/^https?:\/\//i.test(part)) {
             const cleaned = cleanTrailingPunctuation(part);
@@ -182,9 +235,7 @@ export function ChatMessageRichContent({ content, isMine }: { content: string; i
                   href={cleaned}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className={`underline break-all ${
-                    isMine ? 'text-sky-100 hover:text-white' : 'text-[#1473e6] dark:text-[#60A5FA]'
-                  }`}
+                  className="underline break-all text-[#1473e6] dark:text-[#60A5FA] hover:opacity-85"
                 >
                   {cleaned}
                 </a>
@@ -192,7 +243,11 @@ export function ChatMessageRichContent({ content, isMine }: { content: string; i
               </React.Fragment>
             );
           }
-          return <React.Fragment key={idx}>{part}</React.Fragment>;
+          return (
+            <React.Fragment key={idx}>
+              {renderFormattedTextSegment(part, `seg_${idx}`)}
+            </React.Fragment>
+          );
         })}
       </p>
 
@@ -200,22 +255,22 @@ export function ChatMessageRichContent({ content, isMine }: { content: string; i
       {uniqueUrls.slice(0, 3).map((url) => {
         const ytId = extractYouTubeId(url);
         if (ytId) {
-          return <YouTubeEmbedCard key={url} videoId={ytId} url={url} isMine={isMine} />;
+          return <YouTubeEmbedCard key={url} videoId={ytId} url={url} />;
         }
         if (IMAGE_URL_REGEX.test(url)) {
           return (
-            <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="mt-2 block">
+            <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="mt-1.5 block">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={url}
                 alt="Bild im Chat"
                 loading="lazy"
-                className="rounded-lg max-h-64 max-w-full object-contain border border-black/15"
+                className="rounded-xl max-h-72 max-w-full object-contain border border-black/15 dark:border-white/10"
               />
             </a>
           );
         }
-        return <LinkPreviewCard key={url} url={url} isMine={isMine} />;
+        return <LinkPreviewCard key={url} url={url} />;
       })}
     </div>
   );

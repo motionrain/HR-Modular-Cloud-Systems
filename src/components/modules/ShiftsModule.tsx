@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ChevronLeft, ChevronRight, Plus, Calendar as CalIcon, BarChart3, Clock,
   Repeat, Trash2, X, RefreshCw, Download, FileSpreadsheet, Lock,
-  Palette, CheckCircle2, AlertCircle, Columns2, Award, Handshake, Flame, XCircle, Ghost, UserPlus, UserMinus, Check, HandHeart, Smartphone, Table2,
+  Palette, CheckCircle2, AlertCircle, Columns2, Award, Handshake, Flame, XCircle, Ghost, UserPlus, UserMinus, Check, HandHeart, Smartphone, Table2, SlidersHorizontal,
 } from 'lucide-react';
 import {
   PublicUser, ShiftCategoryRecord, ShiftRecord, ShiftRecurrence, ShiftType, UserAbsenceRecord,
@@ -139,6 +139,7 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
   const [myChildIds, setMyChildIds] = useState<string[]>([]);
   const [joiningShift, setJoiningShift] = useState<boolean>(false);
   const [mobileShiftMode, setMobileShiftMode] = useState<'cards' | 'grid'>('cards');
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
   const [parentMoveShiftId, setParentMoveShiftId] = useState<string>('');
   const [stats, setStats] = useState<ShiftStatsData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -650,9 +651,224 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
   const topPair = stats?.topTeamPairs?.[0] || null;
 
   return (
-    <div className="w-full flex-1 min-h-0 flex flex-col gap-3">
-      {/* Studio Kopfleiste */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-[#E6E6E6] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] rounded-xl p-3.5 shadow-sm shrink-0">
+    <div className="w-full flex-1 min-h-0 flex flex-col gap-2.5 md:gap-3">
+      {/* HANDY ULTRA-SCHLANKE 1-ZEILEN-LEISTE FUER EVENTPLANER (< md) */}
+      <div className="md:hidden space-y-2 shrink-0">
+        <div className="flex items-center justify-between gap-1.5">
+          {viewMode !== 'stats' ? (
+            <div
+              data-no-page-swipe="true"
+              className="flex-1 flex items-center justify-between rounded-xl border border-[#B0B0B0] dark:border-[#4E5460] bg-[#EDEDED] dark:bg-[#2F333B] overflow-hidden min-h-[44px]"
+            >
+              <button
+                type="button"
+                onClick={() => stepPeriod(-1)}
+                className="p-2.5 active:bg-black/10 dark:active:bg-white/10"
+                aria-label="Vorheriger Zeitraum"
+              >
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setCursorDate(new Date())}
+                className="px-1.5 text-xs font-extrabold text-center truncate"
+                title="Zurueck zu Heute"
+              >
+                {periodTitle}
+              </button>
+              <button
+                type="button"
+                onClick={() => stepPeriod(1)}
+                className="p-2.5 active:bg-black/10 dark:active:bg-white/10"
+                aria-label="Naechster Zeitraum"
+              >
+                <ChevronRight className="h-5 w-5" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setViewMode('week')}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1473e6] text-white px-3 py-2.5 text-sm font-extrabold min-h-[44px]"
+            >
+              <ChevronLeft className="h-4 w-4" /> Zurueck zu Events
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setMobileFiltersOpen((v) => !v)}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-extrabold min-h-[44px] shrink-0 ${
+              mobileFiltersOpen || filterMemberId !== 'all' || filterCategoryId !== 'all'
+                ? 'bg-[#1473e6] text-white border-[#1473e6]'
+                : 'border-[#B0B0B0] dark:border-[#4E5460] bg-[#EDEDED] dark:bg-[#2F333B]'
+            }`}
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+            <span>Filter</span>
+          </button>
+
+          {canManage && (
+            <button
+              type="button"
+              onClick={() => openCreate()}
+              className="inline-flex items-center justify-center rounded-xl bg-[#1473e6] text-white px-3 py-2.5 min-h-[44px] min-w-[44px] shadow-sm shrink-0"
+              aria-label="Neues Event oder Schicht planen"
+            >
+              <Plus className="h-5 w-5" />
+            </button>
+          )}
+        </div>
+
+        {/* Ausklappbares Event-Filter- & Zeitraum-Panel auf dem Handy */}
+        {mobileFiltersOpen && (
+          <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#2B2F36] border border-[#B8B8B8] dark:border-[#464D58] p-3 space-y-3 shadow-md text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-extrabold uppercase tracking-wider text-[11px] opacity-80">
+                Ansicht &amp; Zeitraum
+              </span>
+              {viewMode !== 'stats' && (
+                <div className="inline-flex rounded-xl bg-[#D6D6D6] dark:bg-[#1E2127] p-0.5 border border-[#B4B4B4] dark:border-[#444A54]">
+                  <button
+                    type="button"
+                    onClick={() => setMobileShiftMode('cards')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold ${
+                      mobileShiftMode === 'cards' ? 'bg-[#1473e6] text-white' : ''
+                    }`}
+                  >
+                    <Smartphone className="h-3.5 w-3.5" /> Karten
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMobileShiftMode('grid')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold ${
+                      mobileShiftMode === 'grid' ? 'bg-[#1473e6] text-white' : ''
+                    }`}
+                  >
+                    <Table2 className="h-3.5 w-3.5" /> Raster
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  ['week', '1 Woche'],
+                  ['twoWeeks', '2 Wochen'],
+                  ['fourWeeks', 'Monat'],
+                  ['sixWeeks', '6 Wochen'],
+                  ['stats', 'Statistik'],
+                ] as Array<[ViewMode, string]>
+              ).map(([id, lbl]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setViewMode(id)}
+                  className={`px-2.5 py-2 rounded-xl text-xs font-bold border min-h-[38px] ${
+                    viewMode === id
+                      ? 'bg-[#1473e6] text-white border-[#1473e6]'
+                      : 'bg-white dark:bg-[#22262C] border-[#BDBDBD] dark:border-[#444A54]'
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setCursorDate(new Date())}
+                className="px-2.5 py-2 rounded-xl text-xs font-bold border bg-white dark:bg-[#22262C] border-[#BDBDBD] dark:border-[#444A54] min-h-[38px]"
+              >
+                Heute
+              </button>
+            </div>
+
+            <select
+              value={filterMemberId}
+              onChange={(e) => setFilterMemberId(e.target.value)}
+              className="w-full rounded-xl border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#22262C] px-3 py-2 text-xs font-semibold"
+            >
+              <option value="all">Alle Mitarbeiter</option>
+              <option value="mine">Nur meine Schichten</option>
+              {members.map((m) => (
+                <option key={m._id} value={m._id}>
+                  {m.displayName} (@{m.username})
+                </option>
+              ))}
+            </select>
+
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setFilterCategoryId('all')}
+                className={`px-3 py-1.5 rounded-full text-xs font-bold border ${
+                  filterCategoryId === 'all'
+                    ? 'bg-[#1473e6] text-white border-[#1473e6]'
+                    : 'bg-white dark:bg-[#22262C] border-[#B8B8B8] dark:border-[#4A4A4A]'
+                }`}
+              >
+                Alle Farben
+              </button>
+              {categories.map((cat) => {
+                const active = filterCategoryId === cat._id;
+                return (
+                  <button
+                    key={cat._id}
+                    type="button"
+                    onClick={() => setFilterCategoryId(active ? 'all' : cat._id)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border-2"
+                    style={{
+                      borderColor: cat.colorHex,
+                      backgroundColor: active ? cat.colorHex : hexToRgba(cat.colorHex, 0.14),
+                      color: active ? '#ffffff' : undefined,
+                    }}
+                  >
+                    <span
+                      className="h-2.5 w-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: active ? '#ffffff' : cat.colorHex }}
+                    />
+                    <span>{cat.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[#CCCCCC] dark:border-[#3E444E]">
+              {canManage && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileFiltersOpen(false);
+                    setCategoriesModalOpen(true);
+                  }}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#B0B0B0] dark:border-[#505662] bg-white dark:bg-[#22262C] px-3 py-2 text-xs font-bold min-h-[40px]"
+                >
+                  <Palette className="h-4 w-4 text-[#1473e6]" /> Farben
+                </button>
+              )}
+              <a
+                href={`/api/shifts/export${filterMemberId === 'mine' ? '?mine=1' : ''}`}
+                className="inline-flex items-center justify-center gap-1 rounded-xl bg-[#2E3238] text-white px-3 py-2 text-xs font-bold min-h-[40px]"
+              >
+                <Download className="h-4 w-4 text-[#60A5FA]" /> .ics
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileFiltersOpen(false);
+                  void loadShifts();
+                }}
+                className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#B0B0B0] dark:border-[#505662] bg-white dark:bg-[#22262C] px-3 py-2 text-xs font-bold min-h-[40px]"
+              >
+                <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* DESKTOP Studio Kopfleiste (unveraendert auf >= md) */}
+      <div className="hidden md:flex flex-wrap items-center justify-between gap-3 bg-[#E6E6E6] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] rounded-xl p-3.5 shadow-sm shrink-0">
         <div className="flex items-center gap-3 flex-wrap">
           <div className="h-10 w-10 rounded-lg bg-[#2E3238] text-white flex items-center justify-center shrink-0">
             <IconShifts className="h-5 w-5 text-[#60A5FA]" />
@@ -789,9 +1005,9 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
         </div>
       )}
 
-      {/* Filterzeile + Klickbare Farblegende */}
+      {/* Filterzeile + Klickbare Farblegende (Desktop — mobil sauber im Filter-Menue) */}
       {viewMode !== 'stats' && (
-        <div className="flex flex-wrap items-center justify-between gap-2 px-1 shrink-0 text-xs">
+        <div className="hidden md:flex flex-wrap items-center justify-between gap-2 px-1 shrink-0 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <select
               value={filterMemberId}
@@ -859,21 +1075,43 @@ export function ShiftsModule({ user }: { user: PublicUser }) {
       {/* ====================================================================
           EINHEITLICHE SCROLLBARE ZEITSKALA (1, 2, 4 [Monat] oder 6 Wochen!)
          ==================================================================== */}
+      {viewMode !== 'stats' && mobileShiftMode === 'cards' && (
+        <div className="md:hidden">
+          <ShiftMobileView
+            weeks={visibleWeeks}
+            shifts={filteredShifts}
+            currentUserId={user._id}
+            canManage={canManage}
+            memberMap={memberMap}
+            resolveVisual={resolveShiftVisual}
+            joiningShift={joiningShift}
+            onSelectShift={openShift}
+            onJoinOrLeave={(s, act) => void handleJoinOrLeaveShift(s, act)}
+            onCreateAtDate={(dYmd) => openCreate(dYmd, '10:00', 0)}
+          />
+        </div>
+      )}
+
       {viewMode !== 'stats' && (
-        <ShiftTimelineGrid
-          weeks={visibleWeeks}
-          shiftsByDate={shiftsByDate}
-          todayYmd={todayYmd}
-          currentUserId={user._id}
-          canManage={canManage}
-          compact={viewMode !== 'week'}
-          memberMap={memberMap}
-          resolveVisual={resolveShiftVisual}
-          onClickShift={openShift}
-          onCreateAt={(dYmd, sTime, sSlot) => openCreate(dYmd, sTime, sSlot)}
-          onCommitChange={commitTimelineChange}
-          onQuickJoinShift={(s) => void handleJoinOrLeaveShift(s, 'join')}
-        />
+        <div
+          data-no-page-swipe="true"
+          className={`flex-1 min-h-0 flex flex-col ${mobileShiftMode === 'cards' ? 'hidden md:flex' : 'flex'}`}
+        >
+          <ShiftTimelineGrid
+            weeks={visibleWeeks}
+            shiftsByDate={shiftsByDate}
+            todayYmd={todayYmd}
+            currentUserId={user._id}
+            canManage={canManage}
+            compact={viewMode !== 'week'}
+            memberMap={memberMap}
+            resolveVisual={resolveShiftVisual}
+            onClickShift={openShift}
+            onCreateAt={(dYmd, sTime, sSlot) => openCreate(dYmd, sTime, sSlot)}
+            onCommitChange={commitTimelineChange}
+            onQuickJoinShift={(s) => void handleJoinOrLeaveShift(s, 'join')}
+          />
+        </div>
       )}
 
       {/* ====================================================================

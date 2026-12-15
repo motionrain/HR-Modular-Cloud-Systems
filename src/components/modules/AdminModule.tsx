@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Shield, UserPlus, Users, HardDrive, FolderOpen, Search, Edit3, Trash2,
-  Lock, Unlock, RefreshCw, CheckCircle2, AlertCircle, Crown, Activity, Clock, Info, Globe, Save, Archive, Smartphone,
+  Lock, Unlock, RefreshCw, CheckCircle2, AlertCircle, Crown, Activity, Clock, Info, Globe, Save, Archive, Smartphone, Puzzle,
 } from 'lucide-react';
 import { ActivityLogRecord, GlobalFolderSettings, PublicUser, UserRole } from '@/types';
 import {
@@ -15,6 +15,7 @@ import {
 import { UserEditorModal } from '@/components/admin/UserEditorModal';
 import { BackupCenterPanel } from '@/components/admin/BackupCenterPanel';
 import { LanPwaPanel } from '@/components/admin/LanPwaPanel';
+import { PluginsModule } from '@/components/modules/PluginsModule';
 
 export interface AdminModuleProps {
   currentUser: PublicUser;
@@ -62,7 +63,7 @@ const ACTION_BADGE: Record<string, { label: string; cls: string }> = {
 };
 
 export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
-  const [tab, setTab] = useState<'users' | 'logs' | 'backups' | 'lan'>('users');
+  const [tab, setTab] = useState<'users' | 'logs' | 'backups' | 'lan' | 'plugins'>('users');
   const [users, setUsers] = useState<PublicUser[]>([]);
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [logs, setLogs] = useState<ActivityLogRecord[]>([]);
@@ -419,9 +420,23 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
             Handy &amp; LAN-Freigabe
           </button>
         )}
+        <button
+          type="button"
+          onClick={() => setTab('plugins')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition ${
+            tab === 'plugins'
+              ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
+              : 'bg-[#E2E2E2] dark:bg-[#2C2C2C] text-[#333333] dark:text-[#CCCCCC] hover:bg-[#D4D4D4] dark:hover:bg-[#3A3A3A]'
+          }`}
+        >
+          <Puzzle className="h-4 w-4" />
+          Plugins
+        </button>
       </div>
 
-      {tab === 'lan' && isFullAdmin ? (
+      {tab === 'plugins' ? (
+        <PluginsModule user={currentUser} />
+      ) : tab === 'lan' && isFullAdmin ? (
         <LanPwaPanel onToast={showToast} />
       ) : tab === 'backups' && isFullAdmin ? (
         <BackupCenterPanel

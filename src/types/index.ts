@@ -138,6 +138,7 @@ export interface ChatReplySnapshot {
   senderDisplayName: string;
   contentPreview: string;
   attachedNodeName?: string | null;
+  hasGif?: boolean;
 }
 
 export interface ChatMessage {
@@ -147,7 +148,11 @@ export interface ChatMessage {
   senderUsername: string;
   senderDisplayName: string;
   senderAvatarUrl: string | null;
+  senderRole?: UserRole;
+  senderIsChild?: boolean;
   content: string;
+  gifUrl?: string | null;
+  gifTitle?: string | null;
   attachedNodeId?: string | null;
   attachedNodeName?: string | null;
   attachedNodeMimeType?: string | null;

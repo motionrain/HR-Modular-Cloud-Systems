@@ -18,7 +18,6 @@ import {
   IconTeam,
   IconChat,
   IconManual,
-  IconPlugins,
   IconAdmin,
   IconProfile,
   IconStorage,
@@ -109,17 +108,11 @@ export function DashboardView({ user, summary, onNavigate, onRefresh }: Dashboar
       icon: IconManual,
     },
     {
-      id: 'plugins',
-      title: 'Plugin-Engine',
-      desc: 'WordCraft, GridCraft, DeckCraft (WebAssembly), Wetter-Station, Python & Java.',
-      icon: IconPlugins,
-    },
-    {
       id: 'admin',
       title: user.role === 'admin' ? 'Admin-Center & Quotas' : 'Admin-Panel (Sperren & Log)',
       desc:
         user.role === 'admin'
-          ? 'Benutzer anlegen, Rollen (Admin/Manager/Verwaltung/Benutzer), Globaler Ordner, Quotas & Logs.'
+          ? 'Benutzer, Rollen, Globaler Ordner, Backups, LAN-Freigabe, Plugins & Logs.'
           : 'Benutzerkonten sperren/entsperren und Aktivitaets- sowie Online-Log einsehen.',
       icon: IconAdmin,
       adminPanelOnly: true,

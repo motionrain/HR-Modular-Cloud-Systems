@@ -159,8 +159,50 @@ export function CalendarModule({ user }: { user: PublicUser }) {
   const upcoming = events.filter((e) => new Date(e.endDate).getTime() >= Date.now() - 86400000).slice(0, 15);
 
   return (
-    <div className="w-full flex-1 min-h-0 flex flex-col gap-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-[#E6E6E6] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] rounded-xl p-3.5 shadow-sm">
+    <div className="w-full flex-1 min-h-0 flex flex-col gap-2.5 md:gap-3.5">
+      {/* HANDY SCHLANKE 1-ZEILEN-KALENDERLEISTE (< md) */}
+      <div className="md:hidden flex items-center justify-between gap-1.5 shrink-0">
+        <div
+          data-no-page-swipe="true"
+          className="flex-1 flex items-center justify-between rounded-xl border border-[#B0B0B0] dark:border-[#4E5460] bg-[#EDEDED] dark:bg-[#2F333B] overflow-hidden min-h-[44px]"
+        >
+          <button
+            type="button"
+            onClick={() => month === 0 ? (setMonth(11), setYear((y) => y - 1)) : setMonth((m) => m - 1)}
+            className="p-2.5 active:bg-black/10 dark:active:bg-white/10"
+            aria-label="Vorheriger Monat"
+          >
+            <ChevronLeft className="h-5 w-5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => { setYear(now.getFullYear()); setMonth(now.getMonth()); }}
+            className="px-2 text-sm font-extrabold truncate"
+          >
+            {MONTHS[month]} {year}
+          </button>
+          <button
+            type="button"
+            onClick={() => month === 11 ? (setMonth(0), setYear((y) => y + 1)) : setMonth((m) => m + 1)}
+            className="p-2.5 active:bg-black/10 dark:active:bg-white/10"
+            aria-label="Naechster Monat"
+          >
+            <ChevronRight className="h-5 w-5" />
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => openCreateForDay(new Date())}
+          className="inline-flex items-center justify-center gap-1 rounded-xl bg-[#1473e6] text-white px-3.5 py-2.5 text-sm font-extrabold min-h-[44px] shadow-sm shrink-0"
+        >
+          <Plus className="h-5 w-5" />
+          <span>Neu</span>
+        </button>
+      </div>
+
+      {/* DESKTOP Kalender-Kopfleiste (>= md) */}
+      <div className="hidden md:flex flex-wrap items-center justify-between gap-3 bg-[#E6E6E6] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] rounded-xl p-3.5 shadow-sm">
         <div className="flex items-center gap-3">
           <div className="h-10 w-10 rounded-lg bg-[#2E3238] text-white flex items-center justify-center shrink-0">
             <IconCalendar className="h-5 w-5 text-[#60A5FA]" />

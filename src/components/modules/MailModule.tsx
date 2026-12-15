@@ -5,7 +5,7 @@ import {
   Mail, Inbox, Send, FileText, Trash2, Star, Plus, RefreshCw, Search,
   Reply, ReplyAll, Forward, Paperclip, Download, Server, X, CheckCircle2,
   AlertCircle, MailOpen, Globe, PenTool, PanelLeftClose, PanelLeftOpen,
-  Columns3, Rows2, Maximize2, Minimize2, ChevronLeft, ChevronRight, Edit3,
+  Columns3, Rows2, Maximize2, Minimize2, ChevronLeft, ChevronRight, Edit3, SlidersHorizontal,
 } from 'lucide-react';
 import {
   MailFolder, MailMessageRecord, MailSignatureRecord, PublicMailAccount, PublicUser,
@@ -69,6 +69,7 @@ export function MailModule({ user }: { user: PublicUser }) {
   const [listWidth, setListWidth] = useState<number>(350);
   const [listHeight, setListHeight] = useState<number>(255);
   const [draggingDivider, setDraggingDivider] = useState<'sidebar' | 'list-x' | 'list-y' | null>(null);
+  const [mobileMailOptionsOpen, setMobileMailOptionsOpen] = useState<boolean>(false);
   const workspaceRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -513,11 +514,18 @@ export function MailModule({ user }: { user: PublicUser }) {
           <div className="p-4 border-b border-[#CCCCCC] dark:border-[#424242] space-y-2.5 bg-[#EDEDED] dark:bg-[#303030] shrink-0">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0 flex-1">
+                <button
+                  type="button"
+                  onClick={() => setSelectedId(null)}
+                  className="lg:hidden inline-flex items-center gap-1 rounded-xl bg-[#1473e6] text-white px-3 py-1.5 text-xs font-extrabold shrink-0 min-h-[38px]"
+                >
+                  <ChevronLeft className="h-4 w-4" /> Zurueck
+                </button>
                 {layoutMode === 'focus-read' && (
                   <button
                     type="button"
                     onClick={() => setLayoutMode('split-right')}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[#B0B0B0] dark:border-[#505050] bg-[#E2E2E2] dark:bg-[#3A3A3A] px-2.5 py-1 text-xs font-semibold shrink-0"
+                    className="hidden lg:inline-flex items-center gap-1 rounded-lg border border-[#B0B0B0] dark:border-[#505050] bg-[#E2E2E2] dark:bg-[#3A3A3A] px-2.5 py-1 text-xs font-semibold shrink-0"
                   >
                     <ChevronLeft className="h-3.5 w-3.5" /> Liste
                   </button>
@@ -731,9 +739,104 @@ export function MailModule({ user }: { user: PublicUser }) {
   );
 
   return (
-    <div className={`w-full flex-1 min-h-0 flex flex-col gap-3 ${draggingDivider ? 'select-none' : ''}`}>
-      {/* Kopfleiste: Hybrid-Modus, Layout-Anpassung, Signaturen, Externe Konten & Neue E-Mail */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#E6E6E6] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] rounded-xl px-3.5 py-2.5 shadow-sm shrink-0">
+    <div className={`w-full flex-1 min-h-0 flex flex-col gap-2.5 lg:gap-3 ${draggingDivider ? 'select-none' : ''}`}>
+      {/* HANDY SCHLANKE 1-ZEILEN-MAILLEISTE (< lg) */}
+      <div className="lg:hidden space-y-2 shrink-0">
+        <div className="flex items-center gap-1.5">
+          <select
+            value={folder}
+            onChange={(e) => {
+              setSelectedId(null);
+              setFolder(e.target.value as MailFolder | 'starred');
+            }}
+            className="flex-1 min-w-0 rounded-xl border border-[#B0B0B0] dark:border-[#4E5460] bg-[#EDEDED] dark:bg-[#2F333B] px-3 py-2 text-sm font-bold min-h-[44px]"
+          >
+            <option value="inbox">Posteingang ({counts.inboxUnread})</option>
+            <option value="starred">Markiert</option>
+            <option value="sent">Gesendet</option>
+            <option value="drafts">Entwuerfe ({counts.drafts})</option>
+            <option value="trash">Papierkorb</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={() => startCompose()}
+            className="inline-flex items-center justify-center gap-1 rounded-xl bg-[#1473e6] text-white px-3.5 py-2 text-sm font-extrabold min-h-[44px] shadow-sm shrink-0"
+          >
+            <Plus className="h-4 w-4" /> Neu
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileMailOptionsOpen((v) => !v)}
+            className={`inline-flex items-center justify-center rounded-xl border px-3 py-2 min-h-[44px] min-w-[44px] shrink-0 ${
+              mobileMailOptionsOpen
+                ? 'bg-[#1473e6] text-white border-[#1473e6]'
+                : 'border-[#B0B0B0] dark:border-[#4E5460] bg-[#EDEDED] dark:bg-[#2F333B]'
+            }`}
+            aria-label="Postfaecher und Mail-Optionen"
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+          </button>
+        </div>
+
+        {mobileMailOptionsOpen && (
+          <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#2B2F36] border border-[#B8B8B8] dark:border-[#464D58] p-3 space-y-2.5 text-xs shadow-md">
+            <select
+              value={accountFilter}
+              onChange={(e) => {
+                setSelectedId(null);
+                setAccountFilter(e.target.value);
+              }}
+              className="w-full rounded-xl border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#22262C] px-3 py-2 text-xs font-bold"
+            >
+              <option value="all">Alle Postfaecher</option>
+              <option value="local">Lokal ({localAddress})</option>
+              {accounts.map((acc) => (
+                <option key={acc._id} value={acc._id}>
+                  {acc.label} ({acc.email})
+                </option>
+              ))}
+            </select>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMailOptionsOpen(false);
+                  setSignaturesModalOpen(true);
+                }}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#B0B0B0] dark:border-[#505662] bg-white dark:bg-[#22262C] px-3 py-2 font-bold min-h-[40px]"
+              >
+                <PenTool className="h-3.5 w-3.5 text-[#1473e6]" /> Signaturen ({signatures.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMailOptionsOpen(false);
+                  setAccountsModalOpen(true);
+                }}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#B0B0B0] dark:border-[#505662] bg-white dark:bg-[#22262C] px-3 py-2 font-bold min-h-[40px]"
+              >
+                <Server className="h-3.5 w-3.5 text-[#1473e6]" /> Konten ({accounts.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMailOptionsOpen(false);
+                  void loadData();
+                }}
+                className="inline-flex items-center justify-center rounded-xl border border-[#B0B0B0] dark:border-[#505662] bg-white dark:bg-[#22262C] px-3 py-2 font-bold min-h-[40px]"
+              >
+                <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* DESKTOP Kopfleiste (>= lg unveraendert) */}
+      <div className="hidden lg:flex flex-wrap items-center justify-between gap-2 bg-[#E6E6E6] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] rounded-xl px-3.5 py-2.5 shadow-sm shrink-0">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#2E3238] text-white dark:bg-[#1473e6] text-xs font-bold shadow-sm">
             <Mail className="h-3.5 w-3.5" />
@@ -839,11 +942,16 @@ export function MailModule({ user }: { user: PublicUser }) {
         </div>
       )}
 
-      {/* FLEXIBLES CLOUD-MAIL PRO WORKSPACE (mit frei ziehbaren Trennlinien!) */}
+      {/* HANDY VOLLBREITEN-MAILANSICHT (< lg: Liste ODER Lesebereich — 100 % Breite!) */}
+      <div className="lg:hidden flex-1 min-h-0 flex flex-col rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] shadow-sm overflow-hidden">
+        {selectedMsg ? renderReadingPane() : renderMessageList()}
+      </div>
+
+      {/* DESKTOP FLEXIBLES CLOUD-MAIL PRO WORKSPACE (>= lg mit frei ziehbaren Trennlinien) */}
       {(
         <div
           ref={workspaceRef}
-          className="flex-1 min-h-0 flex flex-col lg:flex-row rounded-xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] shadow-sm overflow-hidden"
+          className="hidden lg:flex flex-1 min-h-0 flex-row rounded-xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] shadow-sm overflow-hidden"
         >
           {/* Spalte 1: Ordner & Postfaecher (frei breitziehbar & einklappbar) */}
           {sidebarOpen && (

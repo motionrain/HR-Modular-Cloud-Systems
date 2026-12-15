@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight,
   GripVertical, HandHeart, Plus, RefreshCw, Repeat, Settings2,
-  Trash2, UserMinus, UserPlus, X, XCircle, Ghost, Check, ClipboardCheck, History, Smartphone, Table2,
+  Trash2, UserMinus, UserPlus, X, XCircle, Ghost, Check, ClipboardCheck, History, Smartphone, Table2, SlidersHorizontal,
 } from 'lucide-react';
 import {
   PonyAbsenceReason, PonyAssignmentRecord, PonyHorseRecord,
@@ -49,6 +49,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
   const [cursorDate, setCursorDate] = useState<Date>(() => new Date());
   const [mobileSelectedDate, setMobileSelectedDate] = useState<string>(todayYmd);
   const [mobileDisplayMode, setMobileDisplayMode] = useState<'cards' | 'table'>('cards');
+  const [mobileOptionsOpen, setMobileOptionsOpen] = useState<boolean>(false);
   const [filterMode, setFilterMode] = useState<'all' | 'mine' | 'absent'>('all');
 
   const [horses, setHorses] = useState<PonyHorseRecord[]>([]);
@@ -521,9 +522,155 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
       : `KW ${firstParity.kw}–${lastParity.kw} • ${visibleWeeks[0][0].toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })} – ${visibleWeeks[visibleWeeks.length - 1][6].toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' })}`;
 
   return (
-    <div className="w-full space-y-4">
-      {/* Studio Kopfleiste */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-[#E6E6E6] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] rounded-2xl p-4 shadow-sm">
+    <div className="w-full space-y-2.5 md:space-y-4">
+      {/* HANDY ULTRA-SCHLANKE 1-ZEILEN-AKTIONSLEISTE (< md) */}
+      <div className="md:hidden space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          {activeTab === 'plan' ? (
+            <button
+              type="button"
+              onClick={() => openCreateModal()}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1473e6] active:bg-[#0d66d0] text-white px-3.5 py-2.5 text-sm font-extrabold shadow-sm min-h-[44px]"
+            >
+              <Plus className="h-4 w-4 shrink-0" />
+              <span>{canManage ? 'Eintragen' : 'Mich eintragen'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setActiveTab('plan')}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1473e6] text-white px-3.5 py-2.5 text-sm font-extrabold shadow-sm min-h-[44px]"
+            >
+              <ChevronLeft className="h-4 w-4 shrink-0" />
+              <span>Zurueck zum Plan</span>
+            </button>
+          )}
+
+          {canViewHistory && activeTab === 'plan' && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('history')}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#B0B0B0] dark:border-[#4E5460] bg-[#EDEDED] dark:bg-[#2F333B] px-3 py-2.5 text-xs font-extrabold min-h-[44px]"
+              title="Pflege-Historie oeffnen"
+            >
+              <History className="h-4 w-4 text-[#1473e6]" />
+              <span>Log</span>
+            </button>
+          )}
+
+          {activeTab === 'plan' && (
+            <button
+              type="button"
+              onClick={() => setMobileOptionsOpen((v) => !v)}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-extrabold min-h-[44px] transition ${
+                mobileOptionsOpen || filterMode !== 'all' || showAbsentPeopleList || mobileDisplayMode === 'table'
+                  ? 'bg-[#2E3238] text-white border-[#1473e6] dark:bg-[#1473e6]'
+                  : 'border-[#B0B0B0] dark:border-[#4E5460] bg-[#EDEDED] dark:bg-[#2F333B]'
+              }`}
+            >
+              <SlidersHorizontal className="h-4 w-4 shrink-0" />
+              <span>Filter</span>
+              {(filterMode !== 'all' || openAbsences.length > 0) && (
+                <span className="h-2 w-2 rounded-full bg-amber-400" />
+              )}
+            </button>
+          )}
+        </div>
+
+        {/* Ausklappbares, uebersichtliches Optionen- & Filter-Panel auf dem Handy */}
+        {activeTab === 'plan' && mobileOptionsOpen && (
+          <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#2B2F36] border border-[#B8B8B8] dark:border-[#464D58] p-3 space-y-3 shadow-md text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-extrabold uppercase tracking-wider text-[11px] opacity-80">
+                Ansicht &amp; Filter
+              </span>
+              <div className="inline-flex rounded-xl bg-[#D6D6D6] dark:bg-[#1E2127] p-0.5 border border-[#B4B4B4] dark:border-[#444A54]">
+                <button
+                  type="button"
+                  onClick={() => setMobileDisplayMode('cards')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold ${
+                    mobileDisplayMode === 'cards' ? 'bg-[#1473e6] text-white' : ''
+                  }`}
+                >
+                  <Smartphone className="h-3.5 w-3.5" /> Karten
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobileDisplayMode('table')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold ${
+                    mobileDisplayMode === 'table' ? 'bg-[#1473e6] text-white' : ''
+                  }`}
+                >
+                  <Table2 className="h-3.5 w-3.5" /> Tabelle
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              {(
+                [
+                  ['all', 'Alle Eintraege'],
+                  ['mine', 'Nur meine Tage'],
+                  ['absent', `Ersatz (${openAbsences.length})`],
+                ] as const
+              ).map(([id, lbl]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setFilterMode(id)}
+                  className={`px-3 py-2 rounded-xl text-xs font-bold border text-center min-h-[40px] ${
+                    filterMode === id
+                      ? 'bg-[#1473e6] text-white border-[#1473e6]'
+                      : 'bg-white dark:bg-[#22262C] border-[#BDBDBD] dark:border-[#444A54]'
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
+
+              <button
+                type="button"
+                onClick={() => setShowAbsentPeopleList((v) => !v)}
+                className={`px-3 py-2 rounded-xl text-xs font-bold border text-center min-h-[40px] ${
+                  showAbsentPeopleList
+                    ? 'bg-rose-600 text-white border-rose-600'
+                    : 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/40'
+                }`}
+              >
+                Abwesend ({userAbsences.length})
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[#CCCCCC] dark:border-[#3E444E]">
+              {canManage && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOptionsOpen(false);
+                    setHorsesModalOpen(true);
+                  }}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#B0B0B0] dark:border-[#505662] bg-white dark:bg-[#22262C] px-3 py-2 text-xs font-bold min-h-[40px]"
+                >
+                  <Settings2 className="h-4 w-4 text-[#1473e6]" /> Ponys verwalten
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOptionsOpen(false);
+                  void loadPlan();
+                }}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#B0B0B0] dark:border-[#505662] bg-white dark:bg-[#22262C] px-3 py-2 text-xs font-bold min-h-[40px]"
+              >
+                <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Neu laden
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* DESKTOP Studio Kopfleiste (unveraendert auf >= md) */}
+      <div className="hidden md:flex flex-wrap items-center justify-between gap-3 bg-[#E6E6E6] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] rounded-2xl p-4 shadow-sm">
         <div className="flex items-center gap-3.5">
           <div className="h-12 w-12 rounded-xl bg-[#2E3238] text-white flex items-center justify-center shrink-0 shadow">
             <IconPony className="h-6 w-6 text-amber-400" />
@@ -820,8 +967,8 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
         </div>
       )}
 
-      {/* FILTERLEISTE & HINWEISE */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
+      {/* FILTERLEISTE & HINWEISE (Desktop — mobil sauber im Filter-Menue) */}
+      <div className="hidden md:flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
         <div className="flex flex-wrap items-center gap-1.5">
           {(
             [
@@ -1075,7 +1222,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
               </div>
 
               {/* Matrix-Tabelle: Links Pferde/Ponys, Oben Wochentage Mo–So */}
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto" data-no-page-swipe="true">
                 <table className="w-full min-w-[960px] border-collapse table-fixed">
                   <thead>
                     <tr
