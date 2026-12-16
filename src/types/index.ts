@@ -59,6 +59,8 @@ export interface UserRecord {
   parentUserIds?: string[];
   /** Frei vom Admin angelegte Zusatz-Rollen (z. B. Event-Team, Ponyfuehrer, Vorstand) */
   customRoleIds?: string[];
+  /** Eigene gespeicherte Wetter-Standorte fuer das Dashboard-Wetterwidget */
+  weatherLocations?: WeatherLocationRecord[];
   profile: UserProfile;
   lastSeenAt?: string | null;
   lastLoginAt?: string | null;
@@ -854,4 +856,21 @@ export interface SystemUpdateRunState {
   restartScheduled: boolean;
   error: string | null;
   logs: string[];
+}
+
+/* ============================================================================
+   Wetter-Standortverwaltung (pro Benutzerkonto gespeichert)
+   ============================================================================ */
+
+export interface WeatherLocationRecord {
+  id: string;
+  name: string;
+  label?: string;
+  region?: string;
+  country?: string;
+  postcode?: string;
+  lat: number;
+  lon: number;
+  isDefault?: boolean;
+  createdAt: string;
 }

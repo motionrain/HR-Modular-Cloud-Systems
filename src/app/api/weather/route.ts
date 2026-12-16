@@ -160,13 +160,33 @@ export async function GET(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const forceRefresh = searchParams.get('refresh') === '1';
+
+    const rawLat = searchParams.get('lat');
+    const rawLon = searchParams.get('lon');
+    const parsedLat = rawLat !== null && rawLat !== '' ? Number(rawLat) : NaN;
+    const parsedLon = rawLon !== null && rawLon !== '' ? Number(rawLon) : NaN;
+    const hasCoords =
+      Number.isFinite(parsedLat) &&
+      Number.isFinite(parsedLon) &&
+      parsedLat >= -90 &&
+      parsedLat <= 90 &&
+      parsedLon >= -180 &&
+      parsedLon <= 180;
+
     const requestedCity = (
+      searchParams.get('name') ||
       searchParams.get('city') ||
       user.profile.location ||
       'Rheinfelden'
-    ).trim().slice(0, 80);
+    )
+      .trim()
+      .slice(0, 80);
+    const requestedRegion = (searchParams.get('region') || '').trim().slice(0, 80);
+    const requestedCountry = (searchParams.get('country') || '').trim().slice(0, 80);
 
-    const cacheKey = requestedCity.toLowerCase();
+    const cacheKey = hasCoords
+      ? `coord:${parsedLat.toFixed(3)},${parsedLon.toFixed(3)}:${requestedCity.toLowerCase()}`
+      : `city:${requestedCity.toLowerCase()}`;
     const cached = WEATHER_CACHE.get(cacheKey);
     if (!forceRefresh && cached && cached.expires > Date.now()) {
       return NextResponse.json(
@@ -179,24 +199,38 @@ export async function GET(req: NextRequest) {
     const timeout = setTimeout(() => controller.abort(), 9000);
 
     try {
-      const geoRes = await fetch(
-        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(requestedCity)}&count=1&language=de&format=json`,
-        { signal: controller.signal, cache: 'no-store' }
-      );
-      if (!geoRes.ok) {
-        return NextResponse.json({ enabled: true, error: 'Ortssuche nicht erreichbar.' }, { status: 502 });
-      }
-      const geoJson = await geoRes.json();
-      const hit = geoJson?.results?.[0];
-      if (!hit) {
-        return NextResponse.json(
-          { enabled: true, error: `Ort „${requestedCity}“ wurde nicht gefunden.` },
-          { status: 404 }
-        );
-      }
+      let lat: number;
+      let lon: number;
+      let resolvedCity = requestedCity;
+      let resolvedRegion = requestedRegion;
+      let resolvedCountry = requestedCountry;
 
-      const lat = Number(hit.latitude);
-      const lon = Number(hit.longitude);
+      if (hasCoords) {
+        lat = parsedLat;
+        lon = parsedLon;
+      } else {
+        const geoRes = await fetch(
+          `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(requestedCity)}&count=1&language=de&format=json`,
+          { signal: controller.signal, cache: 'no-store' }
+        );
+        if (!geoRes.ok) {
+          return NextResponse.json({ enabled: true, error: 'Ortssuche nicht erreichbar.' }, { status: 502 });
+        }
+        const geoJson = await geoRes.json();
+        const hit = geoJson?.results?.[0];
+        if (!hit) {
+          return NextResponse.json(
+            { enabled: true, error: `Ort „${requestedCity}“ wurde nicht gefunden.` },
+            { status: 404 }
+          );
+        }
+
+        lat = Number(hit.latitude);
+        lon = Number(hit.longitude);
+        resolvedCity = hit.name || requestedCity;
+        resolvedRegion = hit.admin1 || '';
+        resolvedCountry = hit.country || '';
+      }
 
       const forecastUrl =
         `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
@@ -296,9 +330,9 @@ export async function GET(req: NextRequest) {
       const aqiVal = aq?.current?.european_aqi !== undefined ? Math.round(Number(aq.current.european_aqi)) : null;
 
       const payload: WeatherPayload = {
-        city: hit.name || requestedCity,
-        region: hit.admin1 || '',
-        country: hit.country || '',
+        city: resolvedCity,
+        region: resolvedRegion,
+        country: resolvedCountry,
         lat,
         lon,
         fetchedAt: new Date().toISOString(),

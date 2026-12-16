@@ -4,8 +4,10 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Sun, CloudSun, Cloud, CloudFog, CloudRain, Snowflake, CloudLightning,
   Wind, Droplets, MapPin, RefreshCw, Search, Sunrise, Sunset, Gauge,
-  Maximize2, Minimize2, Compass, Layers,
+  Maximize2, Minimize2, Compass, Layers, Plus, Star, Trash2, Settings2,
+  X, Check, Edit3, ArrowUp, ArrowDown, AlertCircle,
 } from 'lucide-react';
+import { WeatherLocationRecord } from '@/types';
 
 type WeatherIconKey = 'sun' | 'partly' | 'cloud' | 'fog' | 'rain' | 'snow' | 'storm';
 
@@ -86,6 +88,21 @@ interface WeatherData {
   daily: WeatherDay[];
 }
 
+interface WeatherSearchHit {
+  geoId: number;
+  name: string;
+  region: string;
+  country: string;
+  countryCode: string;
+  postcode: string;
+  lat: number;
+  lon: number;
+  population: number;
+}
+
+const ACTIVE_LOC_STORAGE_KEY = 'hr_cloud_active_weather_loc_id';
+const LEGACY_CITY_STORAGE_KEY = 'hr_cloud_weather_city';
+
 function WeatherGlyph({ icon, className = 'h-7 w-7' }: { icon: WeatherIconKey; className?: string }) {
   switch (icon) {
     case 'sun': return <Sun className={`${className} text-amber-400`} />;
@@ -135,13 +152,27 @@ function uvDotColor(uv: number | null): string {
 }
 
 export function WeatherWidget({ defaultCity }: { defaultCity?: string }) {
-  const [city, setCity] = useState<string>('');
-  const [cityInput, setCityInput] = useState<string>('');
-  const [editingCity, setEditingCity] = useState<boolean>(false);
+  const [locations, setLocations] = useState<WeatherLocationRecord[]>([]);
+  const [locationsLoaded, setLocationsLoaded] = useState<boolean>(false);
+  const [activeLocId, setActiveLocId] = useState<string | null>(null);
+  const [fallbackCity, setFallbackCity] = useState<string>('');
+
   const [enabled, setEnabled] = useState<boolean>(true);
   const [weather, setWeather] = useState<WeatherData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+
+  // Standort-Manager Modal State
+  const [managerOpen, setManagerOpen] = useState<boolean>(false);
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [searchHits, setSearchHits] = useState<WeatherSearchHit[]>([]);
+  const [searching, setSearching] = useState<boolean>(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [newLabelInput, setNewLabelInput] = useState<string>('');
+  const [busyLocAction, setBusyLocAction] = useState<boolean>(false);
+  const [managerMsg, setManagerMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [editingLabelId, setEditingLabelId] = useState<string | null>(null);
+  const [editingLabelValue, setEditingLabelValue] = useState<string>('');
 
   const [selectedDayIdx, setSelectedDayIdx] = useState<number>(0);
   const [chartMode, setChartMode] = useState<'temp' | 'rain'>('temp');
@@ -157,44 +188,268 @@ export function WeatherWidget({ defaultCity }: { defaultCity?: string }) {
     return () => clearInterval(t);
   }, []);
 
+  // 1. Gespeicherte Standorte des Benutzers aus MongoDB laden
   useEffect(() => {
-    const saved = typeof window !== 'undefined' ? window.localStorage.getItem('hr_cloud_weather_city') : null;
-    const initial = (saved || defaultCity || 'Rheinfelden').trim();
-    setCity(initial);
-    setCityInput(initial);
+    let active = true;
+    const loadSavedLocations = async () => {
+      try {
+        const res = await fetch('/api/weather/locations', { cache: 'no-store' });
+        if (res.ok && active) {
+          const json = await res.json();
+          const list: WeatherLocationRecord[] = Array.isArray(json.locations) ? json.locations : [];
+          setLocations(list);
+          if (list.length > 0) {
+            const storedId =
+              typeof window !== 'undefined'
+                ? window.localStorage.getItem(ACTIVE_LOC_STORAGE_KEY)
+                : null;
+            const matchedStored = storedId ? list.find((l) => l.id === storedId) : null;
+            const defaultLoc = list.find((l) => l.isDefault) || list[0];
+            setActiveLocId((matchedStored || defaultLoc).id);
+          } else {
+            const legacy =
+              typeof window !== 'undefined'
+                ? window.localStorage.getItem(LEGACY_CITY_STORAGE_KEY)
+                : null;
+            setFallbackCity((legacy || defaultCity || 'Rheinfelden').trim() || 'Rheinfelden');
+          }
+        } else if (active) {
+          setFallbackCity((defaultCity || 'Rheinfelden').trim() || 'Rheinfelden');
+        }
+      } catch {
+        if (active) {
+          setFallbackCity((defaultCity || 'Rheinfelden').trim() || 'Rheinfelden');
+        }
+      } finally {
+        if (active) setLocationsLoaded(true);
+      }
+    };
+    void loadSavedLocations();
+    return () => {
+      active = false;
+    };
   }, [defaultCity]);
 
-  const loadWeather = useCallback(async (targetCity: string, force = false) => {
-    if (!targetCity) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch(
-        `/api/weather?city=${encodeURIComponent(targetCity)}${force ? '&refresh=1' : ''}`,
-        { cache: 'no-store' }
-      );
-      const json = await res.json();
-      if (json.enabled === false) {
-        setEnabled(false);
-        return;
-      }
-      setEnabled(true);
-      if (!res.ok || !json.weather) {
-        setError(json.error || 'Wetter konnte nicht geladen werden.');
-        return;
-      }
-      setWeather(json.weather);
-      setSelectedDayIdx(0);
-    } catch {
-      setError('Wetterdienst nicht erreichbar.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const activeLocation = useMemo(
+    () => (activeLocId ? locations.find((l) => l.id === activeLocId) || null : null),
+    [activeLocId, locations]
+  );
 
+  const loadWeather = useCallback(
+    async (
+      target: { loc?: WeatherLocationRecord | null; city?: string },
+      force = false
+    ) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const params = new URLSearchParams();
+        if (target.loc) {
+          params.set('lat', String(target.loc.lat));
+          params.set('lon', String(target.loc.lon));
+          params.set('name', target.loc.name);
+          if (target.loc.region) params.set('region', target.loc.region);
+          if (target.loc.country) params.set('country', target.loc.country);
+        } else {
+          const cityStr = (target.city || 'Rheinfelden').trim();
+          if (!cityStr) return;
+          params.set('city', cityStr);
+        }
+        if (force) params.set('refresh', '1');
+
+        const res = await fetch(`/api/weather?${params.toString()}`, { cache: 'no-store' });
+        const json = await res.json();
+        if (json.enabled === false) {
+          setEnabled(false);
+          return;
+        }
+        setEnabled(true);
+        if (!res.ok || !json.weather) {
+          setError(json.error || 'Wetter konnte nicht geladen werden.');
+          return;
+        }
+        setWeather(json.weather);
+        setSelectedDayIdx(0);
+      } catch {
+        setError('Wetterdienst nicht erreichbar.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    []
+  );
+
+  // Wetter laden, sobald Standortliste bereit oder aktiver Standort gewechselt wird
   useEffect(() => {
-    if (city) void loadWeather(city);
-  }, [city, loadWeather]);
+    if (!locationsLoaded) return;
+    if (activeLocation) {
+      void loadWeather({ loc: activeLocation });
+    } else if (fallbackCity) {
+      void loadWeather({ city: fallbackCity });
+    }
+  }, [activeLocation, fallbackCity, loadWeather, locationsLoaded]);
+
+  // Live-Ortsuche (Autocomplete) im Standort-Manager
+  useEffect(() => {
+    if (!managerOpen) return;
+    const q = searchQuery.trim();
+    if (q.length < 2) {
+      setSearchHits([]);
+      setSearchError(null);
+      setSearching(false);
+      return;
+    }
+
+    let active = true;
+    const timer = setTimeout(async () => {
+      setSearching(true);
+      setSearchError(null);
+      try {
+        const res = await fetch(`/api/weather/search?q=${encodeURIComponent(q)}`, {
+          cache: 'no-store',
+        });
+        const json = await res.json();
+        if (!active) return;
+        if (!res.ok) {
+          setSearchError(json.error || 'Ortssuche fehlgeschlagen.');
+          setSearchHits([]);
+          return;
+        }
+        setSearchHits(Array.isArray(json.results) ? json.results : []);
+      } catch {
+        if (active) {
+          setSearchError('Ortssuche nicht erreichbar.');
+          setSearchHits([]);
+        }
+      } finally {
+        if (active) setSearching(false);
+      }
+    }, 280);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [managerOpen, searchQuery]);
+
+  const selectLocation = (loc: WeatherLocationRecord) => {
+    setActiveLocId(loc.id);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(ACTIVE_LOC_STORAGE_KEY, loc.id);
+    }
+  };
+
+  const handleAddLocation = async (hit: WeatherSearchHit) => {
+    setBusyLocAction(true);
+    setManagerMsg(null);
+    try {
+      const res = await fetch('/api/weather/locations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: hit.name,
+          label: newLabelInput.trim(),
+          region: hit.region,
+          country: hit.country,
+          postcode: hit.postcode,
+          lat: hit.lat,
+          lon: hit.lon,
+          setAsDefault: locations.length === 0,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setManagerMsg({ type: 'err', text: json.error || 'Standort konnte nicht gespeichert werden.' });
+        return;
+      }
+      const nextList: WeatherLocationRecord[] = json.locations || [];
+      setLocations(nextList);
+      const added: WeatherLocationRecord | undefined = json.location || nextList[nextList.length - 1];
+      if (added) {
+        selectLocation(added);
+        // Alten Tippfehler-Key aus localStorage bereinigen
+        if (typeof window !== 'undefined') {
+          window.localStorage.removeItem(LEGACY_CITY_STORAGE_KEY);
+        }
+      }
+      setSearchQuery('');
+      setSearchHits([]);
+      setNewLabelInput('');
+      setManagerMsg({
+        type: 'ok',
+        text: `Standort „${added?.label || hit.name}“ gespeichert und aktiviert.`,
+      });
+    } catch {
+      setManagerMsg({ type: 'err', text: 'Netzwerkfehler beim Speichern.' });
+    } finally {
+      setBusyLocAction(false);
+    }
+  };
+
+  const handlePatchLocation = async (
+    id: string,
+    patch: { label?: string; setAsDefault?: boolean; move?: 'up' | 'down' }
+  ) => {
+    setBusyLocAction(true);
+    setManagerMsg(null);
+    try {
+      const res = await fetch('/api/weather/locations', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, ...patch }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setManagerMsg({ type: 'err', text: json.error || 'Aktualisierung fehlgeschlagen.' });
+        return;
+      }
+      setLocations(json.locations || []);
+      if (patch.label !== undefined) {
+        setEditingLabelId(null);
+      }
+      if (patch.setAsDefault) {
+        setManagerMsg({ type: 'ok', text: 'Standard-Standort aktualisiert.' });
+      }
+    } catch {
+      setManagerMsg({ type: 'err', text: 'Netzwerkfehler.' });
+    } finally {
+      setBusyLocAction(false);
+    }
+  };
+
+  const handleDeleteLocation = async (loc: WeatherLocationRecord) => {
+    setBusyLocAction(true);
+    setManagerMsg(null);
+    try {
+      const res = await fetch(`/api/weather/locations?id=${encodeURIComponent(loc.id)}`, {
+        method: 'DELETE',
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setManagerMsg({ type: 'err', text: json.error || 'Loeschen fehlgeschlagen.' });
+        return;
+      }
+      const nextList: WeatherLocationRecord[] = json.locations || [];
+      setLocations(nextList);
+      if (activeLocId === loc.id) {
+        const nextActive = nextList.find((l) => l.isDefault) || nextList[0] || null;
+        if (nextActive) {
+          selectLocation(nextActive);
+        } else {
+          setActiveLocId(null);
+          if (typeof window !== 'undefined') {
+            window.localStorage.removeItem(ACTIVE_LOC_STORAGE_KEY);
+          }
+          setFallbackCity((defaultCity || 'Rheinfelden').trim() || 'Rheinfelden');
+        }
+      }
+      setManagerMsg({ type: 'ok', text: `Standort „${loc.label || loc.name}“ entfernt.` });
+    } catch {
+      setManagerMsg({ type: 'err', text: 'Netzwerkfehler beim Loeschen.' });
+    } finally {
+      setBusyLocAction(false);
+    }
+  };
 
   const selectedDay = weather?.daily?.[selectedDayIdx] || weather?.daily?.[0] || null;
 
@@ -223,27 +478,93 @@ export function WeatherWidget({ defaultCity }: { defaultCity?: string }) {
 
   if (!enabled) return null;
 
-  const handleCitySubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = cityInput.trim();
-    if (!trimmed) return;
-    if (typeof window !== 'undefined') window.localStorage.setItem('hr_cloud_weather_city', trimmed);
-    setCity(trimmed);
-    setEditingCity(false);
-  };
-
   const buildWindyEmbedUrl = (lat: number, lon: number, overlay: string) =>
     `https://embed.windy.com/embed2.html?lat=${lat.toFixed(3)}&lon=${lon.toFixed(3)}` +
     `&detailLat=${lat.toFixed(3)}&detailLon=${lon.toFixed(3)}` +
     `&width=650&height=450&zoom=7&level=surface&overlay=${overlay}` +
     `&product=ecmwf&menu=&message=true&marker=true&calendar=now&pressure=&type=map&location=coordinates&detail=&metricWind=km%2Fh&metricTemp=%C2%B0C&radarRange=-1`;
 
+  const displayTitle = activeLocation
+    ? activeLocation.label
+      ? `${activeLocation.label} (${activeLocation.name})`
+      : `${activeLocation.name}${activeLocation.region ? `, ${activeLocation.region}` : ''}`
+    : weather
+    ? `${weather.city}${weather.region ? `, ${weather.region}` : weather.country ? `, ${weather.country}` : ''}`
+    : fallbackCity || 'Standort waehlen';
+
   return (
     <section className="rounded-2xl bg-[#E4E4E4] dark:bg-[#1E2228] border border-[#B2B2B2] dark:border-[#3D434D] shadow-lg overflow-hidden text-[#1E1E1E] dark:text-[#F0F2F5]">
       {/* =====================================================================
-          1. HERO-LEISTE (Aktuelles Wetter, Uhrzeit/Datum & Luftqualitaet/UV)
+          1. HERO-LEISTE (Standort-Umschalter, Aktuelles Wetter, Uhr & Umwelt)
          ===================================================================== */}
       <div className="bg-gradient-to-r from-[#262B33] via-[#2C333E] to-[#232830] text-white p-4 sm:p-5 border-b border-white/10 space-y-4">
+        {/* Standort-Schnellauswahlleiste (immer sichtbar, auch im Fehlerfall) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1 hidden sm:inline">
+              Standorte:
+            </span>
+            {locations.length > 0 ? (
+              locations.map((loc) => {
+                const isActive = loc.id === activeLocId;
+                return (
+                  <button
+                    key={loc.id}
+                    type="button"
+                    onClick={() => selectLocation(loc)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition border ${
+                      isActive
+                        ? 'bg-[#1473e6] text-white border-[#60A5FA]/60 shadow-sm'
+                        : 'bg-white/[0.07] hover:bg-white/[0.15] text-slate-200 border-white/10'
+                    }`}
+                    title={`${loc.name}${loc.region ? `, ${loc.region}` : ''}${loc.country ? ` (${loc.country})` : ''}`}
+                  >
+                    {loc.isDefault ? (
+                      <Star className={`h-3 w-3 shrink-0 ${isActive ? 'text-amber-300 fill-amber-300' : 'text-amber-400'}`} />
+                    ) : (
+                      <MapPin className="h-3 w-3 shrink-0 opacity-80" />
+                    )}
+                    <span className="truncate max-w-[160px]">{loc.label || loc.name}</span>
+                  </button>
+                );
+              })
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-white/[0.06] text-slate-300 border border-white/10">
+                <MapPin className="h-3 w-3 text-sky-400" />
+                <span>{fallbackCity || 'Kein Standort gespeichert'}</span>
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setManagerMsg(null);
+                setManagerOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-[#1473e6] text-white px-2.5 py-1 text-xs font-semibold transition border border-white/15"
+              title="Eigene Wetter-Standorte hinzufuegen, benennen oder loeschen"
+            >
+              <Settings2 className="h-3.5 w-3.5" />
+              <span>{locations.length === 0 ? '+ Standort anlegen' : 'Orte verwalten'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                void loadWeather(
+                  activeLocation ? { loc: activeLocation } : { city: fallbackCity },
+                  true
+                )
+              }
+              className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 transition"
+              title="Wetterdaten & Radar neu laden"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
           {/* Links: Aktuelle Temperatur & Ort */}
           <div className="lg:col-span-4 flex items-center gap-4">
@@ -269,52 +590,45 @@ export function WeatherWidget({ defaultCity }: { defaultCity?: string }) {
                     <span>Wolken {weather.current.clouds}%</span>
                   </div>
                   <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                    {editingCity ? (
-                      <form onSubmit={handleCitySubmit} className="flex items-center gap-1.5">
-                        <input
-                          type="text"
-                          autoFocus
-                          value={cityInput}
-                          onChange={(e) => setCityInput(e.target.value)}
-                          placeholder="Stadt eingeben..."
-                          className="rounded-md border border-white/25 bg-black/40 px-2.5 py-1 text-xs text-white outline-none focus:border-[#60A5FA] w-40"
-                        />
-                        <button type="submit" className="rounded-md bg-[#1473e6] px-2.5 py-1 text-xs font-semibold text-white">
-                          OK
-                        </button>
-                        <button type="button" onClick={() => setEditingCity(false)} className="rounded-md bg-white/10 px-2 py-1 text-xs">
-                          ✕
-                        </button>
-                      </form>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setEditingCity(true)}
-                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-300 hover:text-white transition"
-                        title="Standort fuer Wetter & Radar aendern"
-                      >
-                        <MapPin className="h-3.5 w-3.5" />
-                        <span>
-                          {weather.city}
-                          {weather.region ? `, ${weather.region}` : weather.country ? `, ${weather.country}` : ''}
-                        </span>
-                        <Search className="h-3 w-3 opacity-75 ml-0.5" />
-                      </button>
-                    )}
                     <button
                       type="button"
-                      onClick={() => void loadWeather(city, true)}
-                      className="p-1 rounded-md bg-white/10 hover:bg-white/20 transition"
-                      title="Wetterdaten & Radar neu laden"
+                      onClick={() => {
+                        setManagerMsg(null);
+                        setManagerOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-300 hover:text-white transition"
+                      title="Standorte fuer Wetter & Radar verwalten"
                     >
-                      <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+                      <MapPin className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate max-w-[260px]">{displayTitle}</span>
+                      <Search className="h-3 w-3 opacity-75 ml-0.5 shrink-0" />
                     </button>
                   </div>
+                  {error && (
+                    <div className="mt-1.5 text-[11px] font-medium text-amber-300">{error}</div>
+                  )}
                 </div>
               </>
             ) : (
-              <div className="text-sm text-slate-300">
-                {loading ? `Lade Wetterstation fuer ${city}...` : error || 'Keine Wetterdaten'}
+              <div className="min-w-0 space-y-2">
+                <div className="text-sm text-amber-300 font-medium">
+                  {loading
+                    ? `Lade Wetterstation fuer ${displayTitle}...`
+                    : error || 'Noch kein gueltiger Wetter-Standort gewaehlt.'}
+                </div>
+                {!loading && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManagerMsg(null);
+                      setManagerOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#1473e6] hover:bg-[#0d66d0] px-3 py-1.5 text-xs font-bold text-white shadow-sm transition"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Standort suchen &amp; speichern</span>
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -786,6 +1100,292 @@ export function WeatherWidget({ defaultCity }: { defaultCity?: string }) {
                 loading="lazy"
                 className={`w-full border-0 bg-[#1B222C] transition-all ${mapsExpanded ? 'h-[440px]' : 'h-[280px]'}`}
               />
+            </div>
+          </div>
+        </div>
+      )}
+      {/* =====================================================================
+          MODAL: EIGENE WETTER-STANDORTE VERWALTEN (GESPEICHERT PRO BENUTZER)
+         ===================================================================== */}
+      {managerOpen && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="w-full max-w-xl max-h-[90vh] rounded-2xl bg-[#EDEDED] dark:bg-[#262A30] border border-[#A8A8A8] dark:border-[#464C56] shadow-2xl flex flex-col overflow-hidden text-[#1E1E1E] dark:text-[#F0F2F5]">
+            <div className="flex items-center justify-between px-5 py-3.5 bg-[#DFDFDF] dark:bg-[#1E2228] border-b border-[#BDBDBD] dark:border-[#3D434D]">
+              <div className="flex items-center gap-2.5">
+                <div className="h-8 w-8 rounded-lg bg-[#1473e6] text-white flex items-center justify-center">
+                  <MapPin className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-sm">Wetter-Standorte verwalten</h3>
+                  <p className="text-[11px] text-[#5A5A5A] dark:text-[#A3A3A3]">
+                    Eigene Orte (z. B. Ponyhof, Zuhause, Urlaub) — automatisch auf PC &amp; Handy synchronisiert
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setManagerOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-black/10 dark:hover:bg-white/10"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+              {managerMsg && (
+                <div
+                  className={`flex items-center gap-2 rounded-xl px-3.5 py-2.5 border font-medium ${
+                    managerMsg.type === 'ok'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                      : 'bg-rose-50 dark:bg-rose-950/50 border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+                  }`}
+                >
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{managerMsg.text}</span>
+                </div>
+              )}
+
+              {/* 1. Neuen Standort per Live-Suche hinzufuegen */}
+              <div className="rounded-xl bg-white dark:bg-[#1E2228] border border-[#CCCCCC] dark:border-[#3E444E] p-3.5 space-y-2.5">
+                <div className="font-bold text-xs flex items-center gap-1.5">
+                  <Plus className="h-3.5 w-3.5 text-[#1473e6]" />
+                  <span>Neuen Standort suchen &amp; hinzufuegen</span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="relative">
+                    <Search className="h-3.5 w-3.5 text-[#666666] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      autoFocus
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Ort oder PLZ tippen (z. B. Rheinfelden, Karsau)..."
+                      className="w-full rounded-lg border border-[#A8A8A8] dark:border-[#525864] bg-[#F8F8F8] dark:bg-[#262B33] pl-8 pr-3 py-2 outline-none focus:border-[#1473e6]"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    value={newLabelInput}
+                    onChange={(e) => setNewLabelInput(e.target.value)}
+                    placeholder="Eigener Kurzname (optional, z. B. Ponyhof)"
+                    maxLength={60}
+                    className="w-full rounded-lg border border-[#A8A8A8] dark:border-[#525864] bg-[#F8F8F8] dark:bg-[#262B33] px-3 py-2 outline-none focus:border-[#1473e6]"
+                  />
+                </div>
+
+                {searching && (
+                  <div className="text-[11px] text-[#666666] dark:text-[#9CA3AF] py-1">
+                    Suche Orte fuer „{searchQuery.trim()}“...
+                  </div>
+                )}
+
+                {searchError && (
+                  <div className="text-[11px] text-rose-600 dark:text-rose-400">{searchError}</div>
+                )}
+
+                {!searching && searchQuery.trim().length >= 2 && searchHits.length === 0 && !searchError && (
+                  <div className="text-[11px] text-amber-700 dark:text-amber-300 py-1">
+                    Kein passender Ort fuer „{searchQuery.trim()}“ gefunden — bitte Schreibweise oder naechstgroessere Stadt pruefen.
+                  </div>
+                )}
+
+                {searchHits.length > 0 && (
+                  <div className="rounded-lg border border-[#CCCCCC] dark:border-[#424854] divide-y divide-[#E0E0E0] dark:divide-[#363B44] max-h-48 overflow-y-auto">
+                    {searchHits.map((hit) => (
+                      <button
+                        key={`${hit.geoId}_${hit.lat}_${hit.lon}`}
+                        type="button"
+                        disabled={busyLocAction}
+                        onClick={() => void handleAddLocation(hit)}
+                        className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-[#1473e6]/10 transition"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold truncate">
+                            {hit.name}
+                            {hit.postcode ? ` (${hit.postcode})` : ''}
+                          </div>
+                          <div className="text-[10px] text-[#606060] dark:text-[#9CA3AF] truncate">
+                            {[hit.region, hit.country].filter(Boolean).join(', ')} •{' '}
+                            {hit.lat.toFixed(2)}°N, {hit.lon.toFixed(2)}°O
+                          </div>
+                        </div>
+                        <span className="inline-flex items-center gap-1 rounded-md bg-[#1473e6] text-white px-2.5 py-1 text-[11px] font-bold shrink-0">
+                          <Plus className="h-3 w-3" /> Hinzufuegen
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 2. Liste der gespeicherten Standorte */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-xs">
+                    Meine gespeicherten Standorte ({locations.length}/15)
+                  </span>
+                  <span className="text-[10px] text-[#666666] dark:text-[#9CA3AF]">
+                    ★ = Standard-Ort beim Oeffnen des Dashboards
+                  </span>
+                </div>
+
+                {locations.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-[#B0B0B0] dark:border-[#4A505C] p-6 text-center text-[#606060] dark:text-[#9CA3AF]">
+                    Noch keine eigenen Standorte eingepflegt. Suche oben einfach deinen ersten Ort (z. B. Rheinfelden oder Karsau) und klicke auf „Hinzufuegen“.
+                  </div>
+                ) : (
+                  <div className="rounded-xl bg-white dark:bg-[#1E2228] border border-[#CCCCCC] dark:border-[#3E444E] divide-y divide-[#E2E2E2] dark:divide-[#343942] overflow-hidden">
+                    {locations.map((loc, idx) => {
+                      const isActive = loc.id === activeLocId;
+                      const isEditing = editingLabelId === loc.id;
+                      return (
+                        <div
+                          key={loc.id}
+                          className={`px-3.5 py-2.5 flex items-center justify-between gap-2 ${
+                            isActive ? 'bg-[#1473e6]/10' : ''
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            {isEditing ? (
+                              <form
+                                onSubmit={(ev) => {
+                                  ev.preventDefault();
+                                  void handlePatchLocation(loc.id, { label: editingLabelValue });
+                                }}
+                                className="flex items-center gap-1.5"
+                              >
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  value={editingLabelValue}
+                                  onChange={(e) => setEditingLabelValue(e.target.value)}
+                                  placeholder={`Anzeigename (leer = ${loc.name})`}
+                                  maxLength={60}
+                                  className="flex-1 rounded-md border border-[#1473e6] bg-[#F8F8F8] dark:bg-[#262B33] px-2.5 py-1 text-xs outline-none"
+                                />
+                                <button
+                                  type="submit"
+                                  disabled={busyLocAction}
+                                  className="p-1.5 rounded-md bg-emerald-600 text-white"
+                                  title="Speichern"
+                                >
+                                  <Check className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingLabelId(null)}
+                                  className="p-1.5 rounded-md bg-black/10 dark:bg-white/10"
+                                  title="Abbrechen"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </form>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  selectLocation(loc);
+                                  setManagerOpen(false);
+                                }}
+                                className="text-left w-full group"
+                              >
+                                <div className="font-bold text-xs flex items-center gap-1.5 truncate group-hover:text-[#1473e6]">
+                                  <span>{loc.label || loc.name}</span>
+                                  {loc.label && (
+                                    <span className="font-normal text-[11px] opacity-70">
+                                      ({loc.name})
+                                    </span>
+                                  )}
+                                  {loc.isDefault && (
+                                    <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300">
+                                      Standard
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] text-[#666666] dark:text-[#9CA3AF] truncate">
+                                  {[loc.postcode, loc.region, loc.country].filter(Boolean).join(' • ')}
+                                </div>
+                              </button>
+                            )}
+                          </div>
+
+                          {!isEditing && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                disabled={busyLocAction || loc.isDefault}
+                                onClick={() => void handlePatchLocation(loc.id, { setAsDefault: true })}
+                                className={`p-1.5 rounded-lg transition ${
+                                  loc.isDefault
+                                    ? 'text-amber-500'
+                                    : 'text-[#666666] hover:text-amber-500 hover:bg-black/5 dark:hover:bg-white/10'
+                                }`}
+                                title="Als Standard-Standort festlegen"
+                              >
+                                <Star className={`h-3.5 w-3.5 ${loc.isDefault ? 'fill-amber-400' : ''}`} />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyLocAction}
+                                onClick={() => {
+                                  setEditingLabelId(loc.id);
+                                  setEditingLabelValue(loc.label || '');
+                                }}
+                                className="p-1.5 rounded-lg text-[#666666] hover:text-[#1473e6] hover:bg-black/5 dark:hover:bg-white/10"
+                                title="Eigenen Kurznamen bearbeiten"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </button>
+                              {locations.length > 1 && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={busyLocAction || idx === 0}
+                                    onClick={() => void handlePatchLocation(loc.id, { move: 'up' })}
+                                    className="p-1.5 rounded-lg text-[#666666] hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-30"
+                                    title="Nach oben"
+                                  >
+                                    <ArrowUp className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busyLocAction || idx === locations.length - 1}
+                                    onClick={() => void handlePatchLocation(loc.id, { move: 'down' })}
+                                    className="p-1.5 rounded-lg text-[#666666] hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-30"
+                                    title="Nach unten"
+                                  >
+                                    <ArrowDown className="h-3.5 w-3.5" />
+                                  </button>
+                                </>
+                              )}
+                              <button
+                                type="button"
+                                disabled={busyLocAction}
+                                onClick={() => void handleDeleteLocation(loc)}
+                                className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/15"
+                                title="Standort entfernen"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="px-5 py-3 bg-[#E0E0E0] dark:bg-[#1E2228] border-t border-[#BDBDBD] dark:border-[#3D434D] flex justify-end">
+              <button
+                type="button"
+                onClick={() => setManagerOpen(false)}
+                className="rounded-lg bg-[#2E3238] hover:bg-[#1E2126] dark:bg-[#1473e6] dark:hover:bg-[#0d66d0] text-white font-bold px-4 py-1.5 text-xs"
+              >
+                Fertig
+              </button>
             </div>
           </div>
         </div>
