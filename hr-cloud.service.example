@@ -1,0 +1,22 @@
+# Beispiel-Konfiguration fuer den zukuenftigen Linux-Mini-PC:
+# Speichern unter: /etc/systemd/system/hr-cloud.service
+# Danach: sudo systemctl daemon-reload && sudo systemctl enable --now hr-cloud
+
+[Unit]
+Description=HR Modular Cloud (Next.js)
+After=network-online.target mongod.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ponycloud
+WorkingDirectory=/opt/hr-modular-cloud
+ExecStart=/usr/bin/npm run start
+Restart=always
+RestartSec=3
+Environment=NODE_ENV=production
+# Exit-Code 42 = geplanter Neustart nach GitHub-Update (systemd startet direkt neu)
+SuccessExitStatus=0 42
+
+[Install]
+WantedBy=multi-user.target

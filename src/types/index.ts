@@ -304,6 +304,10 @@ export type ActivityAction =
   | 'finance_account_updated'
   | 'finance_vault_upload'
   | 'finance_vault_export'
+  | 'system_update_checked'
+  | 'system_update_installed'
+  | 'system_update_failed'
+  | 'system_update_settings_updated'
   | 'pony_created'
   | 'pony_updated'
   | 'pony_deleted'
@@ -767,4 +771,87 @@ export interface RoleManagerSettings {
   customRoles: CustomRoleDefinition[];
   updatedAt: string | null;
   updatedBy: string | null;
+}
+
+/* ============================================================================
+   Automatisierter GitHub-Updater (fuer entpackte Ordner & Linux/Windows)
+   ============================================================================ */
+
+export type SystemUpdateSourceMode = 'branch' | 'release';
+export type SystemUpdateBackupMode = 'db' | 'full' | 'none';
+
+export interface SystemUpdateCommitItem {
+  sha: string;
+  shortSha: string;
+  message: string;
+  author: string;
+  date: string;
+  url?: string;
+}
+
+export interface SystemUpdateCheckResult {
+  checkedAt: string;
+  trigger: 'manual' | 'scheduled';
+  status: 'up_to_date' | 'update_available' | 'first_sync' | 'error';
+  updateAvailable: boolean;
+  localVersion: string;
+  installedSha: string | null;
+  installedTag: string | null;
+  remoteVersion: string | null;
+  remoteSha: string | null;
+  remoteTag: string | null;
+  remotePublishedAt: string | null;
+  remoteHtmlUrl: string | null;
+  releaseTitle: string | null;
+  releaseNotes: string | null;
+  commits: SystemUpdateCommitItem[];
+  errorMessage?: string | null;
+}
+
+export interface SystemUpdateSettingsPublic {
+  repoOwner: string;
+  repoName: string;
+  sourceMode: SystemUpdateSourceMode;
+  branch: string;
+  hasToken: boolean;
+  tokenHint: string | null;
+  dailyCheckEnabled: boolean;
+  dailyCheckTime: string; // HH:MM (z. B. "03:30")
+  autoInstallEnabled: boolean;
+  autoRestartAfterUpdate: boolean;
+  backupBeforeUpdate: SystemUpdateBackupMode;
+  extraProtectedPaths: string[];
+  installedSha: string | null;
+  installedTag: string | null;
+  installedVersion: string | null;
+  installedAt: string | null;
+  lastCheckAt: string | null;
+  lastScheduledDate: string | null;
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
+export type SystemUpdateJobStatus =
+  | 'idle'
+  | 'running'
+  | 'restarting'
+  | 'succeeded'
+  | 'failed';
+
+export interface SystemUpdateRunState {
+  jobId: string | null;
+  status: SystemUpdateJobStatus;
+  stage: string;
+  progress: number; // 0..100
+  startedAt: string | null;
+  finishedAt: string | null;
+  triggeredBy: string | null;
+  isScheduled: boolean;
+  targetRef: string | null;
+  backupFilename: string | null;
+  filesUpdated: number;
+  rolledBack: boolean;
+  restartScheduled: boolean;
+  error: string | null;
+  logs: string[];
 }

@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Shield, UserPlus, Users, HardDrive, FolderOpen, Search, Edit3, Trash2,
-  Lock, Unlock, RefreshCw, CheckCircle2, AlertCircle, Crown, Activity, Clock, Info, Globe, Save, Archive, Smartphone, Puzzle, Sparkles, Palette,
+  Lock, Unlock, RefreshCw, CheckCircle2, AlertCircle, Crown, Activity, Clock, Info, Globe, Save, Archive, Smartphone, Puzzle, Sparkles, Palette, Download,
 } from 'lucide-react';
 import { ActivityLogRecord, GlobalFolderSettings, PublicUser, RoleManagerSettings, UserRole } from '@/types';
 import {
@@ -18,6 +18,7 @@ import { LanPwaPanel } from '@/components/admin/LanPwaPanel';
 import { PluginsModule } from '@/components/modules/PluginsModule';
 import { GifSettingsPanel } from '@/components/admin/GifSettingsPanel';
 import { RoleManagerPanel } from '@/components/admin/RoleManagerPanel';
+import { SystemUpdatePanel } from '@/components/admin/SystemUpdatePanel';
 
 export interface AdminModuleProps {
   currentUser: PublicUser;
@@ -66,10 +67,14 @@ const ACTION_BADGE: Record<string, { label: string; cls: string }> = {
   roles_updated: { label: 'Rollen geaendert', cls: 'bg-pink-100 text-pink-800 dark:bg-pink-950/60 dark:text-pink-300' },
   finance_vault_upload: { label: 'Tresor-Beleg', cls: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' },
   finance_vault_export: { label: 'Tresor-Export', cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300' },
+  system_update_checked: { label: 'Update geprueft', cls: 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300' },
+  system_update_installed: { label: 'Update installiert', cls: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' },
+  system_update_failed: { label: 'Update Fehler', cls: 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300' },
+  system_update_settings_updated: { label: 'Updater konfiguriert', cls: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300' },
 };
 
 export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
-  const [tab, setTab] = useState<'users' | 'roles' | 'logs' | 'backups' | 'lan' | 'gifs' | 'plugins'>('users');
+  const [tab, setTab] = useState<'users' | 'roles' | 'logs' | 'backups' | 'updates' | 'lan' | 'gifs' | 'plugins'>('users');
   const [users, setUsers] = useState<PublicUser[]>([]);
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [logs, setLogs] = useState<ActivityLogRecord[]>([]);
@@ -437,6 +442,20 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
         {isFullAdmin && (
           <button
             type="button"
+            onClick={() => setTab('updates')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition ${
+              tab === 'updates'
+                ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
+                : 'bg-[#E2E2E2] dark:bg-[#2C2C2C] text-[#333333] dark:text-[#CCCCCC] hover:bg-[#D4D4D4] dark:hover:bg-[#3A3A3A]'
+            }`}
+          >
+            <Download className="h-4 w-4" />
+            System-Updates
+          </button>
+        )}
+        {isFullAdmin && (
+          <button
+            type="button"
             onClick={() => setTab('lan')}
             className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition ${
               tab === 'lan'
@@ -498,6 +517,8 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
             await Promise.all([loadAll(), onRefresh()]);
           }}
         />
+      ) : tab === 'updates' && isFullAdmin ? (
+        <SystemUpdatePanel onToast={showToast} />
       ) : tab === 'users' ? (
         <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] shadow-sm overflow-hidden">
           <div className="p-4 border-b border-[#D0D0D0] dark:border-[#444444] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
