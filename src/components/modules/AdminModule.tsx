@@ -64,6 +64,8 @@ const ACTION_BADGE: Record<string, { label: string; cls: string }> = {
   backup_deleted: { label: 'Backup geloescht', cls: 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300' },
   gif_settings_updated: { label: 'GIF-APIs geaendert', cls: 'bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300' },
   roles_updated: { label: 'Rollen geaendert', cls: 'bg-pink-100 text-pink-800 dark:bg-pink-950/60 dark:text-pink-300' },
+  finance_vault_upload: { label: 'Tresor-Beleg', cls: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' },
+  finance_vault_export: { label: 'Tresor-Export', cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300' },
 };
 
 export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {

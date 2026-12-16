@@ -11,6 +11,12 @@ import {
 } from '@/lib/access';
 import { CloudNode } from '@/types';
 import { ensureGlobalFolderRoot, getGlobalFolderSettings, GLOBAL_FOLDER_OWNER_ID, GLOBAL_FOLDER_ROOT_ID, isGlobalNode } from '@/lib/global-folder';
+import {
+  ADMIN_VAULT_OWNER_ID,
+  ADMIN_VAULT_ROOT_ID,
+  ensureAdminVaultStructure,
+  isAdminVaultNode,
+} from '@/lib/admin-vault';
 import { canWriteGlobalFolder } from '@/lib/roles';
 
 const createFolderSchema = z.object({
@@ -31,6 +37,58 @@ export async function GET(req: NextRequest) {
     const query = (searchParams.get('q') || '').trim();
 
     const { nodes, shares, users } = await getCollections();
+
+    // Ansicht: Admin-Tresor ('admin-vault') — strikt nur role === 'admin'
+    if (view === 'admin-vault') {
+      if (user.role !== 'admin') {
+        return NextResponse.json(
+          { error: 'Nur Administratoren haben Zugriff auf den Admin-Tresor.' },
+          { status: 403 }
+        );
+      }
+      const { root: vaultRoot } = await ensureAdminVaultStructure();
+      const targetFolderId = parentId || vaultRoot._id;
+
+      let currentFolder: CloudNode = vaultRoot;
+      if (targetFolderId !== vaultRoot._id) {
+        const access = await getNodeAccess(user._id, user.role, targetFolderId);
+        if (!access.node || !access.permission || access.node.type !== 'folder' || !isAdminVaultNode(access.node)) {
+          return NextResponse.json({ error: 'Ordner im Admin-Tresor nicht gefunden' }, { status: 404 });
+        }
+        currentFolder = access.node;
+      }
+
+      const vFilter: Record<string, unknown> = { parentId: currentFolder._id };
+      if (query) {
+        vFilter.name = { $regex: query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
+      }
+
+      const list = await nodes.find(vFilter).toArray();
+      list.sort((a, b) => {
+        if (a.type !== b.type) return a.type === 'folder' ? -1 : 1;
+        return a.name.localeCompare(b.name, 'de');
+      });
+
+      const enriched = list.map((item) => ({
+        ...item,
+        isAdminVault: true,
+      }));
+
+      const rawBreadcrumbs =
+        currentFolder._id === vaultRoot._id
+          ? []
+          : (await getBreadcrumbs(currentFolder, vaultRoot._id)).filter((b) => b._id !== vaultRoot._id);
+
+      return NextResponse.json({
+        nodes: enriched,
+        breadcrumbs: rawBreadcrumbs,
+        currentPermission: 'owner',
+        adminVault: {
+          rootId: vaultRoot._id,
+          folderName: vaultRoot.name,
+        },
+      });
+    }
 
     // Ansicht: Globaler Ordner ('global')
     if (view === 'global') {
@@ -259,8 +317,17 @@ export async function POST(req: NextRequest) {
     let ancestors: string[] = [];
     let ownerId = user._id;
     let isGlobal = false;
+    let isAdminVault = false;
 
-    if (parentId === GLOBAL_FOLDER_ROOT_ID) {
+    if (parentId === ADMIN_VAULT_ROOT_ID) {
+      if (user.role !== 'admin') {
+        return NextResponse.json({ error: 'Nur Administratoren duerfen Ordner im Admin-Tresor erstellen.' }, { status: 403 });
+      }
+      const { root: vaultRoot } = await ensureAdminVaultStructure();
+      ancestors = [vaultRoot._id];
+      ownerId = ADMIN_VAULT_OWNER_ID;
+      isAdminVault = true;
+    } else if (parentId === GLOBAL_FOLDER_ROOT_ID) {
       const cfg = await getGlobalFolderSettings();
       if (!cfg.enabled && user.role !== 'admin') {
         return NextResponse.json({ error: 'Der Globale Ordner ist nicht freigeschaltet.' }, { status: 403 });
@@ -277,7 +344,11 @@ export async function POST(req: NextRequest) {
       if (!access.node || access.node.type !== 'folder' || !hasAtLeastPermission(access.permission, 'edit')) {
         return NextResponse.json({ error: 'Keine Schreibberechtigung in diesem Ordner' }, { status: 403 });
       }
-      isGlobal = isGlobalNode(access.node);
+      isAdminVault = isAdminVaultNode(access.node);
+      if (isAdminVault && user.role !== 'admin') {
+        return NextResponse.json({ error: 'Nur Administratoren duerfen im Admin-Tresor schreiben.' }, { status: 403 });
+      }
+      isGlobal = !isAdminVault && isGlobalNode(access.node);
       if (isGlobal && !canWriteGlobalFolder(user.role, user.permissions)) {
         return NextResponse.json({ error: 'Keine Schreibberechtigung im Globalen Ordner.' }, { status: 403 });
       }
@@ -285,7 +356,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Keine Berechtigung zum Erstellen von Ordnern' }, { status: 403 });
       }
       ancestors = [...(access.node.ancestors || []), access.node._id];
-      ownerId = isGlobal ? GLOBAL_FOLDER_OWNER_ID : access.node.ownerId;
+      ownerId = isAdminVault ? ADMIN_VAULT_OWNER_ID : isGlobal ? GLOBAL_FOLDER_OWNER_ID : access.node.ownerId;
     } else if (user.role !== 'admin' && !user.permissions.canUpload) {
       return NextResponse.json({ error: 'Keine Berechtigung zum Erstellen von Ordnern' }, { status: 403 });
     }
@@ -312,6 +383,7 @@ export async function POST(req: NextRequest) {
       size: 0,
       version: 1,
       ...(isGlobal ? { isGlobal: true } : {}),
+      ...(isAdminVault ? { isAdminVault: true } : {}),
       createdAt: now,
       updatedAt: now,
     };

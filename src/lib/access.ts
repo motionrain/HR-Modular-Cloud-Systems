@@ -4,6 +4,7 @@ import { getCollections } from '@/lib/db';
 import { deleteFileFromDisk, getFileDiskPath, recalculateUserUsage } from '@/lib/storage';
 import { CloudNode, SharePermission } from '@/types';
 import { getGlobalFolderSettings, isGlobalNode } from '@/lib/global-folder';
+import { isAdminVaultNode } from '@/lib/admin-vault';
 import { canWriteGlobalFolder } from '@/lib/roles';
 
 export type EffectivePermission = 'owner' | SharePermission | null;
@@ -31,6 +32,14 @@ export async function getNodeAccess(
   const { nodes, shares, users } = await getCollections();
   const node = await nodes.findOne({ _id: nodeId });
   if (!node) return { node: null, permission: null };
+
+  // Harter Admin-Tresor: STRIKT nur fuer role === 'admin' (Manager, Verwaltung & User = kein Zugriff)
+  if (isAdminVaultNode(node)) {
+    if (userRole !== 'admin') {
+      return { node: null, permission: null };
+    }
+    return { node, permission: 'owner' };
+  }
 
   // Globaler Ordner: Sichtbar fuer alle Benutzer (sobald aktiviert);
   // Schreibrechte fuer Admin, Manager, Verwaltung oder explizit freigeschaltete Benutzer!

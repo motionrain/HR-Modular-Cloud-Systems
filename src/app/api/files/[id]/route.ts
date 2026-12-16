@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { GLOBAL_FOLDER_ROOT_ID } from '@/lib/global-folder';
+import { ADMIN_VAULT_ROOT_ID, isAdminVaultNode } from '@/lib/admin-vault';
 import {
   deleteNodeRecursive,
   getNodeAccess,
@@ -42,6 +43,9 @@ export async function PATCH(
     const { id } = await context.params;
     if (id === GLOBAL_FOLDER_ROOT_ID) {
       return NextResponse.json({ error: 'Der Globale Ordner wird im Admin-Panel verwaltet.' }, { status: 403 });
+    }
+    if (id === ADMIN_VAULT_ROOT_ID) {
+      return NextResponse.json({ error: 'Der Admin-Tresor Root-Ordner ist geschuetzt.' }, { status: 403 });
     }
     const { node, permission } = await getNodeAccess(user._id, user.role, id);
     if (!node || !hasAtLeastPermission(permission, 'edit')) {
@@ -124,12 +128,22 @@ export async function DELETE(
     if (id === GLOBAL_FOLDER_ROOT_ID) {
       return NextResponse.json({ error: 'Der Globale Ordner kann nur im Admin-Panel deaktiviert werden.' }, { status: 403 });
     }
+    if (id === ADMIN_VAULT_ROOT_ID) {
+      return NextResponse.json({ error: 'Der Admin-Tresor Root-Ordner kann nicht geloescht werden.' }, { status: 403 });
+    }
     const { node, permission } = await getNodeAccess(user._id, user.role, id);
     if (!node || !hasAtLeastPermission(permission, 'edit')) {
       return NextResponse.json({ error: 'Keine Loeschberechtigung' }, { status: 403 });
     }
 
     await deleteNodeRecursive(node);
+    if (isAdminVaultNode(node)) {
+      const { financeEntries } = await getCollections();
+      await financeEntries.updateMany(
+        { attachmentNodeId: node._id },
+        { $set: { attachmentNodeId: null, attachmentNodeName: null, attachmentIsAdminVault: false } }
+      );
+    }
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error('DELETE /api/files/[id] error:', err);

@@ -86,6 +86,7 @@ export interface CloudNode {
   createdAt: string;
   updatedAt: string;
   isGlobal?: boolean;
+  isAdminVault?: boolean;
   sharedRole?: 'view' | 'download' | 'edit';
 }
 
@@ -301,6 +302,8 @@ export type ActivityAction =
   | 'finance_updated'
   | 'finance_deleted'
   | 'finance_account_updated'
+  | 'finance_vault_upload'
+  | 'finance_vault_export'
   | 'pony_created'
   | 'pony_updated'
   | 'pony_deleted'
@@ -549,6 +552,7 @@ export interface FinanceEntryRecord {
   recurrence: FinanceRecurrence;
   attachmentNodeId?: string | null;
   attachmentNodeName?: string | null;
+  attachmentIsAdminVault?: boolean;
   calendarEventId?: string | null;
   createdBy: string;
   createdByName: string;

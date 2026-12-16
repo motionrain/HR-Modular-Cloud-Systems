@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { getGlobalFolderSettings, GLOBAL_FOLDER_ROOT_ID } from '@/lib/global-folder';
+import { isAdminVaultNode } from '@/lib/admin-vault';
 
 export async function GET(req: NextRequest) {
   try {
@@ -56,16 +57,17 @@ export async function GET(req: NextRequest) {
     }> = [];
 
     for (const f of ownFiles) {
+      if (isAdminVaultNode(f)) continue;
       seen.add(f._id);
       combined.push({ _id: f._id, name: f.name, size: f.size, mimeType: f.mimeType, updatedAt: f.updatedAt, isOwn: true });
     }
     for (const f of globalFiles) {
-      if (seen.has(f._id)) continue;
+      if (isAdminVaultNode(f) || seen.has(f._id)) continue;
       seen.add(f._id);
       combined.push({ _id: f._id, name: f.name, size: f.size, mimeType: f.mimeType, updatedAt: f.updatedAt, isOwn: false, isGlobal: true });
     }
     for (const f of sharedFiles) {
-      if (seen.has(f._id)) continue;
+      if (isAdminVaultNode(f) || seen.has(f._id)) continue;
       seen.add(f._id);
       combined.push({ _id: f._id, name: f.name, size: f.size, mimeType: f.mimeType, updatedAt: f.updatedAt, isOwn: false });
     }

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { cookies } from 'next/headers';
 import { getCollections } from '@/lib/db';
+import { isAdminVaultNode } from '@/lib/admin-vault';
 
 function getUnlockCookieName(token: string) {
   return `hr_pub_${token.slice(0, 12)}`;
@@ -25,7 +26,7 @@ export async function GET(
     }
 
     const node = await nodes.findOne({ _id: share.nodeId });
-    if (!node) {
+    if (!node || isAdminVaultNode(node)) {
       return NextResponse.json({ error: 'Die geteilte Datei existiert nicht mehr.' }, { status: 404 });
     }
 

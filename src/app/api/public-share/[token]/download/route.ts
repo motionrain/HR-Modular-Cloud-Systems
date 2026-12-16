@@ -4,6 +4,7 @@ import { cookies } from 'next/headers';
 import { getCollections } from '@/lib/db';
 import { createFolderZipWebStream, nodeStreamToWeb } from '@/lib/access';
 import { getFileDiskPath } from '@/lib/storage';
+import { isAdminVaultNode } from '@/lib/admin-vault';
 
 function getUnlockCookieName(token: string) {
   return `hr_pub_${token.slice(0, 12)}`;
@@ -40,7 +41,7 @@ export async function GET(
     }
 
     const rootNode = await nodes.findOne({ _id: share.nodeId });
-    if (!rootNode) {
+    if (!rootNode || isAdminVaultNode(rootNode)) {
       return NextResponse.json({ error: 'Datei nicht mehr vorhanden' }, { status: 404 });
     }
 

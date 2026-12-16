@@ -3,12 +3,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle, ArrowDownRight, ArrowUpRight, Bell, Building2, CalendarPlus,
-  CheckCircle2, Clock, Copy, Edit3, FileSpreadsheet, FileText, Landmark, Lock,
-  Paperclip, PiggyBank, Plus, Printer, RefreshCw, Repeat, Search, Sparkles,
-  Trash2, Wallet, X,
+  Camera, CheckCircle2, Clock, Copy, Download, Edit3, Eye, FileSpreadsheet,
+  FileText, FolderArchive, Landmark, Lock, Paperclip, PiggyBank, Plus, Printer,
+  RefreshCw, Repeat, Search, ShieldCheck, Sparkles, Trash2, Wallet, X,
 } from 'lucide-react';
 import {
-  FinanceAccountKind, FinanceAccountRecord, FinanceCostCenterRecord,
+  CloudNode, FinanceAccountKind, FinanceAccountRecord, FinanceCostCenterRecord,
   FinanceEntryRecord, FinanceEntryStatus, FinanceEntryType,
   FinancePaymentMethod, FinanceRecurrence, FinanceSphere, PublicUser,
 } from '@/types';
@@ -19,6 +19,9 @@ import {
 } from '@/lib/finance';
 import { IconFinance } from '@/components/icons/HRIcons';
 import { AttachableFile, AttachFileModal } from '@/components/chat/AttachFileModal';
+import { FilePreviewModal } from '@/components/files/FilePreviewModal';
+import { ReceiptScannerModal, ReceiptScanResult } from '@/components/finance/ReceiptScannerModal';
+import { formatBytesClient } from '@/lib/format';
 
 interface AccountSummary extends FinanceAccountRecord {
   paidIncome: number;
@@ -87,7 +90,32 @@ interface FinanceKpis {
   dueSoonCount: number;
 }
 
-type FinanceTab = 'journal' | 'planned' | 'reports' | 'accounts';
+type FinanceTab = 'journal' | 'planned' | 'reports' | 'accounts' | 'vault';
+
+interface VaultItem {
+  node: CloudNode;
+  folderPath: string;
+  category: 'receipt' | 'document';
+  year: string;
+  linkedEntry: {
+    _id: string;
+    receiptNumber: string;
+    title: string;
+    amountGross: number;
+    date: string;
+    type: FinanceEntryType;
+    status: FinanceEntryStatus;
+  } | null;
+}
+
+interface VaultStats {
+  totalFiles: number;
+  totalBytes: number;
+  linkedCount: number;
+  unlinkedCount: number;
+  receiptCount: number;
+  documentCount: number;
+}
 
 function todayYmd(): string {
   const d = new Date();
@@ -96,6 +124,7 @@ function todayYmd(): string {
 
 export function FinanceModule({ user }: { user: PublicUser }) {
   const allowed = canManageFinance(user.role);
+  const isAdmin = user.role === 'admin';
   const currentYear = new Date().getFullYear();
 
   const [tab, setTab] = useState<FinanceTab>('journal');
@@ -144,6 +173,15 @@ export function FinanceModule({ user }: { user: PublicUser }) {
   const [fAttachment, setFAttachment] = useState<{ nodeId: string; name: string } | null>(null);
   const [fSyncCalendar, setFSyncCalendar] = useState<boolean>(false);
   const [attachModalOpen, setAttachModalOpen] = useState(false);
+  const [scannerMode, setScannerMode] = useState<'quick' | 'attach' | null>(null);
+  const [previewVaultNode, setPreviewVaultNode] = useState<CloudNode | null>(null);
+
+  // Admin-Tresor State (nur fuer role === 'admin')
+  const [vaultItems, setVaultItems] = useState<VaultItem[]>([]);
+  const [vaultStats, setVaultStats] = useState<VaultStats | null>(null);
+  const [vaultLoading, setVaultLoading] = useState<boolean>(false);
+  const [vaultCategoryFilter, setVaultCategoryFilter] = useState<'all' | 'receipt' | 'document'>('all');
+  const [vaultSearch, setVaultSearch] = useState<string>('');
   const [savingEntry, setSavingEntry] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
 
@@ -220,9 +258,38 @@ export function FinanceModule({ user }: { user: PublicUser }) {
     year,
   ]);
 
+  const loadVault = useCallback(async () => {
+    if (!isAdmin) return;
+    setVaultLoading(true);
+    try {
+      const params = new URLSearchParams({
+        year,
+        category: vaultCategoryFilter,
+        _t: String(Date.now()),
+      });
+      if (vaultSearch.trim()) params.set('q', vaultSearch.trim());
+      const res = await fetch(`/api/finance/vault?${params.toString()}`, { cache: 'no-store' });
+      if (res.ok) {
+        const json = await res.json();
+        setVaultItems(json.items || []);
+        setVaultStats(json.stats || null);
+      }
+    } catch {
+      // Stiller Fehler bei Hintergrund-Refresh
+    } finally {
+      setVaultLoading(false);
+    }
+  }, [isAdmin, vaultCategoryFilter, vaultSearch, year]);
+
   useEffect(() => {
     void loadFinance();
   }, [loadFinance]);
+
+  useEffect(() => {
+    if (isAdmin) {
+      void loadVault();
+    }
+  }, [isAdmin, loadVault]);
 
   const urgentReminders = useMemo(
     () => reminders.filter((r) => r.isOverdue || r.isDueSoon),
@@ -276,6 +343,52 @@ export function FinanceModule({ user }: { user: PublicUser }) {
     setFSyncCalendar(presetStatus === 'planned');
     setModalError(null);
     setEntryModalOpen(true);
+  };
+
+  const openCreateEntryWithVaultFile = (
+    node: CloudNode,
+    presetDate?: string,
+    presetTitle?: string
+  ) => {
+    openCreateEntry('expense', 'paid');
+    setFAttachment({ nodeId: node._id, name: node.name });
+    if (presetDate && /^\d{4}-\d{2}-\d{2}$/.test(presetDate)) {
+      setFDate(presetDate);
+    }
+    if (presetTitle) {
+      setFTitle(presetTitle.replace(/_/g, ' '));
+    }
+  };
+
+  const handleScanCompleted = (res: ReceiptScanResult) => {
+    const mode = scannerMode;
+    setScannerMode(null);
+    void loadVault();
+    if (mode === 'attach') {
+      setFAttachment({ nodeId: res.node._id, name: res.node.name });
+      showToast('ok', `Beleg „${res.node.name}“ gescannt & direkt angehaengt.`);
+      return;
+    }
+    if (res.openBookingAfter) {
+      openCreateEntryWithVaultFile(res.node, res.date, res.title);
+      showToast('ok', `Beleg im Admin-Tresor (${res.folderPath}) abgelegt – jetzt Betrag & Konto pruefen.`);
+    } else {
+      showToast('ok', `„${res.node.name}“ sicher im Admin-Tresor (${res.folderPath}) gespeichert.`);
+    }
+  };
+
+  const handleDeleteVaultNode = async (item: VaultItem) => {
+    if (!window.confirm(`Beleg/Dokument „${item.node.name}“ unwiderruflich aus dem Admin-Tresor loeschen?`)) {
+      return;
+    }
+    const res = await fetch(`/api/files/${encodeURIComponent(item.node._id)}`, { method: 'DELETE' });
+    if (!res.ok) {
+      const json = await res.json().catch(() => ({}));
+      showToast('err', json.error || 'Loeschen fehlgeschlagen.');
+      return;
+    }
+    showToast('ok', `„${item.node.name}“ aus dem Admin-Tresor geloescht.`);
+    await Promise.all([loadVault(), loadFinance()]);
   };
 
   const openEditEntry = (e: FinanceEntryRecord) => {
@@ -364,6 +477,7 @@ export function FinanceModule({ user }: { user: PublicUser }) {
       }
 
       setEntryModalOpen(false);
+      if (isAdmin) void loadVault();
       showToast(
         'ok',
         editingEntry
@@ -675,6 +789,17 @@ export function FinanceModule({ user }: { user: PublicUser }) {
             <Printer className="h-3.5 w-3.5 text-[#1473e6]" /> Kassenbericht
           </button>
 
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setScannerMode('quick')}
+              className="md:hidden inline-flex items-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 text-xs font-bold shadow-sm"
+              title="Beleg direkt mit Smartphone-Kamera scannen (Admin-Tresor)"
+            >
+              <Camera className="h-4 w-4" /> Beleg scannen
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => openCreateEntry('expense', 'paid')}
@@ -831,6 +956,11 @@ export function FinanceModule({ user }: { user: PublicUser }) {
               ['planned', `Planung & Erinnerungen (${reminders.length})`, Bell],
               ['reports', 'EÜR & Veranstaltungen (SKR 42)', Sparkles],
               ['accounts', `Bankkonten & Kasse (${accounts.length})`, Landmark],
+              ...(isAdmin
+                ? ([['vault', `Admin-Tresor (${vaultStats?.totalFiles ?? vaultItems.length})`, Lock]] as Array<
+                    [FinanceTab, string, React.ComponentType<{ className?: string }>]
+                  >)
+                : []),
             ] as Array<[FinanceTab, string, React.ComponentType<{ className?: string }>]>
           ).map(([id, label, Icon]) => (
             <button
@@ -1029,13 +1159,35 @@ export function FinanceModule({ user }: { user: PublicUser }) {
                               </span>
                             )}
                             {e.attachmentNodeId && e.attachmentNodeName && (
-                              <a
-                                href={`/api/files/${encodeURIComponent(e.attachmentNodeId)}/download`}
-                                className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.2 rounded bg-[#1473e6]/15 text-[#1473e6] dark:text-[#60A5FA] hover:underline"
-                                title="Verknuepften Beleg herunterladen"
-                              >
-                                <Paperclip className="h-2.5 w-2.5" /> {e.attachmentNodeName}
-                              </a>
+                              e.attachmentIsAdminVault && !isAdmin ? (
+                                <span
+                                  className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/35"
+                                  title="Geschuetzter Originalbeleg im Admin-Tresor (nur fuer Administratoren einsehbar)"
+                                >
+                                  <Lock className="h-2.5 w-2.5" /> Beleg im Admin-Tresor
+                                </span>
+                              ) : (
+                                <a
+                                  href={`/api/files/${encodeURIComponent(e.attachmentNodeId)}/download`}
+                                  className={`inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded hover:underline ${
+                                    e.attachmentIsAdminVault
+                                      ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/35'
+                                      : 'bg-[#1473e6]/15 text-[#1473e6] dark:text-[#60A5FA]'
+                                  }`}
+                                  title={
+                                    e.attachmentIsAdminVault
+                                      ? 'Geschuetzten Beleg aus Admin-Tresor herunterladen'
+                                      : 'Verknuepften Beleg herunterladen'
+                                  }
+                                >
+                                  {e.attachmentIsAdminVault ? (
+                                    <Lock className="h-2.5 w-2.5" />
+                                  ) : (
+                                    <Paperclip className="h-2.5 w-2.5" />
+                                  )}{' '}
+                                  {e.attachmentNodeName}
+                                </a>
+                              )
                             )}
                           </div>
                         </td>
@@ -1767,6 +1919,187 @@ export function FinanceModule({ user }: { user: PublicUser }) {
       )}
 
       {/* ====================================================================
+          TAB 5: ADMIN-TRESOR (BELEGE & VEREINSDOKUMENTE — NUR ADMIN)
+         ==================================================================== */}
+      {tab === 'vault' && isAdmin && (
+        <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-hidden">
+          {/* Tresor-Kopfzeile & Statistik */}
+          <div className="rounded-xl bg-amber-500/10 border border-amber-500/40 p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 shrink-0">
+            <div className="flex items-start gap-2.5 text-xs">
+              <div className="h-9 w-9 rounded-lg bg-amber-600 text-white flex items-center justify-center shrink-0">
+                <ShieldCheck className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="font-bold text-sm text-amber-950 dark:text-amber-200 flex items-center gap-2">
+                  Admin-Tresor fuer Belege &amp; Vereinsdokumente
+                  <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-amber-600 text-white">
+                    Nur Admin
+                  </span>
+                </div>
+                <p className="text-[11px] text-amber-900/85 dark:text-amber-200/80 mt-0.5">
+                  {vaultStats
+                    ? `${vaultStats.totalFiles} Dateien (${formatBytesClient(vaultStats.totalBytes)}) • ${vaultStats.linkedCount} mit Buchung verknuepft • ${vaultStats.unlinkedCount} offene Belege • ${vaultStats.documentCount} Dokumente`
+                    : 'Alle gescannten Kassenbons, Rechnungen und Dokumente — strikt vor anderen Benutzern geschuetzt.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setScannerMode('quick')}
+                className="md:hidden inline-flex items-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 text-xs font-bold shadow-sm"
+              >
+                <Camera className="h-4 w-4" /> Beleg / Dokument scannen
+              </button>
+              <a
+                href={`/api/finance/vault/export?year=${encodeURIComponent(year)}&category=${encodeURIComponent(vaultCategoryFilter)}`}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#2E3238] hover:bg-[#1E2126] dark:bg-[#1473e6] dark:hover:bg-[#0d66d0] text-white px-3 py-1.5 text-xs font-bold shadow-sm"
+                title="Alle gefilterten Belege inkl. CSV-Index als ZIP fuer die Kassenpruefung laden"
+              >
+                <FolderArchive className="h-4 w-4" /> Kassenpruefer-ZIP ({year === 'all' ? 'Alle Jahre' : year})
+              </a>
+            </div>
+          </div>
+
+          {/* Filter & Liste */}
+          <div className="flex-1 min-h-0 flex flex-col rounded-xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] shadow-sm overflow-hidden">
+            <div className="p-3 border-b border-[#CCCCCC] dark:border-[#444444] flex flex-wrap items-center gap-2 text-xs shrink-0">
+              <div className="relative flex-1 min-w-[180px]">
+                <Search className="h-3.5 w-3.5 text-[#666666] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={vaultSearch}
+                  onChange={(e) => setVaultSearch(e.target.value)}
+                  placeholder="Dateiname, Ordner, Beleg-Nr. suchen..."
+                  className="w-full rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#242424] pl-8 pr-3 py-1.5 outline-none focus:border-[#1473e6]"
+                />
+              </div>
+
+              <select
+                value={vaultCategoryFilter}
+                onChange={(e) => setVaultCategoryFilter(e.target.value as 'all' | 'receipt' | 'document')}
+                className="rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#242424] px-2.5 py-1.5 font-semibold"
+              >
+                <option value="all">Alle Bereiche</option>
+                <option value="receipt">Nur Finanzbelege</option>
+                <option value="document">Nur Dokumente</option>
+              </select>
+
+              <button
+                type="button"
+                onClick={() => void loadVault()}
+                className="p-1.5 rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#242424]"
+                title="Tresor aktualisieren"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${vaultLoading ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto divide-y divide-[#D4D4D4] dark:divide-[#424242]">
+              {vaultLoading && vaultItems.length === 0 ? (
+                <div className="p-10 text-center text-xs text-[#666666]">Lade Admin-Tresor...</div>
+              ) : vaultItems.length === 0 ? (
+                <div className="p-10 text-center space-y-2 text-xs text-[#666666] dark:text-[#A3A3A3]">
+                  <Lock className="h-8 w-8 mx-auto text-amber-500/70" />
+                  <p className="font-semibold">Noch keine Belege oder Dokumente fuer diesen Filter im Admin-Tresor.</p>
+                  <p className="text-[11px]">
+                    Auf dem Smartphone kannst du Belege direkt ueber „Beleg scannen“ erfassen, oder am PC im Dateimanager unter dem Tab „Admin-Tresor“ hochladen.
+                  </p>
+                </div>
+              ) : (
+                vaultItems.map((item) => (
+                  <div
+                    key={item.node._id}
+                    className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:bg-[#E4E4E4] dark:hover:bg-[#3A3A3A] transition text-xs"
+                  >
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div
+                        className={`h-9 w-9 rounded-lg flex items-center justify-center shrink-0 ${
+                          item.category === 'receipt'
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300'
+                        }`}
+                      >
+                        <FileText className="h-4 w-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewVaultNode(item.node)}
+                          className="font-bold text-left text-[#1E1E1E] dark:text-[#F2F2F2] hover:text-[#1473e6] truncate block max-w-[260px] sm:max-w-md"
+                        >
+                          {item.node.name}
+                        </button>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[11px] text-[#5A5A5A] dark:text-[#A3A3A3]">
+                          <span className="px-1.5 py-0.2 rounded bg-black/5 dark:bg-white/10 font-medium">
+                            {item.folderPath}
+                          </span>
+                          <span>{formatBytesClient(item.node.size)}</span>
+                          <span>• {new Date(item.node.createdAt).toLocaleDateString('de-DE')}</span>
+                          {item.linkedEntry ? (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold">
+                              <CheckCircle2 className="h-3 w-3" />
+                              {item.linkedEntry.receiptNumber} ({formatEur(item.linkedEntry.amountGross)})
+                            </span>
+                          ) : item.category === 'receipt' ? (
+                            <span className="px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-800 dark:text-amber-300 font-semibold">
+                              Noch nicht verbucht
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0 justify-end">
+                      {!item.linkedEntry && item.category === 'receipt' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const dateMatch = item.node.name.match(/^(\d{4}-\d{2}-\d{2})_/);
+                            const rawTitle = item.node.name
+                              .replace(/^\d{4}-\d{2}-\d{2}_/, '')
+                              .replace(/\.[^.]+$/, '');
+                            openCreateEntryWithVaultFile(item.node, dateMatch?.[1], rawTitle);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1.5 text-[11px] font-bold"
+                        >
+                          <Plus className="h-3.5 w-3.5" /> Verbuchen
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setPreviewVaultNode(item.node)}
+                        className="p-1.5 rounded-lg border border-[#B0B0B0] dark:border-[#505050] hover:border-[#1473e6]"
+                        title="Vorschau oeffnen"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                      </button>
+                      <a
+                        href={`/api/files/${encodeURIComponent(item.node._id)}/download`}
+                        className="p-1.5 rounded-lg border border-[#B0B0B0] dark:border-[#505050] hover:border-[#1473e6]"
+                        title="Herunterladen"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteVaultNode(item)}
+                        className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/15"
+                        title="Aus Admin-Tresor loeschen"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ====================================================================
           MODAL: BUCHUNG / EINNAHME / AUSGABE / ZAHLUNG PLANEN
          ==================================================================== */}
       {entryModalOpen && (
@@ -2130,20 +2463,31 @@ export function FinanceModule({ user }: { user: PublicUser }) {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
                 <div>
                   <label className="block font-semibold mb-1">Beleg / Rechnung aus Cloud-Dateien anhaengen</label>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => setScannerMode('attach')}
+                        className="md:hidden inline-flex items-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 font-bold shadow-sm"
+                      >
+                        <Camera className="h-3.5 w-3.5" /> Beleg scannen (Tresor)
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setAttachModalOpen(true)}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#242424] hover:border-[#1473e6] px-3 py-1.5 font-semibold"
                     >
-                      <Paperclip className="h-3.5 w-3.5 text-[#1473e6]" /> Beleg auswaehlen / hochladen
+                      <Paperclip className="h-3.5 w-3.5 text-[#1473e6]" /> Aus Cloud waehlen
                     </button>
                     {fAttachment && (
-                      <span className="inline-flex items-center gap-1 rounded bg-[#1473e6]/15 text-[#1473e6] dark:text-[#60A5FA] px-2 py-1 font-semibold truncate max-w-[190px]">
+                      <span className="inline-flex items-center gap-1 rounded bg-[#1473e6]/15 text-[#1473e6] dark:text-[#60A5FA] px-2 py-1 font-semibold truncate max-w-[210px]">
                         <span className="truncate">{fAttachment.name}</span>
-                        <button type="button" onClick={() => setFAttachment(null)}>
-                          <X className="h-3 w-3" />
-                        </button>
+                        {(!editingEntry?.attachmentIsAdminVault || isAdmin) && (
+                          <button type="button" onClick={() => setFAttachment(null)}>
+                            <X className="h-3 w-3" />
+                          </button>
+                        )}
                       </span>
                     )}
                   </div>
@@ -2188,6 +2532,26 @@ export function FinanceModule({ user }: { user: PublicUser }) {
             setAttachModalOpen(false);
           }}
           onClose={() => setAttachModalOpen(false)}
+        />
+      )}
+
+      {scannerMode && isAdmin && (
+        <ReceiptScannerModal
+          defaultCategory="receipt"
+          defaultDate={scannerMode === 'attach' ? fDate : todayYmd()}
+          defaultTitle={scannerMode === 'attach' ? fTitle || fCounterparty : ''}
+          allowDirectBooking={scannerMode === 'quick'}
+          onComplete={handleScanCompleted}
+          onClose={() => setScannerMode(null)}
+        />
+      )}
+
+      {previewVaultNode && isAdmin && (
+        <FilePreviewModal
+          node={previewVaultNode}
+          canDownload={true}
+          canEdit={false}
+          onClose={() => setPreviewVaultNode(null)}
         />
       )}
     </div>

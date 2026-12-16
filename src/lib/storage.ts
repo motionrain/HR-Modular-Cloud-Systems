@@ -3,6 +3,7 @@ import fs from 'fs/promises';
 import crypto from 'crypto';
 import { getCollections } from '@/lib/db';
 import { GLOBAL_FOLDER_OWNER_ID } from '@/lib/global-folder';
+import { ADMIN_VAULT_OWNER_ID } from '@/lib/admin-vault';
 
 export const BASE_STORAGE = path.resolve(process.cwd(), process.env.STORAGE_DIR || './storage');
 export const FILES_DIR = path.join(BASE_STORAGE, 'files');
@@ -81,7 +82,7 @@ export function formatBytes(bytes: number): string {
 }
 
 export async function recalculateUserUsage(userId: string): Promise<number> {
-  if (userId === GLOBAL_FOLDER_OWNER_ID) return 0;
+  if (userId === GLOBAL_FOLDER_OWNER_ID || userId === ADMIN_VAULT_OWNER_ID) return 0;
   const { nodes, users } = await getCollections();
   const agg = await nodes
     .aggregate<{ total: number }>([
@@ -98,7 +99,7 @@ export async function checkQuotaAllowed(
   userId: string,
   additionalBytes: number
 ): Promise<{ allowed: boolean; usedBytes: number; quotaBytes: number }> {
-  if (userId === GLOBAL_FOLDER_OWNER_ID) {
+  if (userId === GLOBAL_FOLDER_OWNER_ID || userId === ADMIN_VAULT_OWNER_ID) {
     return { allowed: true, usedBytes: 0, quotaBytes: -1 };
   }
   const { users } = await getCollections();

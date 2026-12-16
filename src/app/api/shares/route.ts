@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { ShareRecord } from '@/types';
+import { isAdminVaultNode } from '@/lib/admin-vault';
 
 const createShareSchema = z.object({
   nodeId: z.string().min(1),
@@ -70,6 +71,12 @@ export async function POST(req: NextRequest) {
 
     const node = await nodes.findOne({ _id: nodeId });
     if (!node) return NextResponse.json({ error: 'Datei/Ordner nicht gefunden' }, { status: 404 });
+    if (isAdminVaultNode(node)) {
+      return NextResponse.json(
+        { error: 'Dateien und Ordner aus dem Admin-Tresor koennen aus Sicherheitsgruenden nicht geteilt werden.' },
+        { status: 403 }
+      );
+    }
     if (node.ownerId !== user._id && user.role !== 'admin') {
       return NextResponse.json({ error: 'Nur Eigentuemer oder Admins duerfen teilen' }, { status: 403 });
     }

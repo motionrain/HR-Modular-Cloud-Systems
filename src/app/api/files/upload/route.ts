@@ -12,6 +12,7 @@ import {
 } from '@/lib/storage';
 import { CloudNode } from '@/types';
 import { ensureGlobalFolderRoot, getGlobalFolderSettings, GLOBAL_FOLDER_OWNER_ID, GLOBAL_FOLDER_ROOT_ID, isGlobalNode } from '@/lib/global-folder';
+import { ADMIN_VAULT_OWNER_ID, ADMIN_VAULT_ROOT_ID, ensureAdminVaultStructure, isAdminVaultNode } from '@/lib/admin-vault';
 import { canWriteGlobalFolder } from '@/lib/roles';
 
 export async function POST(req: NextRequest) {
@@ -34,8 +35,17 @@ export async function POST(req: NextRequest) {
     let ancestors: string[] = [];
     let targetOwnerId = user._id;
     let isGlobal = false;
+    let isAdminVault = false;
 
-    if (parentId === GLOBAL_FOLDER_ROOT_ID) {
+    if (parentId === ADMIN_VAULT_ROOT_ID) {
+      if (user.role !== 'admin') {
+        return NextResponse.json({ error: 'Nur Administratoren duerfen in den Admin-Tresor hochladen.' }, { status: 403 });
+      }
+      const { root: vaultRoot } = await ensureAdminVaultStructure();
+      ancestors = [vaultRoot._id];
+      targetOwnerId = ADMIN_VAULT_OWNER_ID;
+      isAdminVault = true;
+    } else if (parentId === GLOBAL_FOLDER_ROOT_ID) {
       const cfg = await getGlobalFolderSettings();
       if (!cfg.enabled && user.role !== 'admin') {
         return NextResponse.json({ error: 'Der Globale Ordner ist nicht freigeschaltet.' }, { status: 403 });
@@ -52,7 +62,11 @@ export async function POST(req: NextRequest) {
       if (!access.node || access.node.type !== 'folder' || !hasAtLeastPermission(access.permission, 'edit')) {
         return NextResponse.json({ error: 'Keine Schreibrechte im Zielordner.' }, { status: 403 });
       }
-      isGlobal = isGlobalNode(access.node);
+      isAdminVault = isAdminVaultNode(access.node);
+      if (isAdminVault && user.role !== 'admin') {
+        return NextResponse.json({ error: 'Nur Administratoren duerfen in den Admin-Tresor hochladen.' }, { status: 403 });
+      }
+      isGlobal = !isAdminVault && isGlobalNode(access.node);
       if (isGlobal && !canWriteGlobalFolder(user.role, user.permissions)) {
         return NextResponse.json({ error: 'Keine Upload-Berechtigung im Globalen Ordner.' }, { status: 403 });
       }
@@ -60,7 +74,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Dein Konto hat keine Upload-Berechtigung.' }, { status: 403 });
       }
       ancestors = [...(access.node.ancestors || []), access.node._id];
-      targetOwnerId = isGlobal ? GLOBAL_FOLDER_OWNER_ID : access.node.ownerId;
+      targetOwnerId = isAdminVault ? ADMIN_VAULT_OWNER_ID : isGlobal ? GLOBAL_FOLDER_OWNER_ID : access.node.ownerId;
     } else if (user.role !== 'admin' && !user.permissions.canUpload) {
       return NextResponse.json({ error: 'Dein Konto hat keine Upload-Berechtigung.' }, { status: 403 });
     }
@@ -133,6 +147,7 @@ export async function POST(req: NextRequest) {
           storageKey,
           version: 1,
           ...(isGlobal ? { isGlobal: true } : {}),
+          ...(isAdminVault ? { isAdminVault: true } : {}),
           createdAt: now,
           updatedAt: now,
         };

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { canManageFinance } from '@/lib/roles';
+import { isAdminVaultNode } from '@/lib/admin-vault';
 import { recordActivity } from '@/lib/activity';
 import { getNextRecurrenceDate } from '@/lib/finance';
 import { FinanceEntryRecord } from '@/types';
@@ -57,7 +58,7 @@ export async function PATCH(
       return NextResponse.json({ error: 'Ungueltige Aenderungsdaten' }, { status: 400 });
     }
 
-    const { financeEntries, financeAccounts, financeCostCenters } = await getCollections();
+    const { financeEntries, financeAccounts, financeCostCenters, nodes } = await getCollections();
     const existing = await financeEntries.findOne({ _id: id });
     if (!existing) {
       return NextResponse.json({ error: 'Buchung nicht gefunden' }, { status: 404 });
@@ -142,8 +143,34 @@ export async function PATCH(
     if (d.dueDate !== undefined) updates.dueDate = d.dueDate;
     if (d.reminderDaysBefore !== undefined) updates.reminderDaysBefore = d.reminderDaysBefore;
     if (d.recurrence !== undefined) updates.recurrence = d.recurrence;
-    if (d.attachmentNodeId !== undefined) updates.attachmentNodeId = d.attachmentNodeId;
-    if (d.attachmentNodeName !== undefined) updates.attachmentNodeName = d.attachmentNodeName;
+    if (d.attachmentNodeId !== undefined) {
+      const existingWasVault = Boolean(existing.attachmentIsAdminVault);
+      if (existingWasVault && user.role !== 'admin' && d.attachmentNodeId !== existing.attachmentNodeId) {
+        return NextResponse.json(
+          { error: 'Ein Beleg aus dem Admin-Tresor kann nur von einem Admin geaendert oder entfernt werden.' },
+          { status: 403 }
+        );
+      }
+      if (d.attachmentNodeId) {
+        const attNode = await nodes.findOne({ _id: d.attachmentNodeId });
+        const isVault = Boolean(attNode && isAdminVaultNode(attNode));
+        if (isVault && user.role !== 'admin') {
+          return NextResponse.json(
+            { error: 'Nur Administratoren duerfen Belege aus dem Admin-Tresor verknuepfen.' },
+            { status: 403 }
+          );
+        }
+        updates.attachmentNodeId = d.attachmentNodeId;
+        updates.attachmentNodeName = attNode?.name || d.attachmentNodeName || null;
+        updates.attachmentIsAdminVault = isVault;
+      } else {
+        updates.attachmentNodeId = null;
+        updates.attachmentNodeName = null;
+        updates.attachmentIsAdminVault = false;
+      }
+    } else if (d.attachmentNodeName !== undefined && !existing.attachmentIsAdminVault) {
+      updates.attachmentNodeName = d.attachmentNodeName;
+    }
 
     if (d.accountId !== undefined) {
       const acc = await financeAccounts.findOne({ _id: d.accountId });

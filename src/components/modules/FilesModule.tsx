@@ -32,6 +32,7 @@ import {
   Globe,
   Lock,
   ShieldCheck,
+  Camera,
 } from 'lucide-react';
 import { CloudNode, PublicUser, ShareRecord } from '@/types';
 import { formatBytesClient } from '@/lib/format';
@@ -39,6 +40,7 @@ import { canWriteGlobalFolder } from '@/lib/roles';
 import { ShareModal } from '@/components/files/ShareModal';
 import { FilePreviewModal } from '@/components/files/FilePreviewModal';
 import { NewOfficeDocModal } from '@/components/files/NewOfficeDocModal';
+import { ReceiptScannerModal } from '@/components/finance/ReceiptScannerModal';
 import { IconDocumentNew, IconFolderNew, IconUpload } from '@/components/icons/HRIcons';
 
 export interface FilesModuleProps {
@@ -47,7 +49,7 @@ export interface FilesModuleProps {
   onQuotaRefresh: () => Promise<void>;
 }
 
-type FileTab = 'my' | 'global' | 'shared' | 'my-shares' | 'recent';
+type FileTab = 'my' | 'global' | 'admin-vault' | 'shared' | 'my-shares' | 'recent';
 
 interface BreadcrumbItem {
   _id: string;
@@ -99,6 +101,7 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
   const [renameValue, setRenameValue] = useState('');
   const [shareNode, setShareNode] = useState<CloudNode | null>(null);
   const [previewNode, setPreviewNode] = useState<CloudNode | null>(null);
+  const [scannerOpen, setScannerOpen] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -128,7 +131,7 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
 
       const params = new URLSearchParams();
       params.set('view', activeTab);
-      if (parentId && (activeTab === 'my' || activeTab === 'shared' || activeTab === 'global')) {
+      if (parentId && (activeTab === 'my' || activeTab === 'shared' || activeTab === 'global' || activeTab === 'admin-vault')) {
         params.set('parentId', parentId);
       }
       if (searchQuery.trim()) {
@@ -172,18 +175,25 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
     void loadContent();
   }, [loadContent]);
 
+  const isAdmin = user.role === 'admin';
   const userCanWriteGlobal = canWriteGlobalFolder(user.role, user.permissions);
   const effectiveParentId =
-    activeTab === 'global' ? parentId || globalInfo?.rootId || 'hr_global_folder_root' : parentId;
+    activeTab === 'admin-vault'
+      ? parentId || 'hr_admin_vault_root'
+      : activeTab === 'global'
+      ? parentId || globalInfo?.rootId || 'hr_global_folder_root'
+      : parentId;
 
   const canWriteHere =
-    activeTab === 'global'
-      ? Boolean(globalInfo?.enabled || user.role === 'admin') && userCanWriteGlobal
+    activeTab === 'admin-vault'
+      ? isAdmin
+      : activeTab === 'global'
+      ? Boolean(globalInfo?.enabled || isAdmin) && userCanWriteGlobal
       : (activeTab === 'my' ||
           (activeTab === 'shared' &&
             parentId !== null &&
             (currentPermission === 'edit' || currentPermission === 'owner'))) &&
-        (user.role === 'admin' || user.permissions.canUpload);
+        (isAdmin || user.permissions.canUpload);
 
   const canUseOffice = user.role === 'admin' || user.permissions.canUseOffice;
 
@@ -373,6 +383,14 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
               label={globalInfo.folderName || 'Globaler Ordner'}
             />
           )}
+          {isAdmin && (
+            <TabBtn
+              active={activeTab === 'admin-vault'}
+              onClick={() => switchTab('admin-vault')}
+              icon={Lock}
+              label="Admin-Tresor"
+            />
+          )}
           <TabBtn active={activeTab === 'shared'} onClick={() => switchTab('shared')} icon={Users} label="Geteilt" />
           <TabBtn active={activeTab === 'my-shares'} onClick={() => switchTab('my-shares')} icon={Link2} label="Freigaben" />
           <TabBtn active={activeTab === 'recent'} onClick={() => switchTab('recent')} icon={Clock} label="Zuletzt" />
@@ -403,6 +421,17 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
                 <IconFolderNew className="h-4 w-4 text-[#1473e6]" />
                 <span>Ordner</span>
               </button>
+              {isAdmin && activeTab === 'admin-vault' && (
+                <button
+                  type="button"
+                  onClick={() => setScannerOpen(true)}
+                  className="md:hidden inline-flex items-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 text-xs font-bold shadow-sm transition"
+                  title="Dokument oder Beleg direkt mit Smartphone-Kamera scannen"
+                >
+                  <Camera className="h-4 w-4" />
+                  <span>Scannen</span>
+                </button>
+              )}
               <button
                 onClick={() => fileInputRef.current?.click()}
                 disabled={uploading}
@@ -414,7 +443,7 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
             </>
           )}
 
-          {effectiveParentId && (activeTab === 'my' || activeTab === 'shared' || activeTab === 'global') && (
+          {effectiveParentId && (activeTab === 'my' || activeTab === 'shared' || activeTab === 'global' || activeTab === 'admin-vault') && (
             <a
               href={`/api/files/${encodeURIComponent(effectiveParentId)}/download`}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#B0B0B0] dark:border-[#505050] bg-[#F2F2F2] dark:bg-[#3B3B3B] hover:bg-white px-2.5 py-1.5 text-xs font-medium transition"
@@ -453,14 +482,30 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
       </div>
 
       {/* Breadcrumbs */}
-      {(activeTab === 'my' || activeTab === 'shared' || activeTab === 'global') && (
+      {(activeTab === 'my' || activeTab === 'shared' || activeTab === 'global' || activeTab === 'admin-vault') && (
         <div className="flex items-center gap-1 text-xs px-1 flex-wrap">
           <button
             onClick={() => setParentId(null)}
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md hover:bg-[#C8C8C8] dark:hover:bg-[#3A3A3A] font-semibold text-[#2A2A2A] dark:text-[#E5E5E5]"
           >
-            {activeTab === 'my' ? <Home className="h-3.5 w-3.5 text-[#1473e6]" /> : activeTab === 'global' ? <Globe className="h-3.5 w-3.5 text-emerald-500" /> : <Users className="h-3.5 w-3.5 text-[#1473e6]" />}
-            <span>{activeTab === 'my' ? 'Startseite' : activeTab === 'global' ? (globalInfo?.folderName || 'Globaler Ordner') : 'Mit mir geteilt'}</span>
+            {activeTab === 'my' ? (
+              <Home className="h-3.5 w-3.5 text-[#1473e6]" />
+            ) : activeTab === 'admin-vault' ? (
+              <Lock className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+            ) : activeTab === 'global' ? (
+              <Globe className="h-3.5 w-3.5 text-emerald-500" />
+            ) : (
+              <Users className="h-3.5 w-3.5 text-[#1473e6]" />
+            )}
+            <span>
+              {activeTab === 'my'
+                ? 'Startseite'
+                : activeTab === 'admin-vault'
+                ? 'Admin-Tresor'
+                : activeTab === 'global'
+                ? globalInfo?.folderName || 'Globaler Ordner'
+                : 'Mit mir geteilt'}
+            </span>
           </button>
           {breadcrumbs.map((crumb) => (
             <React.Fragment key={crumb._id}>
@@ -473,6 +518,18 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
               </button>
             </React.Fragment>
           ))}
+        </div>
+      )}
+
+      {/* Hinweis-Zeile im Admin-Tresor (nur Admin) */}
+      {activeTab === 'admin-vault' && isAdmin && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg px-3.5 py-2 text-xs border bg-amber-500/10 border-amber-500/40 text-amber-900 dark:text-amber-200">
+          <span className="flex items-center gap-2 font-semibold">
+            <ShieldCheck className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span>
+              Admin-Tresor (Strikt nur Admin): Finanzbelege &amp; Vereinsdokumente sind serverseitig vor normalen Benutzern, Manager, Verwaltung und Freigaben gesperrt.
+            </span>
+          </span>
         </div>
       )}
 
@@ -724,7 +781,7 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
                                 <Download className="h-4 w-4" />
                               </a>
                             )}
-                            {isOwnerOrAdmin && (
+                            {isOwnerOrAdmin && !node.isAdminVault && activeTab !== 'admin-vault' && (
                               <button
                                 onClick={() => setShareNode(node)}
                                 className="p-1.5 rounded hover:bg-[#D0D0D0] dark:hover:bg-[#4A4A4A] text-[#444444] dark:text-[#CCCCCC]"
@@ -851,7 +908,7 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
                           <Download className="h-3.5 w-3.5" />
                         </a>
                       )}
-                      {isOwnerOrAdmin && (
+                      {isOwnerOrAdmin && !node.isAdminVault && activeTab !== 'admin-vault' && (
                         <button
                           onClick={() => setShareNode(node)}
                           className="p-1.5 rounded text-[#444444] dark:text-[#CCCCCC] hover:text-[#1473e6]"
@@ -960,6 +1017,19 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
             setShareNode(null);
             void onQuotaRefresh();
           }}
+        />
+      )}
+
+      {scannerOpen && isAdmin && (
+        <ReceiptScannerModal
+          defaultCategory="document"
+          allowDirectBooking={false}
+          onComplete={async (res) => {
+            setScannerOpen(false);
+            showToast('ok', `„${res.node.name}“ sicher im Admin-Tresor (${res.folderPath}) abgelegt.`);
+            await loadContent();
+          }}
+          onClose={() => setScannerOpen(false)}
         />
       )}
 

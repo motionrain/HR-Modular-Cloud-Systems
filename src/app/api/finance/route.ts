@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { canManageFinance } from '@/lib/roles';
+import { isAdminVaultNode } from '@/lib/admin-vault';
 import { recordActivity } from '@/lib/activity';
 import {
   buildDefaultFinanceAccounts,
@@ -389,9 +390,32 @@ export async function GET(req: NextRequest) {
       return true;
     });
 
+    // Beleg-Tresor-Status fuer die Anzeige pruefen (Manager/Verwaltung sehen nur Schloss-Hinweis)
+    const attachedNodeIds = Array.from(
+      new Set(filteredEntries.map((e) => e.attachmentNodeId).filter((id): id is string => Boolean(id)))
+    );
+    const { nodes } = await getCollections();
+    const attachedNodes =
+      attachedNodeIds.length > 0
+        ? await nodes.find({ _id: { $in: attachedNodeIds } }).toArray()
+        : [];
+    const vaultNodeIdSet = new Set(attachedNodes.filter((n) => isAdminVaultNode(n)).map((n) => n._id));
+
+    const enrichedEntries = filteredEntries.map((e) => {
+      const isVault = Boolean(e.attachmentIsAdminVault || (e.attachmentNodeId && vaultNodeIdSet.has(e.attachmentNodeId)));
+      if (isVault && user.role !== 'admin') {
+        return {
+          ...e,
+          attachmentIsAdminVault: true,
+          attachmentNodeName: 'Beleg im Admin-Tresor (Nur Admin)',
+        };
+      }
+      return isVault ? { ...e, attachmentIsAdminVault: true } : e;
+    });
+
     return NextResponse.json(
       {
-        entries: filteredEntries,
+        entries: enrichedEntries,
         accounts: accountSummaries,
         costCenters: costCenterSummaries,
         reminders,
@@ -438,7 +462,7 @@ export async function POST(req: NextRequest) {
     }
 
     const d = parsed.data;
-    const { financeEntries, financeAccounts, financeCostCenters, calendarEvents } = await getCollections();
+    const { financeEntries, financeAccounts, financeCostCenters, calendarEvents, nodes } = await getCollections();
 
     const account = await financeAccounts.findOne({ _id: d.accountId });
     if (!account) {
@@ -452,6 +476,23 @@ export async function POST(req: NextRequest) {
     const now = new Date().toISOString();
     const actorName = user.profile.displayName || user.username;
     const repeatTimes = d.recurrence !== 'none' ? Math.max(1, d.recurrenceCount || 1) : 1;
+
+    let resolvedAttachmentId = d.attachmentNodeId || null;
+    let resolvedAttachmentName = d.attachmentNodeName || null;
+    let resolvedAttachmentIsVault = false;
+    if (resolvedAttachmentId) {
+      const attNode = await nodes.findOne({ _id: resolvedAttachmentId });
+      if (attNode && isAdminVaultNode(attNode)) {
+        if (user.role !== 'admin') {
+          return NextResponse.json(
+            { error: 'Nur Administratoren duerfen Dateien aus dem Admin-Tresor verknuepfen.' },
+            { status: 403 }
+          );
+        }
+        resolvedAttachmentIsVault = true;
+        resolvedAttachmentName = attNode.name;
+      }
+    }
 
     const createdDocs: FinanceEntryRecord[] = [];
     let currentDate = d.date;
@@ -511,8 +552,9 @@ export async function POST(req: NextRequest) {
         dueDate: effectiveDue,
         reminderDaysBefore: d.reminderDaysBefore,
         recurrence: d.recurrence,
-        attachmentNodeId: d.attachmentNodeId || null,
-        attachmentNodeName: d.attachmentNodeName || null,
+        attachmentNodeId: resolvedAttachmentId,
+        attachmentNodeName: resolvedAttachmentName,
+        ...(resolvedAttachmentIsVault ? { attachmentIsAdminVault: true } : {}),
         calendarEventId,
         createdBy: user._id,
         createdByName: actorName,
