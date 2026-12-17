@@ -8,17 +8,34 @@ fi
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUN_USER="${SUDO_USER:-$(stat -c '%U' "$APP_DIR")}"
-NPM_BIN="$(command -v npm || echo /usr/bin/npm)"
-PY_BIN="$(command -v python3 || echo /usr/bin/python3)"
-CADDY_BIN="$(command -v caddy || true)"
+
+# npm auch finden, wenn Node.js unter /usr/local/bin liegt
+NPM_BIN="$(command -v npm || true)"
+if [ -z "$NPM_BIN" ] && [ -x "/usr/local/bin/npm" ]; then
+  NPM_BIN="/usr/local/bin/npm"
+fi
+if [ -z "$NPM_BIN" ] || [ ! -x "$NPM_BIN" ]; then
+  echo "[FEHLER] npm wurde nicht gefunden! Bitte zuerst Node.js (ab Version 20.19) installieren."
+  exit 1
+fi
+
+NODE_BIN_DIR="$(dirname "$NPM_BIN")"
+PY_BIN="$(command -v python3 || true)"
 
 if [ ! -f "$APP_DIR/package.json" ]; then
   echo "[FEHLER] package.json in $APP_DIR nicht gefunden."
   exit 1
 fi
 
+if [ ! -f "$APP_DIR/.next/BUILD_ID" ]; then
+  echo "[FEHLER] Es wurde noch kein Produktions-Build (.next) erstellt!"
+  echo "         Bitte zuerst als Benutzer '$RUN_USER' im Ordner '$APP_DIR' ausfuehren:"
+  echo "         npm install && npm run build"
+  exit 1
+fi
+
 echo "===================================================================="
-echo " HR Modular Cloud - Linux 24/7 systemd-Autostart einrichten"
+echo " HR Modular Cloud - Linux 24/7 systemd-Autostart (Cloudflare Tunnel)"
 echo "===================================================================="
 echo " Projektordner : $APP_DIR"
 echo " Benutzer      : $RUN_USER"
@@ -40,6 +57,7 @@ ExecStart=${NPM_BIN} run start
 Restart=always
 RestartSec=3
 Environment=NODE_ENV=production
+Environment=PATH=${NODE_BIN_DIR}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 SuccessExitStatus=0 42
 
 [Install]
@@ -48,7 +66,7 @@ EOF
 echo "[OK] /etc/systemd/system/hr-cloud.service erstellt."
 
 # 2. Python-Plugin Dienst (Port 8101)
-if [ -f "$APP_DIR/plugins/python-file-analyzer/service.py" ]; then
+if [ -f "$APP_DIR/plugins/python-file-analyzer/service.py" ] && [ -n "$PY_BIN" ] && [ -x "$PY_BIN" ]; then
   cat > /etc/systemd/system/hr-cloud-python.service <<EOF
 [Unit]
 Description=HR Modular Cloud - Python Plugin (Port 8101)
@@ -58,7 +76,7 @@ After=network.target
 Type=simple
 User=${RUN_USER}
 WorkingDirectory=${APP_DIR}
-ExecStart=${PY_BIN} ${APP_DIR}/plugins/python-file-analyzer/service.py
+ExecStart=${PY_BIN} "${APP_DIR}/plugins/python-file-analyzer/service.py"
 Restart=always
 RestartSec=3
 
@@ -66,37 +84,8 @@ RestartSec=3
 WantedBy=multi-user.target
 EOF
   echo "[OK] /etc/systemd/system/hr-cloud-python.service erstellt."
-fi
-
-# 3. Caddy-Dienst (falls Caddy installiert & lokales Caddyfile vorhanden)
-if [ -n "$CADDY_BIN" ] && [ -f "$APP_DIR/Caddyfile" ]; then
-  if systemctl list-unit-files caddy.service >/dev/null 2>&1; then
-    cp "$APP_DIR/Caddyfile" /etc/caddy/Caddyfile
-    systemctl enable --now caddy.service
-    systemctl reload caddy.service || systemctl restart caddy.service
-    echo "[OK] Offizieller caddy.service mit $APP_DIR/Caddyfile aktiviert."
-  else
-    setcap 'cap_net_bind_service=+ep' "$CADDY_BIN" || true
-    cat > /etc/systemd/system/hr-cloud-caddy.service <<EOF
-[Unit]
-Description=HR Modular Cloud - Caddy HTTPS Proxy
-After=network-online.target hr-cloud.service
-Wants=network-online.target
-
-[Service]
-Type=simple
-User=${RUN_USER}
-WorkingDirectory=${APP_DIR}
-ExecStart=${CADDY_BIN} run --config ${APP_DIR}/Caddyfile
-Restart=always
-RestartSec=3
-
-[Install]
-WantedBy=multi-user.target
-EOF
-    systemctl enable --now hr-cloud-caddy.service
-    echo "[OK] /etc/systemd/system/hr-cloud-caddy.service erstellt & gestartet."
-  fi
+else
+  echo "[HINWEIS] Python-Plugin oder python3 nicht vorhanden - uebersprungen."
 fi
 
 systemctl daemon-reload
@@ -106,8 +95,16 @@ if [ -f /etc/systemd/system/hr-cloud-python.service ]; then
 fi
 
 echo ""
+if systemctl is-active --quiet cloudflared 2>/dev/null; then
+  echo "[OK] cloudflared-Dienst laeuft bereits."
+else
+  echo "[HINWEIS] Cloudflare Tunnel noch auf diesem Linux-PC verbinden:"
+  echo "          sudo cloudflared service install DEIN_TOKEN_AUS_CLOUDFLARE"
+fi
+
+echo ""
 echo "===================================================================="
-echo " Fertig! Alle Dienste laufen jetzt 24/7 und starten nach jedem Reboot."
-echo " Status pruefen: systemctl status hr-cloud hr-cloud-python caddy"
+echo " Fertig! Cloud und Plugins laufen jetzt 24/7 (ohne Caddy)."
+echo " Status pruefen: sudo systemctl status hr-cloud hr-cloud-python cloudflared"
 echo " Live-Log      : journalctl -u hr-cloud -f"
 echo "===================================================================="

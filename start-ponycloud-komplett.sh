@@ -12,7 +12,7 @@ PIDS=()
 is_port_listening() {
   local port="$1"
   if command -v ss >/dev/null 2>&1; then
-    ss -tln 2>/dev/null | grep -qE "[:.]${port}[[:space:]]"
+    ss -tlnH 2>/dev/null | grep -qE "[:.]${port}[[:space:]]"
     return $?
   elif command -v lsof >/dev/null 2>&1; then
     lsof -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1
@@ -22,28 +22,40 @@ is_port_listening() {
 }
 
 cleanup() {
-  echo ""
-  echo "[STOP] Beende gestartete Hintergrunddienste (Caddy & Plugins)..."
-  for pid in "${PIDS[@]:-}"; do
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-      kill "$pid" 2>/dev/null || true
-    fi
-  done
-  wait 2>/dev/null || true
-  echo "[STOP] Alle gestarteten Dienste sauber beendet."
+  if [ "${#PIDS[@]}" -gt 0 ]; then
+    echo ""
+    echo "[STOP] Beende gestartete Hintergrunddienste (Plugins)..."
+    for pid in "${PIDS[@]}"; do
+      if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        kill "$pid" 2>/dev/null || true
+      fi
+    done
+    wait 2>/dev/null || true
+    echo "[STOP] Alle gestarteten Dienste sauber beendet."
+  fi
 }
 
 trap cleanup INT TERM EXIT
 
 echo "===================================================================="
-echo " HR Modular Cloud - 1-Klick-Start fuer Linux (Cloud + Plugins + Caddy)"
-echo " Domain: https://ponycloud.info"
+echo " HR Modular Cloud - 1-Klick-Start fuer Linux (Cloud + Plugins + Tunnel)"
+echo " Domain: https://ponycloud.info  (ohne Caddy / ohne Portfreigaben)"
 echo "===================================================================="
 echo ""
 
 if [ ! -f "package.json" ]; then
   echo "[FEHLER] package.json nicht gefunden! Bitte direkt im Ordner hr-modular-cloud ausfuehren."
   exit 1
+fi
+
+if ! command -v npm >/dev/null 2>&1; then
+  echo "[FEHLER] Node.js / npm nicht gefunden! Bitte Node.js (ab Version 20.19) installieren."
+  exit 1
+fi
+
+if [ ! -d "node_modules" ]; then
+  echo "[INFO] node_modules fehlt. Starte npm install..."
+  npm install || exit 1
 fi
 
 if [ ! -f ".next/BUILD_ID" ]; then
@@ -97,39 +109,34 @@ if [ -f "plugins/java-enterprise-bridge/PluginServer.java" ]; then
 fi
 
 # --------------------------------------------------------------------
-# 3. Caddy HTTPS-Reverse-Proxy (Port 80/443)
+# 3. Cloudflare Tunnel (cloudflared) pruefen
 # --------------------------------------------------------------------
-echo "[3/4] Pruefe Caddy HTTPS-Proxy (Port 443)..."
-if [ -f "Caddyfile" ]; then
-  if is_port_listening 443; then
-    echo "      OK: Port 443 / Caddy laeuft bereits (z. B. als systemd-Dienst)."
-  elif command -v caddy >/dev/null 2>&1; then
-    # Hinweis falls Caddy als normaler Benutzer ohne cap_net_bind_service startet
-    if [ "$(id -u)" -ne 0 ] && command -v getcap >/dev/null 2>&1; then
-      CADDY_BIN="$(command -v caddy)"
-      if ! getcap "$CADDY_BIN" 2>/dev/null | grep -q "cap_net_bind_service"; then
-        echo "      [HINWEIS] Falls Port 80/443 verweigert wird, einmalig ausfuehren:"
-        echo "                sudo setcap 'cap_net_bind_service=+ep' $CADDY_BIN"
-      fi
-    fi
-    caddy run --config "$SCRIPT_DIR/Caddyfile" >>"$LOG_DIR/caddy.log" 2>&1 &
-    PIDS+=("$!")
-    echo "      OK: Caddy gestartet (PID $!, Log: storage/logs/caddy.log)."
-  else
-    echo "      [WARNUNG] caddy nicht installiert - HTTPS-Proxy uebersprungen."
-  fi
+echo "[3/4] Pruefe Cloudflare Tunnel (cloudflared)..."
+if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet cloudflared 2>/dev/null; then
+  echo "      OK: cloudflared systemd-Dienst ist aktiv."
+elif pgrep -x cloudflared >/dev/null 2>&1; then
+  echo "      OK: cloudflared-Prozess laeuft bereits."
 else
-  echo "      [HINWEIS] Kein Caddyfile im Ordner - Caddy uebersprungen."
+  echo "      [HINWEIS] cloudflared laeuft noch nicht."
+  echo "                Einmalig einrichten: sudo cloudflared service install DEIN_TOKEN"
 fi
 
 # --------------------------------------------------------------------
-# 4. HR Modular Cloud (Port 3000) mit Auto-Restart nach GitHub-Updates
+# 4. Port 3000 pruefen & HR Modular Cloud mit Auto-Restart starten
 # --------------------------------------------------------------------
+if is_port_listening 3000; then
+  echo ""
+  echo "[HINWEIS] Port 3000 ist bereits belegt (z. B. durch den systemd-Dienst hr-cloud)."
+  echo "          Pruefen mit: sudo systemctl status hr-cloud"
+  echo "          Zum Stoppen: sudo systemctl stop hr-cloud"
+  exit 0
+fi
+
 echo "[4/4] Starte HR Modular Cloud (Port 3000) mit Auto-Update-Schleife..."
 echo ""
 echo "===================================================================="
 echo " Alles bereit! Erreichbar unter: https://ponycloud.info"
-echo " Zum sauberen Beenden aller Dienste: Strg + C"
+echo " Zum sauberen Beenden von Cloud + Plugins: Strg + C"
 echo "===================================================================="
 echo ""
 
