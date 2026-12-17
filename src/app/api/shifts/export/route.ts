@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
+import { canUserManageShiftsEffective } from '@/lib/role-manager';
 import { buildIcsFile } from '@/lib/ics';
 import { CalendarEventRecord } from '@/types';
 
@@ -13,15 +14,27 @@ export async function GET(req: NextRequest) {
   const eventId = searchParams.get('eventId');
 
   const { shifts, shiftEvents, users } = await getCollections();
+  const canManage = await canUserManageShiftsEffective(user);
+
   const filter: Record<string, unknown> = {};
   if (mineOnly) filter.assigneeIds = user._id;
   if (eventId) filter.eventId = eventId;
 
-  const [list, allUsers, targetEvent] = await Promise.all([
+  const [rawList, allUsers, allEvents] = await Promise.all([
     shifts.find(filter).sort({ date: 1, startTime: 1 }).toArray(),
     users.find({}).toArray(),
-    eventId ? shiftEvents.findOne({ _id: eventId }) : Promise.resolve(null),
+    shiftEvents.find({}).toArray(),
   ]);
+
+  const draftIds = new Set(allEvents.filter((e) => e.status === 'draft').map((e) => e._id));
+  const targetEvent = eventId ? allEvents.find((e) => e._id === eventId) || null : null;
+  if (targetEvent?.status === 'draft' && !canManage) {
+    return NextResponse.json({ error: 'Event noch nicht veroeffentlicht.' }, { status: 403 });
+  }
+
+  const list = canManage
+    ? rawList
+    : rawList.filter((s) => !s.eventId || !draftIds.has(s.eventId));
 
   const userMap = new Map(allUsers.map((u) => [u._id, u.profile.displayName || u.username]));
 
@@ -29,19 +42,24 @@ export async function GET(req: NextRequest) {
     const start = new Date(`${s.date}T${s.startTime}:00`);
     const end = new Date(start.getTime() + (s.durationMinutes || 120) * 60_000);
     const slots = Array.isArray(s.roleSlots) ? s.roleSlots : [];
+    const guests = Array.isArray(s.guestAssignees) ? s.guestAssignees : [];
     const mySlots = slots
       .filter((sl) => (sl.assigneeIds || []).includes(user._id))
       .map((sl) => sl.label);
 
-    const names = (s.assigneeIds || []).map((id) => userMap.get(id)).filter(Boolean).join(', ');
+    const names = [
+      ...(s.assigneeIds || []).map((id) => userMap.get(id)).filter(Boolean),
+      ...guests.map((g) => `${g.name} (Extern)`),
+    ].join(', ');
+
     const slotBreakdown =
       slots.length > 0
         ? slots
             .map((sl) => {
-              const sNames = (sl.assigneeIds || [])
-                .map((id) => userMap.get(id))
-                .filter(Boolean)
-                .join(', ');
+              const sNames = [
+                ...(sl.assigneeIds || []).map((id) => userMap.get(id)).filter(Boolean),
+                ...guests.filter((g) => g.slotId === sl.id).map((g) => `${g.name} (Extern)`),
+              ].join(', ');
               return `- ${sl.label}: ${sNames || 'Noch offen'}`;
             })
             .join('\n')
@@ -56,7 +74,7 @@ export async function GET(req: NextRequest) {
       s.areaName ? `Bereich: ${s.areaName}` : '',
       mineOnly && mySlots.length > 0 ? `Mein Posten: ${mySlots.join(', ')}` : '',
       s.description,
-      slotBreakdown ? `Einteilung:\n${slotBreakdown}` : names ? `Helfer: ${names}` : 'Noch keine Helfer eingetragen',
+      slotBreakdown ? `Einteilung:\n${slotBreakdown}` : names ? `Mitglieder: ${names}` : 'Noch keine Mitglieder eingetragen',
     ].filter(Boolean);
 
     return {

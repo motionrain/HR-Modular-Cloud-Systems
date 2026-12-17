@@ -35,6 +35,8 @@ import { FilePreviewModal } from '@/components/files/FilePreviewModal';
 
 export interface ChatModuleProps {
   user: PublicUser;
+  initialChannelId?: string | null;
+  onClearInitialChannelId?: () => void;
 }
 
 interface EnrichedChannel extends ChatChannel {
@@ -48,6 +50,7 @@ interface EnrichedChannel extends ChatChannel {
   lastMessage?: string;
   lastMessageAt?: string;
   messageCount?: number;
+  unreadCount?: number;
 }
 
 const STATUS_DOT: Record<string, string> = {
@@ -90,7 +93,7 @@ function getSystemChatBadge(
   return null;
 }
 
-export function ChatModule({ user }: ChatModuleProps) {
+export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: ChatModuleProps) {
   const [channels, setChannels] = useState<EnrichedChannel[]>([]);
   const [directoryUsers, setDirectoryUsers] = useState<ChatUserItem[]>([]);
   const [activeChannelId, setActiveChannelId] = useState<string | null>(null);
@@ -162,6 +165,10 @@ export function ChatModule({ user }: ChatModuleProps) {
       const json = await res.json();
       setMessages(json.messages || []);
       setPinnedMessages(json.pinnedMessages || []);
+      setChannels((prev) =>
+        prev.map((c) => (c._id === channelId ? { ...c, unreadCount: 0 } : c))
+      );
+      window.dispatchEvent(new Event('hr-notifications-changed'));
     } finally {
       if (!silent) setLoadingMessages(false);
     }
@@ -170,6 +177,14 @@ export function ChatModule({ user }: ChatModuleProps) {
   useEffect(() => {
     void loadChannels(true);
   }, [loadChannels]);
+
+  useEffect(() => {
+    if (initialChannelId) {
+      setActiveChannelId(initialChannelId);
+      setDrawerOpen(false);
+      onClearInitialChannelId?.();
+    }
+  }, [initialChannelId, onClearInitialChannelId]);
 
   useEffect(() => {
     if (!activeChannelId) return;
@@ -591,7 +606,14 @@ export function ChatModule({ user }: ChatModuleProps) {
                   >
                     <Hash className={`h-4 w-4 shrink-0 ${active ? 'text-white' : 'opacity-65'}`} />
                     <div className="min-w-0 flex-1">
-                      <div className="font-bold text-sm truncate">{ch.displayName}</div>
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="font-bold text-sm truncate">{ch.displayName}</span>
+                        {!active && (ch.unreadCount || 0) > 0 && (
+                          <span className="rounded-full bg-rose-600 text-white text-[10px] font-extrabold px-1.5 py-0.5 shrink-0">
+                            {ch.unreadCount}
+                          </span>
+                        )}
+                      </div>
                       {ch.lastMessage && (
                         <div className={`text-[11px] truncate ${active ? 'text-white/80' : 'opacity-65'}`}>
                           {ch.lastMessage}
@@ -672,7 +694,14 @@ export function ChatModule({ user }: ChatModuleProps) {
                       />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="font-bold text-sm truncate">{ch.displayName}</div>
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="font-bold text-sm truncate">{ch.displayName}</span>
+                        {!active && (ch.unreadCount || 0) > 0 && (
+                          <span className="rounded-full bg-rose-600 text-white text-[10px] font-extrabold px-1.5 py-0.5 shrink-0">
+                            {ch.unreadCount}
+                          </span>
+                        )}
+                      </div>
                       <div className={`text-[11px] truncate ${active ? 'text-white/80' : 'opacity-65'}`}>
                         {ch.lastMessage || `@${ch.peerUsername}`}
                       </div>

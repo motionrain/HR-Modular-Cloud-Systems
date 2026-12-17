@@ -37,6 +37,7 @@ const areaInputSchema = z.object({
   name: z.string().min(1, 'Bereichsname erforderlich').max(80),
   colorHex: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().default('#1473e6'),
   description: z.string().max(240).optional().default(''),
+  fixedAssignment: z.boolean().optional().default(false),
   defaultSlots: z.array(slotTemplateSchema).max(40).optional().default([]),
   order: z.number().int().min(0).max(500).optional(),
 });
@@ -52,7 +53,7 @@ const createEventSchema = z.object({
   allDay: z.boolean().optional().default(false),
   color: z.enum(['blue', 'emerald', 'amber', 'rose', 'violet', 'slate']).optional().default('emerald'),
   colorHex: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
-  status: z.enum(['open', 'completed']).optional().default('open'),
+  status: z.enum(['draft', 'open', 'completed']).optional().default('draft'),
   syncToCalendar: z.boolean().optional().default(true),
   areas: z.array(areaInputSchema).optional().default([]),
   duplicateFromEventId: z.string().nullable().optional(),
@@ -80,7 +81,7 @@ export async function GET() {
     const canManage = await canUserManageShiftsEffective(user, roleSettings);
     const todayStr = formatDateYmd(new Date());
 
-    const [eventsList, shiftsList, activeUsers, activeUserAbsences, rawHorses] = await Promise.all([
+    const [allEventsList, allShiftsList, activeUsers, activeUserAbsences, rawHorses] = await Promise.all([
       shiftEvents.find({}).sort({ startDate: 1, createdAt: -1 }).limit(500).toArray(),
       shifts.find({}).sort({ date: 1, startTime: 1 }).limit(6000).toArray(),
       users.find({ active: true }).toArray(),
@@ -88,13 +89,24 @@ export async function GET() {
       ponyHorses.find({ active: true }).sort({ order: 1, createdAt: 1 }).toArray(),
     ]);
 
+    // Entwuerfe (status === 'draft') sind STRIKT nur fuer Admin, Verwaltung & Manager sichtbar!
+    const draftEventIds = new Set(
+      allEventsList.filter((ev) => ev.status === 'draft').map((ev) => ev._id)
+    );
+    const visibleEvents = canManage
+      ? allEventsList
+      : allEventsList.filter((ev) => ev.status !== 'draft');
+    const visibleShifts = canManage
+      ? allShiftsList
+      : allShiftsList.filter((s) => !s.eventId || !draftEventIds.has(s.eventId));
+
     activeUsers.sort((a, b) => {
       const r = getRoleRank(a.role) - getRoleRank(b.role);
       if (r !== 0) return r;
       return (a.profile.displayName || a.username).localeCompare(b.profile.displayName || b.username, 'de');
     });
 
-    const normalizedEvents = eventsList.map((ev) => ({
+    const normalizedEvents = visibleEvents.map((ev) => ({
       ...ev,
       areas: [...(ev.areas || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
     }));
@@ -110,10 +122,11 @@ export async function GET() {
     return NextResponse.json(
       {
         events: normalizedEvents,
-        shifts: shiftsList,
+        shifts: visibleShifts,
         userAbsences: activeUserAbsences,
         horses,
         canManage,
+        isAdmin: user.role === 'admin',
         roleSettings,
         members: activeUsers.map((u) => ({
           _id: u._id,
@@ -167,11 +180,11 @@ export async function POST(req: NextRequest) {
       name: a.name.trim(),
       colorHex: normalizeHexColor(a.colorHex, d.color),
       description: (a.description || '').trim(),
+      fixedAssignment: Boolean(a.fixedAssignment),
       defaultSlots: normalizeDefaultSlots(a.defaultSlots),
       order: typeof a.order === 'number' ? a.order : idx,
     }));
 
-    // Optional: Duplizieren eines bestehenden Events inkl. Bereichen, Posten & Schicht-Struktur (ohne Helfer)
     let sourceEvent: ShiftEventRecord | null = null;
     const oldAreaToNewArea = new Map<string, ShiftEventArea>();
     if (d.duplicateFromEventId) {
@@ -183,6 +196,7 @@ export async function POST(req: NextRequest) {
             name: a.name,
             colorHex: a.colorHex,
             description: a.description || '',
+            fixedAssignment: Boolean(a.fixedAssignment),
             defaultSlots: normalizeDefaultSlots(a.defaultSlots),
             order: idx,
           };
@@ -199,9 +213,9 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Automatische Uebernahme in den Team-Kalender (fuer alle Mitglieder sichtbar!)
+    // Im Entwurfsmodus ('draft') wird das Event NOCH NICHT in den Team-Kalender eingetragen — erst bei Veroeffentlichung!
     let calendarEventId: string | null = null;
-    if (d.syncToCalendar) {
+    if (d.syncToCalendar && d.status !== 'draft') {
       const { startIso, endIso } = buildEventCalendarDates({
         startDate: d.startDate,
         endDate,
@@ -214,7 +228,7 @@ export async function POST(req: NextRequest) {
       const calDescParts = [
         d.description.trim(),
         areaNames ? `Bereiche: ${areaNames}` : '',
-        'Schichten & Helfer-Einteilung direkt im Eventplaner verfuegbar.',
+        'Schichten & Mitglieder-Einteilung direkt im Eventplaner verfuegbar.',
       ].filter(Boolean);
 
       calendarEventId = crypto.randomUUID();
@@ -261,7 +275,6 @@ export async function POST(req: NextRequest) {
 
     await shiftEvents.insertOne(record);
 
-    // Falls dupliziert: bestehende Schicht-Struktur inkl. optionaler Posten (ohne Helfernamen) kopieren
     let createdShiftsCount = 0;
     if (sourceEvent) {
       const oldShifts = await shifts.find({ eventId: sourceEvent._id }).toArray();
@@ -287,7 +300,13 @@ export async function POST(req: NextRequest) {
             areaId: targetArea ? targetArea.id : (normalizedAreas[0]?.id || null),
             areaName: targetArea ? targetArea.name : (os.areaName || normalizedAreas[0]?.name || 'Allgemein'),
             maxHelpers: typeof os.maxHelpers === 'number' ? os.maxHelpers : 2,
+            fixedAssignment:
+              typeof os.fixedAssignment === 'boolean'
+                ? os.fixedAssignment
+                : Boolean(targetArea?.fixedAssignment),
             roleSlots: clonedSlots.length > 0 ? clonedSlots : undefined,
+            guestAssignees: [],
+            absentAssignees: [],
             title: os.title,
             shiftType: 'event',
             categoryId: null,
@@ -321,7 +340,10 @@ export async function POST(req: NextRequest) {
     await recordActivity({
       action: 'shift_event_created',
       actor: user,
-      details: `Event „${record.title}“ (${record.startDate}${record.endDate !== record.startDate ? ` bis ${record.endDate}` : ''}) mit ${record.areas.length} Bereichen angelegt${record.syncToCalendar ? ' und in den Team-Kalender uebernommen' : ''}.`,
+      details:
+        record.status === 'draft'
+          ? `Event-Entwurf „${record.title}“ (${record.startDate}) mit ${record.areas.length} Bereichen vorgeplant (noch nicht veroeffentlicht).`
+          : `Event „${record.title}“ (${record.startDate}${record.endDate !== record.startDate ? ` bis ${record.endDate}` : ''}) mit ${record.areas.length} Bereichen angelegt${record.syncToCalendar ? ' und in den Team-Kalender uebernommen' : ''}.`,
     });
 
     return NextResponse.json(

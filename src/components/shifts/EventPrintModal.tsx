@@ -2,15 +2,18 @@
 
 import React, { useMemo, useState } from 'react';
 import { X, Printer, FileSpreadsheet, CheckCircle2, Users, Calendar as CalIcon } from 'lucide-react';
-import { ShiftEventRecord, ShiftRecord } from '@/types';
+import { ShiftEventRecord, ShiftRecord, UserAbsenceRecord } from '@/types';
 import {
   enumerateDatesBetween,
   formatEventDateRangeDe,
   formatMinutesAsHours,
   formatYmdWeekdayDe,
   getShiftSlotStats,
+  getShiftUserAbsence,
+  getSlotOccupancy,
   getUserSlotLabels,
 } from '@/lib/shifts';
+import { USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
 import { EventMemberItem } from '@/components/shifts/EventShiftModal';
 
 function escapeHtml(str: string): string {
@@ -34,19 +37,21 @@ export function EventPrintModal({
   event,
   shifts,
   members,
+  userAbsences = [],
   canManage,
   onClose,
 }: {
   event: ShiftEventRecord;
   shifts: ShiftRecord[];
   members: EventMemberItem[];
+  userAbsences?: UserAbsenceRecord[];
   canManage: boolean;
   onClose: () => void;
 }) {
   const [selectedDate, setSelectedDate] = useState<string>('all');
   const [includeByArea, setIncludeByArea] = useState(true);
   const [includeBlankLines, setIncludeBlankLines] = useState(true);
-  const [includeHelperSummary, setIncludeHelperSummary] = useState(true);
+  const [includeMemberSummary, setIncludeMemberSummary] = useState(true);
   const [includePhones, setIncludePhones] = useState(false);
 
   const memberMap = useMemo(() => new Map(members.map((m) => [m._id, m])), [members]);
@@ -72,6 +77,7 @@ export function EventPrintModal({
       name: area.name,
       colorHex: area.colorHex,
       description: area.description || '',
+      fixedAssignment: Boolean(area.fixedAssignment),
       shifts: filteredShifts.filter((s) => s.areaId === area.id),
     }));
     const knownIds = new Set(areas.map((a) => a.id));
@@ -82,18 +88,20 @@ export function EventPrintModal({
         name: 'Weitere Schichten',
         colorHex: '#64748b',
         description: '',
+        fixedAssignment: false,
         shifts: unassigned,
       });
     }
     return list.filter((g) => g.shifts.length > 0 || selectedDate === 'all');
   }, [event.areas, filteredShifts, selectedDate]);
 
-  const helperOverview = useMemo(() => {
-    const byUser = new Map<
+  const memberOverview = useMemo(() => {
+    const byPerson = new Map<
       string,
       {
-        userId: string;
+        key: string;
         name: string;
+        isGuest: boolean;
         phone: string;
         totalMinutes: number;
         entries: Array<{
@@ -102,8 +110,8 @@ export function EventPrintModal({
           endTime: string;
           areaName: string;
           slotLabels: string[];
-          title: string;
           pending: boolean;
+          absentLabel: string | null;
         }>;
       }
     >();
@@ -112,10 +120,38 @@ export function EventPrintModal({
       const pendingSet = new Set(s.pendingAssigneeIds || []);
       for (const uid of s.assigneeIds || []) {
         const m = memberMap.get(uid);
-        const rec = byUser.get(uid) || {
-          userId: uid,
+        const abs = getShiftUserAbsence(s, uid, null, userAbsences);
+        const rec = byPerson.get(uid) || {
+          key: uid,
           name: m?.displayName || 'Unbekannt',
+          isGuest: false,
           phone: m?.phone || '',
+          totalMinutes: 0,
+          entries: [],
+        };
+        if (!abs) rec.totalMinutes += s.durationMinutes || 0;
+        rec.entries.push({
+          date: s.date,
+          startTime: s.startTime,
+          endTime: s.endTime,
+          areaName: s.areaName || s.categoryName || 'Bereich',
+          slotLabels: getUserSlotLabels(s, uid),
+          pending: pendingSet.has(uid),
+          absentLabel: abs ? USER_ABSENCE_REASON_LABELS[abs.reason] : null,
+        });
+        byPerson.set(uid, rec);
+      }
+
+      for (const g of s.guestAssignees || []) {
+        const gKey = `guest:${g.name.toLowerCase()}`;
+        const slotLbl = g.slotId
+          ? (s.roleSlots || []).find((sl) => sl.id === g.slotId)?.label
+          : null;
+        const rec = byPerson.get(gKey) || {
+          key: gKey,
+          name: g.name,
+          isGuest: true,
+          phone: '',
           totalMinutes: 0,
           entries: [],
         };
@@ -125,15 +161,15 @@ export function EventPrintModal({
           startTime: s.startTime,
           endTime: s.endTime,
           areaName: s.areaName || s.categoryName || 'Bereich',
-          slotLabels: getUserSlotLabels(s, uid),
-          title: s.title,
-          pending: pendingSet.has(uid),
+          slotLabels: slotLbl ? [slotLbl] : [],
+          pending: false,
+          absentLabel: null,
         });
-        byUser.set(uid, rec);
+        byPerson.set(gKey, rec);
       }
     }
 
-    return Array.from(byUser.values())
+    return Array.from(byPerson.values())
       .map((u) => ({
         ...u,
         entries: u.entries.sort(
@@ -141,14 +177,14 @@ export function EventPrintModal({
         ),
       }))
       .sort((a, b) => a.name.localeCompare(b.name, 'de'));
-  }, [filteredShifts, memberMap]);
+  }, [filteredShifts, memberMap, userAbsences]);
 
   const stats = useMemo(() => {
     let totalRequired = 0;
     let totalFilled = 0;
     let openSpots = 0;
     for (const s of filteredShifts) {
-      const st = getShiftSlotStats(s);
+      const st = getShiftSlotStats(s, userAbsences);
       totalFilled += st.filled;
       totalRequired += st.capacity;
       openSpots += st.openSpots;
@@ -158,9 +194,9 @@ export function EventPrintModal({
       totalFilled,
       totalRequired,
       openSpots,
-      uniqueHelpers: helperOverview.length,
+      uniqueMembers: memberOverview.length,
     };
-  }, [filteredShifts, helperOverview]);
+  }, [filteredShifts, memberOverview, userAbsences]);
 
   const handlePrint = () => {
     const printDate = new Date().toLocaleString('de-DE', {
@@ -181,51 +217,77 @@ export function EventPrintModal({
         } else {
           for (const s of area.shifts) {
             const pendingSet = new Set(s.pendingAssigneeIds || []);
-            const st = getShiftSlotStats(s);
+            const st = getShiftSlotStats(s, userAbsences);
             const slots = Array.isArray(s.roleSlots) ? s.roleSlots : [];
+            const guests = Array.isArray(s.guestAssignees) ? s.guestAssignees : [];
 
-            let helpersCellHtml = '';
+            let membersCellHtml = '';
             if (slots.length > 0) {
               const slotLines = slots.map((sl) => {
-                const slAssignees = (sl.assigneeIds || []).map((uid) => {
+                const occ = getSlotOccupancy(s, sl, userAbsences);
+                const pills: string[] = [];
+                for (const uid of sl.assigneeIds || []) {
                   const m = memberMap.get(uid);
+                  const abs = getShiftUserAbsence(s, uid, sl.id, userAbsences);
                   const name = m?.displayName || 'Unbekannt';
                   const phoneTxt = includePhones && canManage && m?.phone ? ` (${m.phone})` : '';
                   const pendingTag = pendingSet.has(uid)
                     ? ' <span class="pending">[Eltern-OK offen]</span>'
                     : '';
-                  return `<span class="helper-pill">${escapeHtml(name + phoneTxt)}${pendingTag}</span>`;
-                });
-                const slMax = typeof sl.maxHelpers === 'number' ? sl.maxHelpers : 1;
-                const slOpen = slMax > 0 ? Math.max(0, slMax - slAssignees.length) : 0;
-                if (includeBlankLines && slOpen > 0) {
-                  for (let k = 0; k < slOpen; k++) {
-                    slAssignees.push(`<span class="blank-line">__________________</span>`);
+                  if (abs) {
+                    pills.push(
+                      `<span class="absent-pill">${escapeHtml(name)} (${escapeHtml(USER_ABSENCE_REASON_LABELS[abs.reason])})</span>`
+                    );
+                  } else {
+                    pills.push(`<span class="member-pill">${escapeHtml(name + phoneTxt)}${pendingTag}</span>`);
                   }
-                } else if (slAssignees.length === 0 && !includeBlankLines) {
-                  slAssignees.push(`<span class="muted">Offen</span>`);
                 }
-                return `<div class="slot-row"><strong class="slot-label">${escapeHtml(sl.label)}:</strong> ${slAssignees.join(' ')}</div>`;
+                for (const g of guests.filter((x) => x.slotId === sl.id)) {
+                  pills.push(
+                    `<span class="guest-pill">${escapeHtml(g.name)} (Extern${g.note ? ` • ${escapeHtml(g.note)}` : ''})</span>`
+                  );
+                }
+                if (includeBlankLines && occ.openSpots > 0) {
+                  for (let k = 0; k < occ.openSpots; k++) {
+                    pills.push(`<span class="blank-line">__________________</span>`);
+                  }
+                } else if (pills.length === 0 && !includeBlankLines) {
+                  pills.push(`<span class="muted">Offen</span>`);
+                }
+                return `<div class="slot-row"><strong class="slot-label">${escapeHtml(sl.label)}:</strong> ${pills.join(' ')}</div>`;
               });
-              helpersCellHtml = slotLines.join('');
+              membersCellHtml = slotLines.join('');
             } else {
-              const assignees = (s.assigneeIds || []).map((uid) => {
+              const pills: string[] = [];
+              for (const uid of s.assigneeIds || []) {
                 const m = memberMap.get(uid);
+                const abs = getShiftUserAbsence(s, uid, null, userAbsences);
                 const name = m?.displayName || 'Unbekannt';
                 const phoneTxt = includePhones && canManage && m?.phone ? ` (${m.phone})` : '';
                 const pendingTag = pendingSet.has(uid)
                   ? ' <span class="pending">[Eltern-OK offen]</span>'
                   : '';
-                return `<span class="helper-pill">${escapeHtml(name + phoneTxt)}${pendingTag}</span>`;
-              });
+                if (abs) {
+                  pills.push(
+                    `<span class="absent-pill">${escapeHtml(name)} (${escapeHtml(USER_ABSENCE_REASON_LABELS[abs.reason])})</span>`
+                  );
+                } else {
+                  pills.push(`<span class="member-pill">${escapeHtml(name + phoneTxt)}${pendingTag}</span>`);
+                }
+              }
+              for (const g of guests) {
+                pills.push(
+                  `<span class="guest-pill">${escapeHtml(g.name)} (Extern${g.note ? ` • ${escapeHtml(g.note)}` : ''})</span>`
+                );
+              }
               if (includeBlankLines && st.openSpots > 0) {
                 for (let k = 0; k < st.openSpots; k++) {
-                  assignees.push(`<span class="blank-line">______________________</span>`);
+                  pills.push(`<span class="blank-line">______________________</span>`);
                 }
-              } else if (assignees.length === 0 && !includeBlankLines) {
-                assignees.push(`<span class="muted">Noch offen</span>`);
+              } else if (pills.length === 0 && !includeBlankLines) {
+                pills.push(`<span class="muted">Noch offen</span>`);
               }
-              helpersCellHtml = assignees.join(' ');
+              membersCellHtml = pills.join(' ');
             }
 
             const capacityLabel =
@@ -245,10 +307,11 @@ export function EventPrintModal({
                 </td>
                 <td class="col-shift">
                   <div class="shift-name">${escapeHtml(showSubTitle ? s.title : area.name)}</div>
+                  ${s.fixedAssignment ? `<div class="fixed-tag">Feste Zuteilung</div>` : ''}
                   ${s.description ? `<div class="shift-note">${escapeHtml(s.description)}</div>` : ''}
                 </td>
                 <td class="col-cap"><span class="cap-badge ${capacityCls}">${escapeHtml(capacityLabel)}</span></td>
-                <td class="col-helpers">${helpersCellHtml}</td>
+                <td class="col-members">${membersCellHtml}</td>
               </tr>
             `;
           }
@@ -259,6 +322,7 @@ export function EventPrintModal({
             <div class="area-header" style="border-left: 6px solid ${escapeHtml(area.colorHex)};">
               <div>
                 <span class="area-title">${escapeHtml(area.name)}</span>
+                ${area.fixedAssignment ? `<span class="area-lock"> [Feste Zuteilung]</span>` : ''}
                 ${area.description ? `<span class="area-desc"> — ${escapeHtml(area.description)}</span>` : ''}
               </div>
               <span class="area-count">${area.shifts.length} Schicht(en)</span>
@@ -269,7 +333,7 @@ export function EventPrintModal({
                   <th style="width: 17%;">Zeit</th>
                   <th style="width: 21%;">Schicht / Aufgabe</th>
                   <th style="width: 11%;">Besetzt</th>
-                  <th style="width: 51%;">Eingeteilte Helfer / Posten</th>
+                  <th style="width: 51%;">Eingeteilte Mitglieder / Posten</th>
                 </tr>
               </thead>
               <tbody>${rowsHtml}</tbody>
@@ -279,20 +343,21 @@ export function EventPrintModal({
       }
     }
 
-    let helperSummaryHtml = '';
-    if (includeHelperSummary && helperOverview.length > 0) {
-      const hRows = helperOverview
+    let memberSummaryHtml = '';
+    if (includeMemberSummary && memberOverview.length > 0) {
+      const mRows = memberOverview
         .map((h) => {
           const shiftItems = h.entries
             .map((e) => {
               const dt = isMultiDay ? `${formatYmdWeekdayDe(e.date)} ` : '';
               const slotTxt = e.slotLabels.length > 0 ? ` (${escapeHtml(e.slotLabels.join(', '))})` : '';
-              return `${dt}${e.startTime}–${e.endTime} <strong>${escapeHtml(e.areaName)}</strong>${slotTxt}${e.pending ? ' <em>(Eltern-OK offen)</em>' : ''}`;
+              const absTxt = e.absentLabel ? ` <span class="pending">[Abwesend: ${escapeHtml(e.absentLabel)}]</span>` : '';
+              return `${dt}${e.startTime}–${e.endTime} <strong>${escapeHtml(e.areaName)}</strong>${slotTxt}${absTxt}${e.pending ? ' <em>(Eltern-OK offen)</em>' : ''}`;
             })
             .join('<br/>');
           return `
             <tr>
-              <td><strong>${escapeHtml(h.name)}</strong>${includePhones && canManage && h.phone ? `<div class="muted">${escapeHtml(h.phone)}</div>` : ''}</td>
+              <td><strong>${escapeHtml(h.name)}</strong>${h.isGuest ? ' <span class="muted">(Extern)</span>' : ''}${includePhones && canManage && h.phone ? `<div class="muted">${escapeHtml(h.phone)}</div>` : ''}</td>
               <td style="text-align:center;">${h.entries.length}</td>
               <td style="text-align:center;">${escapeHtml(formatMinutesAsHours(h.totalMinutes))}</td>
               <td>${shiftItems}</td>
@@ -301,19 +366,19 @@ export function EventPrintModal({
         })
         .join('');
 
-      helperSummaryHtml = `
+      memberSummaryHtml = `
         <section class="summary-section">
-          <h2>Helfer-Übersicht A–Z (${helperOverview.length} Helfer)</h2>
+          <h2>Mitglieder-Übersicht A–Z (${memberOverview.length} Personen)</h2>
           <table>
             <thead>
               <tr>
-                <th style="width: 24%;">Helfer</th>
+                <th style="width: 24%;">Mitglied</th>
                 <th style="width: 10%; text-align:center;">Schichten</th>
                 <th style="width: 12%; text-align:center;">Stunden</th>
                 <th style="width: 54%;">Einsätze (Zeit, Bereich &amp; Posten)</th>
               </tr>
             </thead>
-            <tbody>${hRows}</tbody>
+            <tbody>${mRows}</tbody>
           </table>
         </section>
       `;
@@ -373,6 +438,7 @@ export function EventPrintModal({
     border-bottom: 1px solid #d4d4d8;
   }
   .area-title { font-size: 13px; font-weight: 800; }
+  .area-lock { font-size: 10px; font-weight: 700; color: #92400e; }
   .area-desc { font-size: 10.5px; color: #52525b; }
   .area-count { font-size: 10.5px; font-weight: 700; color: #52525b; }
   table { width: 100%; border-collapse: collapse; }
@@ -394,6 +460,7 @@ export function EventPrintModal({
   tr:last-child td { border-bottom: none; }
   .date-tag { font-size: 9.5px; color: #52525b; font-weight: 600; }
   .shift-name { font-weight: 700; }
+  .fixed-tag { font-size: 9.5px; color: #b45309; font-weight: 700; }
   .shift-note { font-size: 10px; color: #52525b; margin-top: 2px; }
   .slot-row { margin-bottom: 4px; }
   .slot-row:last-child { margin-bottom: 0; }
@@ -407,7 +474,7 @@ export function EventPrintModal({
   }
   .cap-full { background: #dcfce7; color: #166534; }
   .cap-open { background: #fef3c7; color: #92400e; }
-  .helper-pill {
+  .member-pill {
     display: inline-block;
     background: #eef2ff;
     border: 1px solid #c7d2fe;
@@ -415,6 +482,27 @@ export function EventPrintModal({
     padding: 2px 7px;
     border-radius: 5px;
     font-weight: 600;
+    margin: 1px 4px 2px 0;
+  }
+  .guest-pill {
+    display: inline-block;
+    background: #f5f3ff;
+    border: 1px dashed #a78bfa;
+    color: #4c1d95;
+    padding: 2px 7px;
+    border-radius: 5px;
+    font-weight: 600;
+    margin: 1px 4px 2px 0;
+  }
+  .absent-pill {
+    display: inline-block;
+    background: #fee2e2;
+    border: 1px solid #fca5a5;
+    color: #991b1b;
+    padding: 2px 7px;
+    border-radius: 5px;
+    font-weight: 600;
+    text-decoration: line-through;
     margin: 1px 4px 2px 0;
   }
   .pending { color: #b45309; font-weight: 700; font-size: 9.5px; }
@@ -453,12 +541,12 @@ export function EventPrintModal({
     <div class="kpi-box">
       <div><strong>${stats.shiftsCount}</strong> Schichten</div>
       <div><strong>${stats.totalFilled}</strong>${stats.totalRequired > 0 ? ` / ${stats.totalRequired}` : ''} besetzt</div>
-      <div><strong>${stats.uniqueHelpers}</strong> Helfer aktiv</div>
+      <div><strong>${stats.uniqueMembers}</strong> Mitglieder aktiv</div>
     </div>
   </header>
 
   ${areaBlocksHtml}
-  ${helperSummaryHtml}
+  ${memberSummaryHtml}
 
   <footer class="doc-footer">
     <span>HR Modular Cloud • Event- &amp; Schichtplaner</span>
@@ -467,7 +555,6 @@ export function EventPrintModal({
 </body>
 </html>`;
 
-    // Drucken ueber verstecktes iframe (kein Popup-Blocker!)
     const iframe = document.createElement('iframe');
     iframe.style.position = 'fixed';
     iframe.style.right = '0';
@@ -500,43 +587,46 @@ export function EventPrintModal({
       'Event',
       'Bereich',
       'Posten / Einteilung',
+      'Modus',
       'Datum',
       'Von',
       'Bis',
       'Schicht',
       'Besetzt',
       'Bedarf',
-      'Eingeteilte Helfer',
-      'Eltern-OK offen',
+      'Eingeteilte Mitglieder',
+      'Externe Personen',
+      'Abwesend (Vertretung gesucht)',
       'Hinweis',
     ];
     const rows = [header.map(escapeCsvCell).join(';')];
     for (const area of groupedAreas) {
       for (const s of area.shifts) {
-        const pendingSet = new Set(s.pendingAssigneeIds || []);
         const slots = Array.isArray(s.roleSlots) ? s.roleSlots : [];
+        const guests = Array.isArray(s.guestAssignees) ? s.guestAssignees : [];
+        const modeLabel = s.fixedAssignment ? 'Gesperrt (Feste Zuteilung)' : 'Frei eintragen';
+
         if (slots.length > 0) {
           for (const sl of slots) {
-            const confirmedNames = (sl.assigneeIds || [])
-              .filter((uid) => !pendingSet.has(uid))
-              .map((uid) => memberMap.get(uid)?.displayName || 'Unbekannt');
-            const pendingNames = (sl.assigneeIds || [])
-              .filter((uid) => pendingSet.has(uid))
-              .map((uid) => memberMap.get(uid)?.displayName || 'Unbekannt');
-            const slMax = typeof sl.maxHelpers === 'number' ? sl.maxHelpers : 1;
+            const occ = getSlotOccupancy(s, sl, userAbsences);
+            const activeNames = occ.activeMembers.map((uid) => memberMap.get(uid)?.displayName || 'Unbekannt');
+            const absentNames = occ.absentMembers.map((uid) => memberMap.get(uid)?.displayName || 'Unbekannt');
+            const guestNames = guests.filter((g) => g.slotId === sl.id).map((g) => g.name);
             rows.push(
               [
                 event.title,
                 area.name,
                 sl.label,
+                modeLabel,
                 formatYmdWeekdayDe(s.date),
                 s.startTime,
                 s.endTime,
                 s.title,
-                (sl.assigneeIds || []).length,
-                slMax > 0 ? slMax : 'Unbegrenzt',
-                confirmedNames.join(', '),
-                pendingNames.join(', '),
+                occ.activeFilled,
+                occ.capacity > 0 ? occ.capacity : 'Unbegrenzt',
+                activeNames.join(', '),
+                guestNames.join(', '),
+                absentNames.join(', '),
                 s.description || '',
               ]
                 .map(escapeCsvCell)
@@ -544,26 +634,29 @@ export function EventPrintModal({
             );
           }
         } else {
-          const confirmedNames = (s.assigneeIds || [])
-            .filter((uid) => !pendingSet.has(uid))
+          const st = getShiftSlotStats(s, userAbsences);
+          const activeNames = (s.assigneeIds || [])
+            .filter((uid) => !getShiftUserAbsence(s, uid, null, userAbsences))
             .map((uid) => memberMap.get(uid)?.displayName || 'Unbekannt');
-          const pendingNames = (s.assigneeIds || [])
-            .filter((uid) => pendingSet.has(uid))
+          const absentNames = (s.assigneeIds || [])
+            .filter((uid) => Boolean(getShiftUserAbsence(s, uid, null, userAbsences)))
             .map((uid) => memberMap.get(uid)?.displayName || 'Unbekannt');
-          const maxH = typeof s.maxHelpers === 'number' ? s.maxHelpers : 0;
+          const guestNames = guests.map((g) => g.name);
           rows.push(
             [
               event.title,
               area.name,
               '',
+              modeLabel,
               formatYmdWeekdayDe(s.date),
               s.startTime,
               s.endTime,
               s.title,
-              (s.assigneeIds || []).length,
-              maxH > 0 ? maxH : 'Unbegrenzt',
-              confirmedNames.join(', '),
-              pendingNames.join(', '),
+              st.filled,
+              st.capacity > 0 ? st.capacity : 'Unbegrenzt',
+              activeNames.join(', '),
+              guestNames.join(', '),
+              absentNames.join(', '),
               s.description || '',
             ]
               .map(escapeCsvCell)
@@ -597,7 +690,7 @@ export function EventPrintModal({
                 Druckliste &amp; Einsatzplan: {event.title}
               </h3>
               <p className="text-[11px] text-[#555555] dark:text-[#A3A3A3]">
-                Inkl. aller Posten (z. B. Pferd, Pommes, Grill) • Perfekt zum Aushängen oder als Excel-CSV
+                Alle Bereiche, Posten, eingeteilte Mitglieder &amp; externe Personen
               </p>
             </div>
           </div>
@@ -634,11 +727,11 @@ export function EventPrintModal({
             <label className="inline-flex items-center gap-1.5 font-semibold cursor-pointer">
               <input
                 type="checkbox"
-                checked={includeHelperSummary}
-                onChange={(e) => setIncludeHelperSummary(e.target.checked)}
+                checked={includeMemberSummary}
+                onChange={(e) => setIncludeMemberSummary(e.target.checked)}
                 className="h-4 w-4 accent-[#1473e6]"
               />
-              <span>Helfer-Übersicht A–Z</span>
+              <span>Mitglieder-Übersicht A–Z</span>
             </label>
             {canManage && (
               <label className="inline-flex items-center gap-1.5 font-semibold cursor-pointer">
@@ -712,7 +805,7 @@ export function EventPrintModal({
                 </span>
                 <span className="flex items-center gap-1">
                   <Users className="h-3.5 w-3.5 text-sky-600" />
-                  {stats.uniqueHelpers} Helfer
+                  {stats.uniqueMembers} Mitglieder
                 </span>
               </div>
             </div>
@@ -728,7 +821,14 @@ export function EventPrintModal({
                       className="bg-zinc-100 px-3 py-2 flex items-center justify-between border-b border-zinc-300"
                       style={{ borderLeft: `5px solid ${area.colorHex}` }}
                     >
-                      <span className="font-extrabold text-xs sm:text-sm">{area.name}</span>
+                      <span className="font-extrabold text-xs sm:text-sm">
+                        {area.name}
+                        {area.fixedAssignment && (
+                          <span className="ml-2 text-[10px] font-bold text-amber-800">
+                            [Feste Zuteilung]
+                          </span>
+                        )}
+                      </span>
                       <span className="text-[11px] font-semibold text-zinc-600">
                         {area.shifts.length} Schicht(en)
                       </span>
@@ -741,8 +841,9 @@ export function EventPrintModal({
                       <div className="divide-y divide-zinc-200">
                         {area.shifts.map((s) => {
                           const pendingSet = new Set(s.pendingAssigneeIds || []);
-                          const st = getShiftSlotStats(s);
+                          const st = getShiftSlotStats(s, userAbsences);
                           const slots = Array.isArray(s.roleSlots) ? s.roleSlots : [];
+                          const guests = Array.isArray(s.guestAssignees) ? s.guestAssignees : [];
                           return (
                             <div
                               key={s._id}
@@ -761,14 +862,14 @@ export function EventPrintModal({
                                 <div className="text-[10px] text-zinc-500">
                                   {st.capacity > 0
                                     ? `${st.filled} / ${st.capacity} Plätze`
-                                    : `${st.filled} Helfer (offen)`}
+                                    : `${st.filled} Mitglieder (offen)`}
                                 </div>
                               </div>
                               <div className="col-span-12 sm:col-span-6 space-y-1">
                                 {slots.length > 0 ? (
                                   slots.map((sl) => {
-                                    const slMax = typeof sl.maxHelpers === 'number' ? sl.maxHelpers : 1;
-                                    const slOpen = slMax > 0 ? Math.max(0, slMax - (sl.assigneeIds || []).length) : 0;
+                                    const occ = getSlotOccupancy(s, sl, userAbsences);
+                                    const slGuests = guests.filter((g) => g.slotId === sl.id);
                                     return (
                                       <div key={sl.id} className="flex flex-wrap items-center gap-1">
                                         <span className="font-bold text-[11px] text-zinc-800 min-w-[72px]">
@@ -776,24 +877,39 @@ export function EventPrintModal({
                                         </span>
                                         {(sl.assigneeIds || []).map((uid) => {
                                           const m = memberMap.get(uid);
+                                          const abs = getShiftUserAbsence(s, uid, sl.id, userAbsences);
                                           const isPend = pendingSet.has(uid);
                                           return (
                                             <span
                                               key={uid}
-                                              className="inline-flex items-center gap-1 rounded bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[11px] font-semibold text-indigo-950"
+                                              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold border ${
+                                                abs
+                                                  ? 'bg-rose-50 border-rose-300 text-rose-800 line-through'
+                                                  : 'bg-indigo-50 border-indigo-200 text-indigo-950'
+                                              }`}
                                             >
                                               <span>{m?.displayName || 'Unbekannt'}</span>
-                                              {includePhones && canManage && m?.phone && (
-                                                <span className="text-zinc-500 font-normal">({m.phone})</span>
+                                              {abs && (
+                                                <span className="no-underline text-[10px]">
+                                                  ({USER_ABSENCE_REASON_LABELS[abs.reason]})
+                                                </span>
                                               )}
-                                              {isPend && (
+                                              {!abs && isPend && (
                                                 <span className="text-amber-700 text-[10px]">[Eltern-OK]</span>
                                               )}
                                             </span>
                                           );
                                         })}
+                                        {slGuests.map((g) => (
+                                          <span
+                                            key={g.id}
+                                            className="inline-flex items-center gap-1 rounded bg-violet-50 border border-dashed border-violet-300 px-2 py-0.5 text-[11px] font-semibold text-violet-900"
+                                          >
+                                            {g.name} (Extern)
+                                          </span>
+                                        ))}
                                         {includeBlankLines &&
-                                          Array.from({ length: slOpen }).map((_, idx) => (
+                                          Array.from({ length: occ.openSpots }).map((_, idx) => (
                                             <span
                                               key={`blank_${idx}`}
                                               className="inline-block text-[11px] text-zinc-400 font-mono"
@@ -801,9 +917,6 @@ export function EventPrintModal({
                                               ______________
                                             </span>
                                           ))}
-                                        {(sl.assigneeIds || []).length === 0 && !includeBlankLines && (
-                                          <span className="text-[11px] text-zinc-400 italic">Offen</span>
-                                        )}
                                       </div>
                                     );
                                   })
@@ -811,22 +924,37 @@ export function EventPrintModal({
                                   <div className="flex flex-wrap gap-1">
                                     {(s.assigneeIds || []).map((uid) => {
                                       const m = memberMap.get(uid);
+                                      const abs = getShiftUserAbsence(s, uid, null, userAbsences);
                                       const isPend = pendingSet.has(uid);
                                       return (
                                         <span
                                           key={uid}
-                                          className="inline-flex items-center gap-1 rounded bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[11px] font-semibold text-indigo-950"
+                                          className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold border ${
+                                            abs
+                                              ? 'bg-rose-50 border-rose-300 text-rose-800 line-through'
+                                              : 'bg-indigo-50 border-indigo-200 text-indigo-950'
+                                          }`}
                                         >
                                           <span>{m?.displayName || 'Unbekannt'}</span>
-                                          {includePhones && canManage && m?.phone && (
-                                            <span className="text-zinc-500 font-normal">({m.phone})</span>
+                                          {abs && (
+                                            <span className="no-underline text-[10px]">
+                                              ({USER_ABSENCE_REASON_LABELS[abs.reason]})
+                                            </span>
                                           )}
-                                          {isPend && (
+                                          {!abs && isPend && (
                                             <span className="text-amber-700 text-[10px]">[Eltern-OK]</span>
                                           )}
                                         </span>
                                       );
                                     })}
+                                    {guests.map((g) => (
+                                      <span
+                                        key={g.id}
+                                        className="inline-flex items-center gap-1 rounded bg-violet-50 border border-dashed border-violet-300 px-2 py-0.5 text-[11px] font-semibold text-violet-900"
+                                      >
+                                        {g.name} (Extern)
+                                      </span>
+                                    ))}
                                     {includeBlankLines &&
                                       Array.from({ length: st.openSpots }).map((_, idx) => (
                                         <span
@@ -852,16 +980,18 @@ export function EventPrintModal({
               </div>
             )}
 
-            {includeHelperSummary && helperOverview.length > 0 && (
+            {includeMemberSummary && memberOverview.length > 0 && (
               <div className="space-y-2 pt-2">
                 <h3 className="text-sm font-extrabold border-b border-zinc-800 pb-1">
-                  Helfer-Übersicht A–Z ({helperOverview.length} Helfer)
+                  Mitglieder-Übersicht A–Z ({memberOverview.length} Personen)
                 </h3>
                 <div className="divide-y divide-zinc-200 border border-zinc-300 rounded-lg">
-                  {helperOverview.map((h) => (
-                    <div key={h.userId} className="px-3 py-2 flex flex-wrap items-start justify-between gap-2 text-xs">
+                  {memberOverview.map((h) => (
+                    <div key={h.key} className="px-3 py-2 flex flex-wrap items-start justify-between gap-2 text-xs">
                       <div className="min-w-[160px]">
-                        <div className="font-bold">{h.name}</div>
+                        <div className="font-bold">
+                          {h.name} {h.isGuest && <span className="text-violet-700 font-normal">(Extern)</span>}
+                        </div>
                         <div className="text-[10px] text-zinc-500">
                           {h.entries.length} Schicht(en) • {formatMinutesAsHours(h.totalMinutes)}
                           {includePhones && canManage && h.phone ? ` • ${h.phone}` : ''}
@@ -871,7 +1001,11 @@ export function EventPrintModal({
                         {h.entries.map((e, i) => (
                           <span
                             key={i}
-                            className="rounded bg-zinc-100 border border-zinc-200 px-2 py-0.5 text-[11px]"
+                            className={`rounded border px-2 py-0.5 text-[11px] ${
+                              e.absentLabel
+                                ? 'bg-rose-50 border-rose-200 text-rose-800 line-through'
+                                : 'bg-zinc-100 border-zinc-200'
+                            }`}
                           >
                             {availableDates.length > 1 && selectedDate === 'all' ? `${formatYmdWeekdayDe(e.date)} ` : ''}
                             {e.startTime}–{e.endTime} <strong>{e.areaName}</strong>
@@ -914,7 +1048,7 @@ export function EventPrintModal({
             <button
               type="button"
               onClick={handlePrint}
-              disabled={!includeByArea && !includeHelperSummary}
+              disabled={!includeByArea && !includeMemberSummary}
               className="inline-flex items-center gap-1.5 rounded-xl bg-[#1473e6] hover:bg-[#0d66d0] disabled:opacity-50 text-white font-bold px-5 py-2 text-xs shadow-sm transition"
             >
               <Printer className="h-4 w-4" />

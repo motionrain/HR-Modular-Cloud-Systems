@@ -37,6 +37,7 @@ import { ManualModule } from '@/components/modules/ManualModule';
 import { UserAbsenceModal } from '@/components/pony/UserAbsenceModal';
 import { ParentApprovalBanner } from '@/components/pony/ParentApprovalBanner';
 import { PwaInstallGuideModal, usePwaInstall } from '@/components/PwaInstallManager';
+import { NotificationBell } from '@/components/NotificationBell';
 import {
   HRBrandLogo,
   IconDashboard,
@@ -120,6 +121,7 @@ export function CloudShell({
 }: CloudShellProps) {
   const [activeModule, setActiveModule] = useState<ModuleId>('pony');
   const [pendingShiftEventId, setPendingShiftEventId] = useState<string | null>(null);
+  const [pendingChatChannelId, setPendingChatChannelId] = useState<string | null>(null);
   const [homeTab, setHomeTab] = useState<'pony' | 'dashboard'>('pony');
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -482,6 +484,15 @@ export function CloudShell({
               {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
 
+            <NotificationBell
+              userId={user._id}
+              onNavigate={({ module, eventId, channelId }) => {
+                if (eventId) setPendingShiftEventId(eventId);
+                if (channelId) setPendingChatChannelId(channelId);
+                navigateTo(module);
+              }}
+            />
+
             <div className="relative">
               <button
                 type="button"
@@ -837,7 +848,13 @@ export function CloudShell({
             {activeModule === 'finance' && hasFinanceAccess && <FinanceModule user={user} />}
             {activeModule === 'mail' && <MailModule user={user} />}
             {activeModule === 'tasks' && <TasksModule user={user} />}
-            {activeModule === 'chat' && <ChatModule user={user} />}
+            {activeModule === 'chat' && (
+              <ChatModule
+                user={user}
+                initialChannelId={pendingChatChannelId}
+                onClearInitialChannelId={() => setPendingChatChannelId(null)}
+              />
+            )}
             {activeModule === 'profile' && (
               <ProfileModule user={user} onUserChange={onUserChange} onRefresh={onRefresh} />
             )}

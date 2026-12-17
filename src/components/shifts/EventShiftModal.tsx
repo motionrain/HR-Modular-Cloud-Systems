@@ -3,9 +3,15 @@
 import React, { useMemo, useState } from 'react';
 import {
   X, Zap, Clock, Users, Check, AlertCircle, Trash2, Search, Calendar as CalIcon,
-  ListChecks, Plus, ArrowUp, ArrowDown,
+  ListChecks, Plus, ArrowUp, ArrowDown, Lock, Unlock, UserPlus,
 } from 'lucide-react';
-import { ShiftEventRecord, ShiftRecord, ShiftRoleSlot, UserAbsenceRecord } from '@/types';
+import {
+  ShiftEventRecord,
+  ShiftGuestAssignee,
+  ShiftRecord,
+  ShiftRoleSlot,
+  UserAbsenceRecord,
+} from '@/types';
 import {
   computeDurationMinutes,
   enumerateDatesBetween,
@@ -36,8 +42,15 @@ interface DraftRoleSlot {
   assigneeIds: string[];
 }
 
-function makeTempSlotId(): string {
-  return `slot_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+interface DraftGuest {
+  id: string;
+  name: string;
+  note: string;
+  slotId: string | null;
+}
+
+function makeTempId(prefix: string): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
 export function EventShiftModal({
@@ -48,6 +61,7 @@ export function EventShiftModal({
   members,
   horses = [],
   userAbsences,
+  isAdmin,
   onSaved,
   onClose,
 }: {
@@ -58,6 +72,7 @@ export function EventShiftModal({
   members: EventMemberItem[];
   horses?: EventHorseOption[];
   userAbsences: UserAbsenceRecord[];
+  isAdmin: boolean;
   onSaved: () => Promise<void>;
   onClose: () => void;
 }) {
@@ -84,11 +99,30 @@ export function EventShiftModal({
   const [maxHelpers, setMaxHelpers] = useState<number>(
     typeof editingShift?.maxHelpers === 'number' ? editingShift.maxHelpers : 2
   );
+  const [fixedAssignment, setFixedAssignment] = useState<boolean>(() => {
+    if (editingShift && typeof editingShift.fixedAssignment === 'boolean') {
+      return editingShift.fixedAssignment;
+    }
+    return Boolean(initialAreaObj?.fixedAssignment);
+  });
   const [description, setDescription] = useState<string>(editingShift?.description || '');
   const [assigneeIds, setAssigneeIds] = useState<string[]>(editingShift?.assigneeIds || []);
   const [memberSearch, setMemberSearch] = useState('');
 
-  // Optionale Unter-Einteilung / Posten fuer Einzelne Schicht
+  // Externe Personen (nur Admin!)
+  const [guests, setGuests] = useState<DraftGuest[]>(() =>
+    (editingShift?.guestAssignees || []).map((g: ShiftGuestAssignee) => ({
+      id: g.id,
+      name: g.name,
+      note: g.note || '',
+      slotId: g.slotId || null,
+    }))
+  );
+  const [newGuestName, setNewGuestName] = useState('');
+  const [newGuestNote, setNewGuestNote] = useState('');
+  const [newGuestSlotId, setNewGuestSlotId] = useState<string>('');
+
+  // Optionale Unter-Einteilung / Posten
   const [useRoleSlots, setUseRoleSlots] = useState<boolean>(() => {
     if (editingShift) {
       return Boolean(editingShift.roleSlots && editingShift.roleSlots.length > 0);
@@ -106,7 +140,7 @@ export function EventShiftModal({
     }
     if (!editingShift && initialAreaObj?.defaultSlots && initialAreaObj.defaultSlots.length > 0) {
       return initialAreaObj.defaultSlots.map((ts) => ({
-        id: makeTempSlotId(),
+        id: makeTempId('slot'),
         label: ts.label,
         maxHelpers: typeof ts.maxHelpers === 'number' ? ts.maxHelpers : 1,
         assigneeIds: [],
@@ -127,23 +161,19 @@ export function EventShiftModal({
   const [genDuration, setGenDuration] = useState<number>(120);
   const [genMaxHelpers, setGenMaxHelpers] = useState<number>(2);
   const [genPrefix, setGenPrefix] = useState<string>('');
+  const [genFixedMode, setGenFixedMode] = useState<'area' | 'free' | 'fixed'>('area');
 
-  // Optionale Unter-Einteilung / Posten fuer Zeitblock-Generator
-  const [genUseRoleSlots, setGenUseRoleSlots] = useState<boolean>(() => {
-    if (initialAreaId && initialAreaObj?.defaultSlots && initialAreaObj.defaultSlots.length > 0) {
-      return true;
-    }
-    return false;
-  });
-  const [genRoleSlots, setGenRoleSlots] = useState<Array<{ label: string; maxHelpers: number }>>(() => {
-    if (initialAreaId && initialAreaObj?.defaultSlots && initialAreaObj.defaultSlots.length > 0) {
-      return initialAreaObj.defaultSlots.map((ts) => ({
-        label: ts.label,
-        maxHelpers: typeof ts.maxHelpers === 'number' ? ts.maxHelpers : 1,
-      }));
-    }
-    return [];
-  });
+  const [genUseRoleSlots, setGenUseRoleSlots] = useState<boolean>(() =>
+    Boolean(initialAreaId && initialAreaObj?.defaultSlots && initialAreaObj.defaultSlots.length > 0)
+  );
+  const [genRoleSlots, setGenRoleSlots] = useState<Array<{ label: string; maxHelpers: number }>>(() =>
+    initialAreaId && initialAreaObj?.defaultSlots && initialAreaObj.defaultSlots.length > 0
+      ? initialAreaObj.defaultSlots.map((ts) => ({
+          label: ts.label,
+          maxHelpers: typeof ts.maxHelpers === 'number' ? ts.maxHelpers : 1,
+        }))
+      : []
+  );
   const [genNewSlotLabel, setGenNewSlotLabel] = useState('');
   const [genNewSlotCap, setGenNewSlotCap] = useState(1);
 
@@ -182,16 +212,19 @@ export function EventShiftModal({
     setAreaId(nextAreaId);
     if (!isEditing) {
       const nextArea = event.areas.find((a) => a.id === nextAreaId);
-      if (nextArea?.defaultSlots && nextArea.defaultSlots.length > 0 && roleSlots.length === 0) {
-        setUseRoleSlots(true);
-        setRoleSlots(
-          nextArea.defaultSlots.map((ts) => ({
-            id: makeTempSlotId(),
-            label: ts.label,
-            maxHelpers: typeof ts.maxHelpers === 'number' ? ts.maxHelpers : 1,
-            assigneeIds: [],
-          }))
-        );
+      if (nextArea) {
+        setFixedAssignment(Boolean(nextArea.fixedAssignment));
+        if (nextArea.defaultSlots && nextArea.defaultSlots.length > 0 && roleSlots.length === 0) {
+          setUseRoleSlots(true);
+          setRoleSlots(
+            nextArea.defaultSlots.map((ts) => ({
+              id: makeTempId('slot'),
+              label: ts.label,
+              maxHelpers: typeof ts.maxHelpers === 'number' ? ts.maxHelpers : 1,
+              assigneeIds: [],
+            }))
+          );
+        }
       }
     }
   };
@@ -208,13 +241,39 @@ export function EventShiftModal({
     );
   };
 
+  const handleAddGuest = (forcedSlotId?: string | null) => {
+    const clean = newGuestName.trim();
+    if (!clean) return;
+    const targetSlot =
+      forcedSlotId !== undefined
+        ? forcedSlotId
+        : useRoleSlots
+        ? newGuestSlotId || roleSlots[0]?.id || null
+        : null;
+    setGuests((prev) => [
+      ...prev,
+      {
+        id: makeTempId('guest'),
+        name: clean,
+        note: newGuestNote.trim(),
+        slotId: targetSlot,
+      },
+    ]);
+    setNewGuestName('');
+    setNewGuestNote('');
+  };
+
+  const removeGuest = (gid: string) => {
+    setGuests((prev) => prev.filter((g) => g.id !== gid));
+  };
+
   // Single-shift slot helpers
   const addSingleSlot = (label: string, cap: number) => {
     const clean = label.trim().slice(0, 60);
     if (!clean) return;
     setRoleSlots((prev) => {
       if (prev.some((s) => s.label.toLowerCase() === clean.toLowerCase())) return prev;
-      return [...prev, { id: makeTempSlotId(), label: clean, maxHelpers: cap, assigneeIds: [] }];
+      return [...prev, { id: makeTempId('slot'), label: clean, maxHelpers: cap, assigneeIds: [] }];
     });
   };
 
@@ -224,7 +283,7 @@ export function EventShiftModal({
       for (const it of items) {
         if (!next.some((s) => s.label.toLowerCase() === it.label.toLowerCase())) {
           next.push({
-            id: makeTempSlotId(),
+            id: makeTempId('slot'),
             label: it.label,
             maxHelpers: it.maxHelpers,
             assigneeIds: [],
@@ -312,29 +371,44 @@ export function EventShiftModal({
       return;
     }
 
+    const validSlotIds = new Set(cleanSlots.map((s) => s.id));
+    const cleanGuests = guests
+      .filter((g) => g.name.trim().length > 0)
+      .map((g) => ({
+        id: g.id,
+        name: g.name.trim(),
+        note: g.note.trim(),
+        slotId: cleanSlots.length > 0 ? (g.slotId && validSlotIds.has(g.slotId) ? g.slotId : cleanSlots[0].id) : null,
+      }));
+
     setSaving(true);
     setError(null);
     try {
       const resolvedTitle = title.trim() || selectedArea?.name || 'Schicht';
       if (editingShift) {
+        const bodyPayload: Record<string, unknown> = {
+          action: 'update',
+          eventId: event._id,
+          eventTitle: event.title,
+          areaId: areaId || null,
+          areaName: selectedArea?.name || null,
+          title: resolvedTitle,
+          date,
+          startTime,
+          endTime,
+          maxHelpers,
+          fixedAssignment,
+          roleSlots: cleanSlots,
+          description: description.trim(),
+          assigneeIds: cleanSlots.length > 0 ? undefined : assigneeIds,
+        };
+        if (isAdmin) {
+          bodyPayload.guestAssignees = cleanGuests;
+        }
         const res = await fetch(`/api/shifts/${encodeURIComponent(editingShift._id)}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'update',
-            eventId: event._id,
-            eventTitle: event.title,
-            areaId: areaId || null,
-            areaName: selectedArea?.name || null,
-            title: resolvedTitle,
-            date,
-            startTime,
-            endTime,
-            maxHelpers,
-            roleSlots: cleanSlots,
-            description: description.trim(),
-            assigneeIds: cleanSlots.length > 0 ? undefined : assigneeIds,
-          }),
+          body: JSON.stringify(bodyPayload),
         });
         const json = await res.json();
         if (!res.ok) {
@@ -342,28 +416,33 @@ export function EventShiftModal({
           return;
         }
       } else {
+        const bodyPayload: Record<string, unknown> = {
+          eventId: event._id,
+          eventTitle: event.title,
+          areaId: areaId || null,
+          areaName: selectedArea?.name || null,
+          title: resolvedTitle,
+          shiftType: 'event',
+          color: event.color,
+          colorHex: selectedArea?.colorHex || event.colorHex,
+          date,
+          startTime,
+          endTime,
+          maxHelpers,
+          fixedAssignment,
+          roleSlots: cleanSlots.length > 0 ? cleanSlots : undefined,
+          description: description.trim(),
+          location: event.location,
+          assigneeIds: cleanSlots.length > 0 ? [] : assigneeIds,
+          recurrence: 'none',
+        };
+        if (isAdmin && cleanGuests.length > 0) {
+          bodyPayload.guestAssignees = cleanGuests;
+        }
         const res = await fetch('/api/shifts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            eventId: event._id,
-            eventTitle: event.title,
-            areaId: areaId || null,
-            areaName: selectedArea?.name || null,
-            title: resolvedTitle,
-            shiftType: 'event',
-            color: event.color,
-            colorHex: selectedArea?.colorHex || event.colorHex,
-            date,
-            startTime,
-            endTime,
-            maxHelpers,
-            roleSlots: cleanSlots.length > 0 ? cleanSlots : undefined,
-            description: description.trim(),
-            location: event.location,
-            assigneeIds: cleanSlots.length > 0 ? [] : assigneeIds,
-            recurrence: 'none',
-          }),
+          body: JSON.stringify(bodyPayload),
         });
         const json = await res.json();
         if (!res.ok) {
@@ -418,6 +497,8 @@ export function EventShiftModal({
             maxHelpers: genMaxHelpers,
             roleSlots: cleanGenSlots,
             useAreaDefaultSlots: !genUseRoleSlots,
+            fixedAssignmentOverride:
+              genFixedMode === 'area' ? null : genFixedMode === 'fixed',
             titlePrefix: genPrefix.trim(),
           }),
         }
@@ -470,7 +551,7 @@ export function EventShiftModal({
               {isEditing ? 'Schicht bearbeiten' : `Schichten für „${event.title}“ anlegen`}
             </h3>
             <p className="text-[11px] text-[#555555] dark:text-[#A3A3A3]">
-              Einzelne Schicht oder Zeitblöcke – mit optionaler Posten-Auswahl (z. B. Pony, Pommes, Grill)
+              Frei eintragen oder gesperrt (feste Zuteilung) • Mit optionaler Posten-Auswahl
             </p>
           </div>
           <button
@@ -534,7 +615,7 @@ export function EventShiftModal({
                 <select
                   value={areaId}
                   onChange={(e) => handleAreaSelectChange(e.target.value)}
-                  className="w-full rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#23262B] px-3 py-2 text-xs font-semibold"
+                  className="w-full rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#23262B] text-[#1E1E1E] dark:text-[#F2F2F2] px-3 py-2 text-xs font-semibold"
                 >
                   {event.areas.map((a) => (
                     <option key={a.id} value={a.id}>
@@ -555,6 +636,44 @@ export function EventShiftModal({
                   className="w-full rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#23262B] px-3 py-2 text-xs outline-none focus:border-[#1473e6]"
                 />
               </div>
+            </div>
+
+            {/* Einteilungs-Modus: Frei eintragen vs. Gesperrt (feste Zuteilung) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setFixedAssignment(false)}
+                className={`rounded-xl border px-3 py-2.5 text-left transition ${
+                  !fixedAssignment
+                    ? 'bg-emerald-500/15 border-emerald-500 text-emerald-900 dark:text-emerald-200 shadow-sm'
+                    : 'bg-white dark:bg-[#23262B] border-[#BDBDBD] dark:border-[#4A4E57]'
+                }`}
+              >
+                <div className="text-xs font-extrabold flex items-center gap-1.5">
+                  <Unlock className="h-3.5 w-3.5 text-emerald-600" />
+                  <span>Frei eintragen</span>
+                </div>
+                <div className="text-[10px] opacity-80 mt-0.5">
+                  Mitglieder können sich selbst ein- und austragen (z. B. Kasse, Springer)
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setFixedAssignment(true)}
+                className={`rounded-xl border px-3 py-2.5 text-left transition ${
+                  fixedAssignment
+                    ? 'bg-amber-500/15 border-amber-500 text-amber-900 dark:text-amber-200 shadow-sm'
+                    : 'bg-white dark:bg-[#23262B] border-[#BDBDBD] dark:border-[#4A4E57]'
+                }`}
+              >
+                <div className="text-xs font-extrabold flex items-center gap-1.5">
+                  <Lock className="h-3.5 w-3.5 text-amber-600" />
+                  <span>Gesperrt (Feste Zuteilung)</span>
+                </div>
+                <div className="text-[10px] opacity-80 mt-0.5">
+                  Zuteilung durch Admin/Manager/Verwaltung; Platz wird nur bei Krank/Urlaub frei
+                </div>
+              </button>
             </div>
 
             {/* Datum + Zeiten */}
@@ -629,14 +748,13 @@ export function EventShiftModal({
                     <span>Optionale Unter-Einteilung / Posten festlegen</span>
                   </div>
                   <p className="text-[11px] text-[#555] dark:text-[#A3A3A3]">
-                    Helfer wählen gezielt ihren Posten – z. B. welches Pony sie führen (Hummel, Lotti...) oder in der Küche (Pommes, Grill, Ausgabe).
+                    Für einzelne Ponys (Hummel, Lotti...) oder konkrete Aufgaben (Pommes, Grill, Ausgabe).
                   </p>
                 </div>
               </label>
 
               {useRoleSlots && (
                 <div className="space-y-3 pt-1 border-t border-[#CCCCCC] dark:border-[#3E424A]">
-                  {/* Schnell-Vorlagen */}
                   <div className="flex flex-wrap gap-1.5">
                     {horses.length > 0 && (
                       <button
@@ -663,11 +781,10 @@ export function EventShiftModal({
                     ))}
                   </div>
 
-                  {/* Eigenen Posten hinzufügen */}
                   <div className="flex flex-wrap items-center gap-2">
                     <input
                       type="text"
-                      placeholder="Posten eingeben (z. B. Hummel, Pommes, Grill, Kasse 1)..."
+                      placeholder="Posten eingeben (z. B. Hummel, Pommes, Grill)..."
                       value={newSlotLabel}
                       onChange={(e) => setNewSlotLabel(e.target.value)}
                       onKeyDown={(e) => {
@@ -682,12 +799,12 @@ export function EventShiftModal({
                     <select
                       value={newSlotCap}
                       onChange={(e) => setNewSlotCap(Number(e.target.value))}
-                      className="rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#1E2126] px-2.5 py-1.5 text-xs font-semibold"
+                      className="rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#1E2126] text-[#1E1E1E] dark:text-[#F2F2F2] px-2.5 py-1.5 text-xs font-semibold"
                     >
-                      <option value={1}>1 Helfer</option>
-                      <option value={2}>2 Helfer</option>
-                      <option value={3}>3 Helfer</option>
-                      <option value={4}>4 Helfer</option>
+                      <option value={1}>1 Mitglied</option>
+                      <option value={2}>2 Mitglieder</option>
+                      <option value={3}>3 Mitglieder</option>
+                      <option value={4}>4 Mitglieder</option>
                       <option value={0}>Unbegrenzt</option>
                     </select>
                     <button
@@ -704,10 +821,9 @@ export function EventShiftModal({
                     </button>
                   </div>
 
-                  {/* Liste der Posten inkl. direkter Helfer-Zuweisung */}
                   {roleSlots.length === 0 ? (
                     <div className="rounded-xl border border-dashed border-[#B0B0B0] dark:border-[#525660] p-3 text-center text-xs text-[#666] dark:text-[#AAA]">
-                      Noch keine Posten angelegt – nutze oben eine Vorlage (z. B. Pferde aus Pony-Plan) oder gib eigene Posten ein.
+                      Noch keine Posten angelegt – nutze eine Vorlage oder gib eigene Posten ein.
                     </div>
                   ) : (
                     <div className="space-y-2">
@@ -740,12 +856,12 @@ export function EventShiftModal({
                                   )
                                 )
                               }
-                              className="rounded-lg border border-[#C0C0C0] dark:border-[#4A4E57] bg-[#F4F4F4] dark:bg-[#2A2E36] px-2 py-1 text-[11px] font-bold"
+                              className="rounded-lg border border-[#C0C0C0] dark:border-[#4A4E57] bg-white dark:bg-[#2A2E36] text-[#1E1E1E] dark:text-[#F2F2F2] px-2 py-1 text-[11px] font-bold"
                             >
-                              <option value={1}>1 Helfer</option>
-                              <option value={2}>2 Helfer</option>
-                              <option value={3}>3 Helfer</option>
-                              <option value={4}>4 Helfer</option>
+                              <option value={1}>1 Mitglied</option>
+                              <option value={2}>2 Mitglieder</option>
+                              <option value={3}>3 Mitglieder</option>
+                              <option value={4}>4 Mitglieder</option>
                               <option value={0}>Unbegrenzt</option>
                             </select>
                             <button
@@ -776,7 +892,7 @@ export function EventShiftModal({
                             </button>
                           </div>
 
-                          {/* Direkte Helfer-Zuweisung für diesen Posten */}
+                          {/* Direkte Mitglieder-Zuweisung für diesen Posten */}
                           <div className="flex flex-wrap items-center gap-1.5">
                             {sl.assigneeIds.map((uid) => (
                               <span
@@ -793,12 +909,33 @@ export function EventShiftModal({
                                 </button>
                               </span>
                             ))}
+                            {guests
+                              .filter((g) => g.slotId === sl.id)
+                              .map((g) => (
+                                <span
+                                  key={g.id}
+                                  className="inline-flex items-center gap-1 rounded-full bg-violet-500/15 border border-violet-500/40 text-violet-800 dark:text-violet-200 px-2 py-0.5 text-[11px] font-bold"
+                                >
+                                  <span>
+                                    {g.name} <span className="opacity-75">(Extern)</span>
+                                  </span>
+                                  {isAdmin && (
+                                    <button
+                                      type="button"
+                                      onClick={() => removeGuest(g.id)}
+                                      className="hover:text-rose-500 font-extrabold"
+                                    >
+                                      ×
+                                    </button>
+                                  )}
+                                </span>
+                              ))}
                             <select
                               value=""
                               onChange={(e) => assignMemberToSlot(idx, e.target.value)}
-                              className="rounded-lg border border-dashed border-[#A8A8A8] dark:border-[#525660] bg-transparent px-2 py-0.5 text-[11px] font-semibold text-[#555] dark:text-[#BBB]"
+                              className="rounded-lg border border-dashed border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#23262B] px-2.5 py-1 text-[11px] font-semibold text-[#1E1E1E] dark:text-[#F2F2F2] outline-none focus:border-[#1473e6]"
                             >
-                              <option value="">+ Helfer einteilen...</option>
+                              <option value="">+ Mitglied zuteilen...</option>
                               {members
                                 .filter((m) => !sl.assigneeIds.includes(m._id))
                                 .map((m) => {
@@ -820,12 +957,12 @@ export function EventShiftModal({
               )}
             </div>
 
-            {/* Normale Helferzahl & Helfer-Auswahl (nur wenn KEINE Posten aktiv sind) */}
+            {/* Normale Mitgliederzahl & Zuweisung (nur wenn KEINE Posten aktiv sind) */}
             {!useRoleSlots && (
               <>
                 <div>
                   <label className="block text-xs font-bold mb-1.5 flex items-center gap-1">
-                    <Users className="h-3.5 w-3.5" /> Benötigte Helfer für diese Schicht
+                    <Users className="h-3.5 w-3.5" /> Benötigte Mitglieder für diese Schicht
                   </label>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {[1, 2, 3, 4, 6, 0].map((num) => (
@@ -839,7 +976,7 @@ export function EventShiftModal({
                             : 'bg-white dark:bg-[#23262B] border-[#B8B8B8] dark:border-[#525660]'
                         }`}
                       >
-                        {num === 0 ? 'Unbegrenzt' : `${num} Helfer`}
+                        {num === 0 ? 'Unbegrenzt' : num === 1 ? '1 Mitglied' : `${num} Mitglieder`}
                       </button>
                     ))}
                     <input
@@ -853,16 +990,13 @@ export function EventShiftModal({
                       className="w-20 rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#23262B] px-2.5 py-1.5 text-xs font-bold text-center"
                     />
                   </div>
-                  <p className="text-[10px] text-[#606060] dark:text-[#A3A3A3] mt-1">
-                    Tipp: „Unbegrenzt (0)“ eignet sich ideal für Aufbau-Helfer, Abbau-Helfer oder flexible Springer.
-                  </p>
                 </div>
 
-                {/* Helfer direkt einteilen */}
+                {/* Mitglieder direkt zuteilen */}
                 <div className="rounded-xl bg-[#E3E3E3] dark:bg-[#25282D] border border-[#C0C0C0] dark:border-[#444850] p-3 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold">
-                      Helfer direkt zuweisen ({assigneeIds.length} ausgewählt)
+                      Mitglieder direkt zuteilen ({assigneeIds.length} ausgewählt)
                     </span>
                     <div className="relative">
                       <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[#777]" />
@@ -905,6 +1039,95 @@ export function EventShiftModal({
                   </div>
                 </div>
               </>
+            )}
+
+            {/* NUR ADMIN: Externe Personen ohne Benutzerkonto hinzufügen */}
+            {isAdmin && (
+              <div className="rounded-2xl bg-violet-500/10 border border-violet-500/35 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-extrabold text-violet-900 dark:text-violet-200 flex items-center gap-1.5">
+                    <UserPlus className="h-4 w-4" />
+                    <span>Externe Personen ohne Benutzerkonto (nur Admin)</span>
+                  </div>
+                  {guests.length > 0 && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-600 text-white">
+                      {guests.length} eingetragen
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    placeholder="Name der Person (z. B. Oma Sabine, Eltern Max)..."
+                    value={newGuestName}
+                    onChange={(e) => setNewGuestName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddGuest();
+                      }
+                    }}
+                    className="flex-1 min-w-[160px] rounded-xl border border-violet-500/40 bg-white dark:bg-[#1E2126] px-3 py-1.5 text-xs outline-none focus:border-violet-500"
+                  />
+                  {useRoleSlots && roleSlots.length > 0 && (
+                    <select
+                      value={newGuestSlotId || roleSlots[0]?.id || ''}
+                      onChange={(e) => setNewGuestSlotId(e.target.value)}
+                      className="rounded-xl border border-violet-500/40 bg-white dark:bg-[#1E2126] text-[#1E1E1E] dark:text-[#F2F2F2] px-2.5 py-1.5 text-xs font-semibold"
+                    >
+                      {roleSlots.map((sl) => (
+                        <option key={sl.id} value={sl.id}>
+                          Posten: {sl.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <input
+                    type="text"
+                    placeholder="Notiz (optional)"
+                    value={newGuestNote}
+                    onChange={(e) => setNewGuestNote(e.target.value)}
+                    className="w-36 rounded-xl border border-violet-500/40 bg-white dark:bg-[#1E2126] px-2.5 py-1.5 text-xs outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={!newGuestName.trim()}
+                    onClick={() => handleAddGuest()}
+                    className="inline-flex items-center gap-1 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white px-3 py-1.5 text-xs font-bold"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Hinzufügen</span>
+                  </button>
+                </div>
+
+                {guests.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {guests.map((g) => {
+                      const slotName = g.slotId
+                        ? roleSlots.find((sl) => sl.id === g.slotId)?.label
+                        : null;
+                      return (
+                        <span
+                          key={g.id}
+                          className="inline-flex items-center gap-1 rounded-full bg-white dark:bg-[#1E2126] border border-violet-500/40 px-2.5 py-1 text-[11px] font-bold text-violet-900 dark:text-violet-200"
+                        >
+                          <span>{g.name}</span>
+                          {slotName && <span className="text-[10px] opacity-80">• {slotName}</span>}
+                          {g.note && <span className="text-[10px] opacity-70">({g.note})</span>}
+                          <button
+                            type="button"
+                            onClick={() => removeGuest(g.id)}
+                            className="text-rose-600 hover:text-rose-500 ml-0.5 font-extrabold"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             )}
 
             <div>
@@ -951,9 +1174,7 @@ export function EventShiftModal({
             </div>
           </form>
         ) : (
-          /* ================================================================
-             TAB 2: ZEITBLÖCKE AUTOMATISCH ERZEUGEN (mit optionalen Posten!)
-             ================================================================ */
+          /* TAB 2: ZEITBLÖCKE AUTOMATISCH ERZEUGEN */
           <form onSubmit={handleGenerate} className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
             {error && (
               <div className="rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200 px-3 py-2 text-xs font-medium flex items-center gap-2">
@@ -962,7 +1183,6 @@ export function EventShiftModal({
               </div>
             )}
 
-            {/* Bereiche auswählen */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label className="text-xs font-bold">Für welche Bereiche Schichten erzeugen?</label>
@@ -995,13 +1215,13 @@ export function EventShiftModal({
                     >
                       {active && <Check className="h-3.5 w-3.5" />}
                       <span>{a.name}</span>
+                      {a.fixedAssignment && <Lock className="h-3 w-3 opacity-80" />}
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            {/* Datum + Zeiten */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-bold mb-1">Datum</label>
@@ -1035,34 +1255,47 @@ export function EventShiftModal({
               </div>
             </div>
 
-            {/* Schichtdauer */}
-            <div>
-              <label className="block text-xs font-bold mb-1.5">Dauer pro Schicht</label>
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  { min: 60, label: '1 Std.' },
-                  { min: 90, label: '1,5 Std.' },
-                  { min: 120, label: '2 Std.' },
-                  { min: 180, label: '3 Std.' },
-                  { min: 240, label: '4 Std.' },
-                ].map((opt) => (
-                  <button
-                    key={opt.min}
-                    type="button"
-                    onClick={() => setGenDuration(opt.min)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
-                      genDuration === opt.min
-                        ? 'bg-[#1473e6] text-white border-[#1473e6]'
-                        : 'bg-white dark:bg-[#23262B] border-[#B8B8B8] dark:border-[#525660]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold mb-1.5">Dauer pro Schicht</label>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { min: 60, label: '1 Std.' },
+                    { min: 90, label: '1,5 Std.' },
+                    { min: 120, label: '2 Std.' },
+                    { min: 180, label: '3 Std.' },
+                    { min: 240, label: '4 Std.' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.min}
+                      type="button"
+                      onClick={() => setGenDuration(opt.min)}
+                      className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition ${
+                        genDuration === opt.min
+                          ? 'bg-[#1473e6] text-white border-[#1473e6]'
+                          : 'bg-white dark:bg-[#23262B] border-[#B8B8B8] dark:border-[#525660]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold mb-1.5">Eintragungs-Regel</label>
+                <select
+                  value={genFixedMode}
+                  onChange={(e) => setGenFixedMode(e.target.value as 'area' | 'free' | 'fixed')}
+                  className="w-full rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#23262B] text-[#1E1E1E] dark:text-[#F2F2F2] px-3 py-2 text-xs font-semibold"
+                >
+                  <option value="area">Vom jeweiligen Bereich übernehmen</option>
+                  <option value="free">Alle als „Frei eintragen“</option>
+                  <option value="fixed">Alle als „Gesperrt (Feste Zuteilung)“</option>
+                </select>
               </div>
             </div>
 
-            {/* OPTIONALE UNTER-EINTEILUNG / POSTEN FÜR ALLE ZEITBLÖCKE */}
+            {/* Optionale Posten für alle Zeitblöcke */}
             <div className="rounded-2xl bg-[#E3E3E3] dark:bg-[#25282D] border border-[#BDBDBD] dark:border-[#444850] p-3.5 space-y-3">
               <label className="flex items-start gap-2.5 cursor-pointer select-none">
                 <input
@@ -1077,7 +1310,7 @@ export function EventShiftModal({
                     <span>Unter-Einteilung / Posten für jeden Zeitblock anlegen (optional)</span>
                   </div>
                   <p className="text-[11px] text-[#555] dark:text-[#A3A3A3]">
-                    Ideal z. B. für Pony führen (jeder Zeitblock bekommt sofort alle Ponys zur Auswahl) oder Küche (Pommes, Grill, Ausgabe).
+                    z. B. für Pony führen (alle Pferde) oder Küche (Pommes, Grill, Ausgabe).
                   </p>
                 </div>
               </label>
@@ -1128,11 +1361,11 @@ export function EventShiftModal({
                     <select
                       value={genNewSlotCap}
                       onChange={(e) => setGenNewSlotCap(Number(e.target.value))}
-                      className="rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#1E2126] px-2.5 py-1.5 text-xs font-semibold"
+                      className="rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#1E2126] text-[#1E1E1E] dark:text-[#F2F2F2] px-2.5 py-1.5 text-xs font-semibold"
                     >
-                      <option value={1}>1 Helfer</option>
-                      <option value={2}>2 Helfer</option>
-                      <option value={3}>3 Helfer</option>
+                      <option value={1}>1 Mitglied</option>
+                      <option value={2}>2 Mitglieder</option>
+                      <option value={3}>3 Mitglieder</option>
                       <option value={0}>Unbegrenzt</option>
                     </select>
                     <button
@@ -1177,11 +1410,10 @@ export function EventShiftModal({
               )}
             </div>
 
-            {/* Helfer pro Schicht (wenn keine Posten) & Name-Zusatz */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {!genUseRoleSlots && (
                 <div>
-                  <label className="block text-xs font-bold mb-1.5">Helfer pro Schicht</label>
+                  <label className="block text-xs font-bold mb-1.5">Mitglieder pro Schicht</label>
                   <div className="flex flex-wrap gap-1.5">
                     {[1, 2, 3, 4, 0].map((num) => (
                       <button
@@ -1212,19 +1444,12 @@ export function EventShiftModal({
               </div>
             </div>
 
-            {/* Live-Vorschau */}
             <div className="rounded-xl bg-[#E3E3E3] dark:bg-[#25282D] border border-[#C0C0C0] dark:border-[#444850] p-3.5 space-y-2">
               <div className="text-xs font-extrabold">
                 Vorschau: {previewSlots.length} Zeitblöcke × {genAreaIds.length} Bereich(e) ={' '}
                 <span className="text-[#1473e6]">
                   {previewSlots.length * genAreaIds.length} Schichten
                 </span>
-                {genUseRoleSlots && genRoleSlots.length > 0 && (
-                  <span className="text-indigo-600 dark:text-indigo-300">
-                    {' '}
-                    (je {genRoleSlots.length} Posten: {genRoleSlots.map((s) => s.label).join(', ')})
-                  </span>
-                )}
               </div>
               {previewSlots.length > 0 ? (
                 <div className="flex flex-wrap gap-1.5">

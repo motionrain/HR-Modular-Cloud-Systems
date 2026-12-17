@@ -7,6 +7,7 @@ import { getCollections } from '@/lib/db';
 import { gbToBytes } from '@/lib/storage';
 import { canAccessAdminPanel, canFullManageUsers, getRoleLabel, getRoleRank } from '@/lib/roles';
 import { recordActivity } from '@/lib/activity';
+import { createNotifications } from '@/lib/notifications';
 import {
   ADMIN_PERMISSIONS,
   DEFAULT_USER_PERMISSIONS,
@@ -189,6 +190,18 @@ export async function POST(req: NextRequest) {
       targetUsername: newUser.username,
       details: `Neues Konto @${newUser.username} (Rolle: ${getRoleLabel(newUser.role)}) angelegt.`,
     });
+
+    const creatorName = currentUser.profile.displayName || currentUser.username;
+    await createNotifications([
+      {
+        userId: newUser._id,
+        type: 'account_welcome',
+        title: 'Willkommen in der HR Modular Cloud!',
+        body: `Dein Mitgliedskonto (@${newUser.username}) wurde von ${creatorName} eingerichtet. Aktiviere oben über die Glocke gerne direkt die Smartphone-Benachrichtigungen.`,
+        targetModule: 'shifts',
+        actorName: creatorName,
+      },
+    ]);
 
     return NextResponse.json({ user: sanitizeUser(newUser) }, { status: 201 });
   } catch (err) {

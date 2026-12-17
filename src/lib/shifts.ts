@@ -1,4 +1,4 @@
-import { CalendarColor, ShiftCategoryRecord, ShiftRecord, ShiftRecurrence, ShiftRoleSlotTemplate, ShiftType } from '@/types';
+import { CalendarColor, ShiftCategoryRecord, ShiftRecord, ShiftRecurrence, ShiftRoleSlotTemplate, ShiftType, UserAbsenceReason, UserAbsenceRecord } from '@/types';
 
 export const SHIFT_TYPE_META: Record<
   ShiftType,
@@ -266,18 +266,19 @@ export interface EventAreaPreset {
   name: string;
   colorHex: string;
   description: string;
+  defaultFixedAssignment?: boolean;
 }
 
 export const EVENT_AREA_PRESETS: EventAreaPreset[] = [
   { name: 'Kasse', colorHex: '#16a34a', description: 'Eintritt, Markenverkauf und Kasse' },
-  { name: 'Pony führen', colorHex: '#9333ea', description: 'Ponyreiten und Betreuung der Pferde' },
-  { name: 'Aufstiegshilfe', colorHex: '#db2777', description: 'Hilfe beim Auf- und Absteigen der Kinder' },
+  { name: 'Pony führen', colorHex: '#9333ea', description: 'Ponyreiten und Betreuung der Pferde', defaultFixedAssignment: true },
+  { name: 'Aufstiegshilfe', colorHex: '#db2777', description: 'Unterstützung beim Auf- und Absteigen der Kinder' },
   { name: 'Service', colorHex: '#0284c7', description: 'Getränke, Ausgabe und Tische abräumen' },
-  { name: 'Grill / Kochen', colorHex: '#ea580c', description: 'Grillstand, Würstchen und warme Speisen' },
+  { name: 'Grill / Kochen', colorHex: '#ea580c', description: 'Grillstand, Pommes und warme Speisen' },
   { name: 'Kaffee & Kuchen', colorHex: '#d97706', description: 'Kuchentheke und Kaffeeausgabe' },
-  { name: 'Springer', colorHex: '#0d9488', description: 'Flexibler Einsatz überall dort, wo gerade Hilfe fehlt' },
-  { name: 'Aufbau-Helfer', colorHex: '#4f46e5', description: 'Zelte, Bänke, Schilder und Stationen aufbauen' },
-  { name: 'Abbau-Helfer', colorHex: '#64748b', description: 'Abbau, Aufräumen und Platz sauber hinterlassen' },
+  { name: 'Springer', colorHex: '#0d9488', description: 'Flexibler Einsatz überall dort, wo gerade Unterstützung fehlt' },
+  { name: 'Aufbau', colorHex: '#4f46e5', description: 'Zelte, Bänke, Schilder und Stationen aufbauen' },
+  { name: 'Abbau', colorHex: '#64748b', description: 'Abbau, Aufräumen und Platz sauber hinterlassen' },
 ];
 
 export const EVENT_COLOR_PRESETS: Array<{ color: CalendarColor; hex: string; label: string }> = [
@@ -357,7 +358,7 @@ export function doShiftTimesOverlap(
 }
 
 /* ============================================================================
-   Optionale Schicht-Posten / Unter-Einteilungen (z. B. Pferd, Pommes, Grill)
+   Optionale Schicht-Posten, Externe Personen & Abwesenheits-Vertretungsplaetze
    ============================================================================ */
 
 export interface SlotTemplateGroup {
@@ -397,12 +398,80 @@ export const SLOT_TEMPLATE_GROUPS: SlotTemplateGroup[] = [
   },
 ];
 
-export function getShiftSlotStats(shift: Pick<ShiftRecord, 'assigneeIds' | 'maxHelpers' | 'roleSlots'>): {
+export function getShiftUserAbsence(
+  shift: Pick<ShiftRecord, 'date' | 'absentAssignees'>,
+  userId: string,
+  slotId?: string | null,
+  globalAbsences?: UserAbsenceRecord[]
+): { reason: UserAbsenceReason; note?: string; source: 'shift' | 'global' } | null {
+  const shiftEntry = (shift.absentAssignees || []).find(
+    (a) => a.userId === userId && (!slotId || !a.slotId || a.slotId === slotId)
+  );
+  if (shiftEntry) {
+    return { reason: shiftEntry.reason, note: shiftEntry.note, source: 'shift' };
+  }
+  if (globalAbsences && globalAbsences.length > 0 && shift.date) {
+    const globalMatch = globalAbsences.find(
+      (a) => a.userId === userId && a.startDate <= shift.date && a.endDate >= shift.date
+    );
+    if (globalMatch) {
+      return { reason: globalMatch.reason, note: globalMatch.note, source: 'global' };
+    }
+  }
+  return null;
+}
+
+export function getSlotOccupancy(
+  shift: Pick<ShiftRecord, 'date' | 'guestAssignees' | 'absentAssignees'>,
+  slot: { id: string; maxHelpers: number; assigneeIds: string[] },
+  globalAbsences?: UserAbsenceRecord[]
+): {
+  activeMembers: string[];
+  absentMembers: string[];
+  guestsCount: number;
+  activeFilled: number;
+  capacity: number;
+  openSpots: number;
+  hasFreedAbsenceSpot: boolean;
+  isFull: boolean;
+} {
+  const activeMembers: string[] = [];
+  const absentMembers: string[] = [];
+  for (const uid of slot.assigneeIds || []) {
+    if (getShiftUserAbsence(shift, uid, slot.id, globalAbsences)) {
+      absentMembers.push(uid);
+    } else {
+      activeMembers.push(uid);
+    }
+  }
+  const guestsCount = (shift.guestAssignees || []).filter((g) => g.slotId === slot.id).length;
+  const activeFilled = activeMembers.length + guestsCount;
+  const capacity = typeof slot.maxHelpers === 'number' ? slot.maxHelpers : 1;
+  const openSpots = capacity > 0 ? Math.max(0, capacity - activeFilled) : 0;
+  const hasFreedAbsenceSpot = absentMembers.length > 0 && (capacity === 0 || openSpots > 0);
+  return {
+    activeMembers,
+    absentMembers,
+    guestsCount,
+    activeFilled,
+    capacity,
+    openSpots,
+    hasFreedAbsenceSpot,
+    isFull: capacity > 0 && activeFilled >= capacity,
+  };
+}
+
+export function getShiftSlotStats(
+  shift: Pick<ShiftRecord, 'date' | 'assigneeIds' | 'maxHelpers' | 'roleSlots' | 'guestAssignees' | 'absentAssignees'>,
+  globalAbsences?: UserAbsenceRecord[]
+): {
   hasSlots: boolean;
   slotCount: number;
   filled: number;
   capacity: number;
   openSpots: number;
+  absentCount: number;
+  hasFreedAbsenceSpot: boolean;
   hasUnlimited: boolean;
   isFull: boolean;
 } {
@@ -411,14 +480,17 @@ export function getShiftSlotStats(shift: Pick<ShiftRecord, 'assigneeIds' | 'maxH
     let filled = 0;
     let capacity = 0;
     let openSpots = 0;
+    let absentCount = 0;
+    let hasFreedAbsenceSpot = false;
     let hasUnlimited = false;
     for (const sl of slots) {
-      const f = (sl.assigneeIds || []).length;
-      const m = typeof sl.maxHelpers === 'number' ? sl.maxHelpers : 1;
-      filled += f;
-      if (m > 0) {
-        capacity += m;
-        openSpots += Math.max(0, m - f);
+      const occ = getSlotOccupancy(shift, sl, globalAbsences);
+      filled += occ.activeFilled;
+      absentCount += occ.absentMembers.length;
+      if (occ.hasFreedAbsenceSpot) hasFreedAbsenceSpot = true;
+      if (occ.capacity > 0) {
+        capacity += occ.capacity;
+        openSpots += occ.openSpots;
       } else {
         hasUnlimited = true;
       }
@@ -429,21 +501,36 @@ export function getShiftSlotStats(shift: Pick<ShiftRecord, 'assigneeIds' | 'maxH
       filled,
       capacity,
       openSpots,
+      absentCount,
+      hasFreedAbsenceSpot,
       hasUnlimited,
       isFull: !hasUnlimited && openSpots === 0,
     };
   }
 
-  const filled = (shift.assigneeIds || []).length;
+  let activeMembers = 0;
+  let absentCount = 0;
+  for (const uid of shift.assigneeIds || []) {
+    if (getShiftUserAbsence(shift, uid, null, globalAbsences)) {
+      absentCount += 1;
+    } else {
+      activeMembers += 1;
+    }
+  }
+  const guestsCount = (shift.guestAssignees || []).length;
+  const filled = activeMembers + guestsCount;
   const maxH = typeof shift.maxHelpers === 'number' ? shift.maxHelpers : 0;
   const hasUnlimited = maxH <= 0;
   const openSpots = hasUnlimited ? 0 : Math.max(0, maxH - filled);
+  const hasFreedAbsenceSpot = absentCount > 0 && (hasUnlimited || openSpots > 0);
   return {
     hasSlots: false,
     slotCount: 0,
     filled,
     capacity: hasUnlimited ? 0 : maxH,
     openSpots,
+    absentCount,
+    hasFreedAbsenceSpot,
     hasUnlimited,
     isFull: !hasUnlimited && filled >= maxH,
   };

@@ -24,6 +24,7 @@ const generateSchema = z.object({
   maxHelpers: z.number().int().min(0).max(100).default(2),
   roleSlots: z.array(slotTemplateSchema).max(40).optional().default([]),
   useAreaDefaultSlots: z.boolean().optional().default(false),
+  fixedAssignmentOverride: z.boolean().nullable().optional(),
   titlePrefix: z.string().max(80).optional().default(''),
   description: z.string().max(1000).optional().default(''),
 });
@@ -133,7 +134,13 @@ export async function POST(
           areaId: area.id,
           areaName: area.name,
           maxHelpers: computedMaxHelpers,
+          fixedAssignment:
+            typeof d.fixedAssignmentOverride === 'boolean'
+              ? d.fixedAssignmentOverride
+              : Boolean(area.fixedAssignment),
           roleSlots,
+          guestAssignees: [],
+          absentAssignees: [],
           title,
           shiftType: 'event',
           categoryId: null,

@@ -6,6 +6,7 @@ import { getCollections } from '@/lib/db';
 import { getRoleRank } from '@/lib/roles';
 import { canUserManageShiftsEffective, getRoleManagerSettings } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
+import { notifyShiftAssignments } from '@/lib/notifications';
 import {
   buildDefaultShiftCategories,
   computeDurationMinutes,
@@ -16,7 +17,7 @@ import {
   SHIFT_TYPE_META,
   timeToMinutes,
 } from '@/lib/shifts';
-import { ShiftCategoryRecord, ShiftRecord, ShiftRoleSlot, ShiftType } from '@/types';
+import { ShiftCategoryRecord, ShiftGuestAssignee, ShiftRecord, ShiftRoleSlot, ShiftType } from '@/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,6 +37,13 @@ const createShiftSchema = z.object({
   areaId: z.string().nullable().optional(),
   areaName: z.string().max(80).nullable().optional(),
   maxHelpers: z.number().int().min(0).max(100).optional(),
+  fixedAssignment: z.boolean().optional(),
+  guestAssignees: z.array(z.object({
+    id: z.string().min(1).max(80).optional(),
+    name: z.string().min(1).max(80),
+    note: z.string().max(160).optional().default(''),
+    slotId: z.string().nullable().optional(),
+  })).max(50).optional(),
   roleSlots: z.array(z.object({
     id: z.string().min(1).max(80).optional(),
     label: z.string().min(1).max(60),
@@ -531,11 +539,21 @@ export async function POST(req: NextRequest) {
     let resolvedAreaId = d.areaId || null;
     let resolvedAreaName = d.areaName || null;
     let resolvedLocation = d.location.trim();
+    let resolvedFixedAssignment = Boolean(d.fixedAssignment);
+    let parentEventIsDraft = false;
+
+    if (d.guestAssignees && d.guestAssignees.length > 0 && user.role !== 'admin') {
+      return NextResponse.json(
+        { error: 'Nur Administratoren duerfen externe Personen ohne Benutzerkonto hinzufuegen.' },
+        { status: 403 }
+      );
+    }
 
     if (resolvedEventId) {
       const ev = await shiftEvents.findOne({ _id: resolvedEventId });
       if (ev) {
         resolvedEventTitle = ev.title;
+        parentEventIsDraft = ev.status === 'draft';
         if (!resolvedLocation && ev.location) resolvedLocation = ev.location;
         if (resolvedAreaId) {
           const matchedArea = (ev.areas || []).find((a) => a.id === resolvedAreaId);
@@ -543,6 +561,9 @@ export async function POST(req: NextRequest) {
             resolvedAreaName = matchedArea.name;
             resolvedCategoryName = matchedArea.name;
             resolvedColorHex = matchedArea.colorHex;
+            if (d.fixedAssignment === undefined) {
+              resolvedFixedAssignment = Boolean(matchedArea.fixedAssignment);
+            }
           }
         }
       }
@@ -613,7 +634,24 @@ export async function POST(req: NextRequest) {
       areaId: resolvedAreaId,
       areaName: resolvedAreaName,
       maxHelpers: computedMaxHelpers,
+      fixedAssignment: resolvedFixedAssignment,
       roleSlots: normalizedRoleSlots.length > 0 ? normalizedRoleSlots.map((sl) => ({ ...sl, id: dates.length > 1 ? crypto.randomUUID() : sl.id })) : undefined,
+      guestAssignees:
+        user.role === 'admin' && d.guestAssignees && d.guestAssignees.length > 0
+          ? d.guestAssignees
+              .filter((g) => g.name.trim().length > 0)
+              .map(
+                (g): ShiftGuestAssignee => ({
+                  id: (g.id || crypto.randomUUID()).trim(),
+                  name: g.name.trim().slice(0, 80),
+                  note: (g.note || '').trim().slice(0, 160),
+                  slotId: g.slotId || null,
+                  addedBy: user._id,
+                  addedAt: now,
+                })
+              )
+          : [],
+      absentAssignees: [],
       title: d.title.trim(),
       shiftType: resolvedEventId ? 'event' : d.shiftType,
       categoryId: resolvedCategoryId,
@@ -637,6 +675,14 @@ export async function POST(req: NextRequest) {
     }));
 
     await shifts.insertMany(docs);
+
+    if (!parentEventIsDraft && uniqueAssignees.length > 0 && docs.length > 0) {
+      await notifyShiftAssignments({
+        shift: docs[0],
+        recipientUserIds: uniqueAssignees,
+        actor: user,
+      });
+    }
 
     await recordActivity({
       action: 'shift_created',

@@ -55,7 +55,7 @@ export function DashboardView({ user, summary, onNavigate, onRefresh }: Dashboar
     {
       id: 'shifts',
       title: 'Eventplaner & Statistik',
-      desc: 'Events (z. B. Ponyfest) mit eigenen Bereichen (Kasse, Pony führen, Springer...), Schichten, Kalender-Sync & Druckliste.',
+      desc: 'Events vorplanen & veröffentlichen, Bereiche (frei oder gesperrt), Posten-Wahl, Kalender-Sync & Druckliste.',
       icon: IconShifts,
     },
     {

@@ -27,6 +27,8 @@ import {
   PonyHorseRecord,
   PonyAssignmentRecord,
   UserAbsenceRecord,
+  UserNotificationRecord,
+  ChatReadStateRecord,
 } from '@/types';
 
 const MONGODB_URI =
@@ -94,6 +96,8 @@ export async function getCollections() {
     ponyHorses: db.collection<PonyHorseRecord>('pony_horses'),
     ponyAssignments: db.collection<PonyAssignmentRecord>('pony_assignments'),
     userAbsences: db.collection<UserAbsenceRecord>('user_absences'),
+    userNotifications: db.collection<UserNotificationRecord>('user_notifications'),
+    chatReadStates: db.collection<ChatReadStateRecord>('chat_read_states'),
   };
 }
 
@@ -120,6 +124,8 @@ async function initializeDatabase(db: Db) {
   const ponyHorses = db.collection<PonyHorseRecord>('pony_horses');
   const ponyAssignments = db.collection<PonyAssignmentRecord>('pony_assignments');
   const userAbsences = db.collection<UserAbsenceRecord>('user_absences');
+  const userNotifications = db.collection<UserNotificationRecord>('user_notifications');
+  const chatReadStates = db.collection<ChatReadStateRecord>('chat_read_states');
 
   await Promise.all([
     users.createIndex({ username: 1 }, { unique: true }),
@@ -140,6 +146,8 @@ async function initializeDatabase(db: Db) {
     shiftEvents.createIndex({ startDate: 1 }),
     shiftEvents.createIndex({ calendarEventId: 1 }),
     calendarEvents.createIndex({ sourceShiftEventId: 1 }),
+    userNotifications.createIndex({ userId: 1, read: 1, createdAt: -1 }),
+    chatReadStates.createIndex({ userId: 1, channelId: 1 }),
     mailMessages.createIndex({ ownerId: 1, folder: 1, sentAt: -1 }),
     mailMessages.createIndex({ ownerId: 1, accountId: 1, externalUid: 1 }),
     mailAccounts.createIndex({ ownerId: 1 }),

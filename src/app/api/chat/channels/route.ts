@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { ChatChannel } from '@/types';
+import { getUnreadChatSummary } from '@/lib/notifications';
 
 const createChannelSchema = z.discriminatedUnion('mode', [
   z.object({
@@ -76,6 +77,7 @@ export async function GET() {
         : [];
 
     const lastMap = new Map(lastMessagesAgg.map((m) => [m._id, m]));
+    const unreadSummary = await getUnreadChatSummary(user);
 
     const enrichedChannels = visibleChannels.map((ch) => {
       const meta = lastMap.get(ch._id);
@@ -95,6 +97,7 @@ export async function GET() {
           lastMessageAt: meta?.lastAt || ch.createdAt,
           lastSender: meta?.lastSender || '',
           messageCount: meta?.messageCount || 0,
+          unreadCount: unreadSummary.unreadByChannelId[ch._id] || 0,
         };
       }
       return {
@@ -104,6 +107,7 @@ export async function GET() {
         lastMessageAt: meta?.lastAt || ch.createdAt,
         lastSender: meta?.lastSender || '',
         messageCount: meta?.messageCount || 0,
+        unreadCount: unreadSummary.unreadByChannelId[ch._id] || 0,
       };
     });
 

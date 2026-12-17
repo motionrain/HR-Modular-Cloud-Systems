@@ -305,6 +305,8 @@ export type ActivityAction =
   | 'shift_event_created'
   | 'shift_event_updated'
   | 'shift_event_deleted'
+  | 'shift_event_published'
+  | 'shift_absence_reported'
   | 'finance_created'
   | 'finance_updated'
   | 'finance_deleted'
@@ -373,20 +375,38 @@ export interface ShiftCategoryRecord {
   updatedAt: string;
 }
 
-export type ShiftEventStatus = 'open' | 'completed';
+export type ShiftEventStatus = 'draft' | 'open' | 'completed';
 
 export interface ShiftRoleSlotTemplate {
   label: string;
-  /** Benoetigte Helfer pro Posten (Standard: 1; 0 = unbegrenzt) */
+  /** Benoetigte Mitglieder pro Posten (Standard: 1; 0 = unbegrenzt) */
   maxHelpers: number;
 }
 
 export interface ShiftRoleSlot {
   id: string;
   label: string;
-  /** Benoetigte Helfer fuer diesen Posten (Standard: 1; 0 = unbegrenzt) */
+  /** Benoetigte Mitglieder fuer diesen Posten (Standard: 1; 0 = unbegrenzt) */
   maxHelpers: number;
   assigneeIds: string[];
+}
+
+export interface ShiftGuestAssignee {
+  id: string;
+  name: string;
+  note?: string;
+  /** Optionaler Posten (bei Schichten mit roleSlots) */
+  slotId?: string | null;
+  addedBy: string;
+  addedAt: string;
+}
+
+export interface ShiftAbsenceEntry {
+  userId: string;
+  slotId?: string | null;
+  reason: UserAbsenceReason;
+  note?: string;
+  absentAt: string;
 }
 
 export interface ShiftEventArea {
@@ -394,6 +414,8 @@ export interface ShiftEventArea {
   name: string;
   colorHex: string;
   description?: string;
+  /** Feste Zuteilung (gesperrt): Mitglieder koennen sich nicht selbst ein-/austragen (ausser Krank/Urlaub -> Vertretungsplatz frei) */
+  fixedAssignment?: boolean;
   /** Optionale Standard-Posten / Unter-Einteilungen fuer diesen Bereich (z. B. Pferdenamen oder Pommes, Grill...) */
   defaultSlots?: ShiftRoleSlotTemplate[];
   order: number;
@@ -430,10 +452,16 @@ export interface ShiftRecord {
   /** Bereich / Station innerhalb des Events (z. B. Kasse, Pony fuehren, Springer) */
   areaId?: string | null;
   areaName?: string | null;
-  /** Benoetigte Helferzahl (0 = unbegrenzt / offen) */
+  /** Benoetigte Mitgliederzahl (0 = unbegrenzt / offen) */
   maxHelpers?: number;
+  /** Feste Zuteilung (gesperrt): Zuteilung durch Admin/Manager/Verwaltung; bei Krank/Urlaub wird Vertretungsplatz frei */
+  fixedAssignment?: boolean;
   /** Optionale Unter-Einteilung / Posten innerhalb dieser Schicht (z. B. einzelnes Pony oder Pommes/Grill) */
   roleSlots?: ShiftRoleSlot[];
+  /** Externe Personen ohne Benutzerkonto (ausschliesslich durch Admin hinzufuegbar) */
+  guestAssignees?: ShiftGuestAssignee[];
+  /** Abwesend gemeldete Mitglieder auf dieser Schicht (Krank / Urlaub -> Vertretungsplatz frei) */
+  absentAssignees?: ShiftAbsenceEntry[];
   title: string;
   shiftType: ShiftType;
   categoryId?: string | null;
@@ -936,4 +964,39 @@ export interface WeatherLocationRecord {
   lon: number;
   isDefault?: boolean;
   createdAt: string;
+}
+
+/* ============================================================================
+   Benachrichtigungen & Chat-Lesestatus (Glocke oben beim Benutzer & Smartphone)
+   ============================================================================ */
+
+export type NotificationType =
+  | 'shift_assigned'
+  | 'shift_absence'
+  | 'event_published'
+  | 'chat_message'
+  | 'account_welcome'
+  | 'system';
+
+export interface UserNotificationRecord {
+  _id: string;
+  userId: string;
+  type: NotificationType;
+  title: string;
+  body: string;
+  read: boolean;
+  targetModule?: ModuleId | null;
+  targetEventId?: string | null;
+  targetChannelId?: string | null;
+  actorName?: string | null;
+  createdAt: string;
+  readAt?: string | null;
+}
+
+export interface ChatReadStateRecord {
+  _id: string; // `${userId}:${channelId}`
+  userId: string;
+  channelId: string;
+  lastReadAt: string;
+  updatedAt: string;
 }

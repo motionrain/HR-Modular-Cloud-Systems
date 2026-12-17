@@ -5,10 +5,22 @@ import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { canUserManageShiftsEffective } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
-import { computeDurationMinutes, normalizeHexColor } from '@/lib/shifts';
+import { notifyPlannersOfShiftAbsence, notifyShiftAssignments } from '@/lib/notifications';
+import {
+  computeDurationMinutes,
+  getShiftSlotStats,
+  getShiftUserAbsence,
+  getSlotOccupancy,
+  normalizeHexColor,
+} from '@/lib/shifts';
 import { formatYmdShortDe, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
 import { notifyParentsDirectChat } from '@/lib/parent-notify';
-import { ShiftRoleSlot } from '@/types';
+import {
+  ShiftAbsenceEntry,
+  ShiftGuestAssignee,
+  ShiftRoleSlot,
+  UserAbsenceRecord,
+} from '@/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,15 +31,33 @@ const roleSlotSchema = z.object({
   assigneeIds: z.array(z.string()).optional().default([]),
 });
 
-const patchShiftSchema = z.object({
-  action: z.enum(['update', 'join', 'leave']).optional().default('update'),
+const guestAssigneeSchema = z.object({
+  id: z.string().min(1).max(80).optional(),
+  name: z.string().min(1).max(80),
+  note: z.string().max(160).optional().default(''),
   slotId: z.string().nullable().optional(),
+  addedBy: z.string().optional(),
+  addedAt: z.string().optional(),
+});
+
+const patchShiftSchema = z.object({
+  action: z
+    .enum(['update', 'join', 'leave', 'report_absence', 'cancel_absence'])
+    .optional()
+    .default('update'),
+  slotId: z.string().nullable().optional(),
+  absenceReason: z.enum(['krankheit', 'urlaub', 'sonstiges']).optional().default('krankheit'),
+  absenceNote: z.string().max(240).optional().default(''),
+  alsoCreateGlobalAbsence: z.boolean().optional().default(false),
+  targetUserId: z.string().optional(),
   eventId: z.string().nullable().optional(),
   eventTitle: z.string().max(140).nullable().optional(),
   areaId: z.string().nullable().optional(),
   areaName: z.string().max(80).nullable().optional(),
   maxHelpers: z.number().int().min(0).max(100).optional(),
+  fixedAssignment: z.boolean().optional(),
   roleSlots: z.array(roleSlotSchema).max(40).optional(),
+  guestAssignees: z.array(guestAssigneeSchema).max(50).optional(),
   title: z.string().min(1).max(140).optional(),
   shiftType: z.enum(['frueh', 'spaet', 'nacht', 'ganztag', 'event', 'bereitschaft', 'custom']).optional(),
   categoryId: z.string().nullable().optional(),
@@ -54,9 +84,21 @@ export async function PATCH(
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
 
     const { id } = await context.params;
-    const { shifts, shiftCategories, userAbsences } = await getCollections();
+    const { shifts, shiftCategories, shiftEvents, userAbsences } = await getCollections();
     const existing = await shifts.findOne({ _id: id });
     if (!existing) return NextResponse.json({ error: 'Schicht nicht gefunden' }, { status: 404 });
+
+    const parentEvent = existing.eventId
+      ? await shiftEvents.findOne({ _id: existing.eventId })
+      : null;
+    const canManage = await canUserManageShiftsEffective(user);
+
+    if (parentEvent?.status === 'draft' && !canManage) {
+      return NextResponse.json(
+        { error: 'Dieses Event ist noch im Entwurfsmodus und noch nicht veroeffentlicht.' },
+        { status: 403 }
+      );
+    }
 
     const body = await req.json();
     const parsed = patchShiftSchema.safeParse(body);
@@ -70,14 +112,20 @@ export async function PATCH(
     const d = parsed.data;
     const now = new Date().toISOString();
     const existingSlots = Array.isArray(existing.roleSlots) ? existing.roleSlots : [];
+    const dayGlobalAbsences = await userAbsences
+      .find({ startDate: { $lte: existing.date }, endDate: { $gte: existing.date } })
+      .toArray();
 
-    // 1. SELBST-BEITRITT EINES BENUTZERS IN EINE SCHICHT ODER EINEN POSTEN (fuer alle Benutzer erlaubt!)
+    // 1. SELBST-BEITRITT / VERTRETUNG UEBERNEHMEN
     if (d.action === 'join') {
-      const absOnDay = await userAbsences.findOne({
-        userId: user._id,
-        startDate: { $lte: existing.date },
-        endDate: { $gte: existing.date },
-      });
+      if (parentEvent?.status === 'completed') {
+        return NextResponse.json(
+          { error: 'Dieses Event ist bereits abgeschlossen.' },
+          { status: 409 }
+        );
+      }
+
+      const absOnDay = dayGlobalAbsences.find((a) => a.userId === user._id);
       if (absOnDay) {
         return NextResponse.json(
           {
@@ -87,10 +135,9 @@ export async function PATCH(
         );
       }
 
-      // Bewusst KEINE Zeitueberschneidungs-Sperre: Helfer duerfen z. B. zusaetzlich als Springer eingetragen sein.
+      const isFixed = Boolean(existing.fixedAssignment);
       const isChild =
-        (Boolean(user.isChild) || (user.parentUserIds || []).length > 0) &&
-        !(await canUserManageShiftsEffective(user));
+        (Boolean(user.isChild) || (user.parentUserIds || []).length > 0) && !canManage;
 
       let chosenSlotLabel: string | null = null;
       let nextAssignees: string[];
@@ -107,14 +154,26 @@ export async function PATCH(
         if (!targetSlot) {
           return NextResponse.json({ error: 'Ausgewaehlter Posten nicht gefunden.' }, { status: 404 });
         }
-        const alreadyInSlot = (targetSlot.assigneeIds || []).includes(user._id);
-        const slotMax = typeof targetSlot.maxHelpers === 'number' ? targetSlot.maxHelpers : 1;
-        if (!alreadyInSlot && slotMax > 0 && (targetSlot.assigneeIds || []).length >= slotMax) {
+
+        const occ = getSlotOccupancy(existing, targetSlot, dayGlobalAbsences);
+        const alreadyActiveInSlot = occ.activeMembers.includes(user._id);
+
+        if (isFixed && !alreadyActiveInSlot && !occ.hasFreedAbsenceSpot) {
           return NextResponse.json(
-            { error: `Der Posten „${targetSlot.label}“ ist bereits voll besetzt (${slotMax}/${slotMax}).` },
+            {
+              error: `Der Posten „${targetSlot.label}“ ist gesperrt (feste Zuteilung durch Admin/Manager/Verwaltung). Ein Eintragen ist nur moeglich, wenn ein Platz durch Krank-/Urlaubsmeldung frei wird.`,
+            },
+            { status: 403 }
+          );
+        }
+
+        if (!alreadyActiveInSlot && occ.isFull) {
+          return NextResponse.json(
+            { error: `Der Posten „${targetSlot.label}“ ist bereits voll besetzt (${occ.capacity}/${occ.capacity}).` },
             { status: 409 }
           );
         }
+
         chosenSlotLabel = targetSlot.label;
         nextRoleSlots = existingSlots.map((sl) =>
           sl.id === targetSlot.id
@@ -123,16 +182,33 @@ export async function PATCH(
         );
         nextAssignees = Array.from(new Set(nextRoleSlots.flatMap((sl) => sl.assigneeIds || [])));
       } else {
-        const alreadyJoined = (existing.assigneeIds || []).includes(user._id);
-        const maxH = typeof existing.maxHelpers === 'number' ? existing.maxHelpers : 0;
-        if (!alreadyJoined && maxH > 0 && (existing.assigneeIds || []).length >= maxH) {
+        const st = getShiftSlotStats(existing, dayGlobalAbsences);
+        const userCurrentlyAbsent = Boolean(
+          getShiftUserAbsence(existing, user._id, null, dayGlobalAbsences)
+        );
+        const alreadyActive = (existing.assigneeIds || []).includes(user._id) && !userCurrentlyAbsent;
+
+        if (isFixed && !alreadyActive && !st.hasFreedAbsenceSpot) {
           return NextResponse.json(
-            { error: `Diese Schicht ist bereits voll besetzt (${maxH}/${maxH} Plaetze).` },
+            {
+              error: 'Diese Schicht ist gesperrt (feste Zuteilung durch Admin/Manager/Verwaltung). Ein Eintragen ist nur moeglich, wenn ein Platz durch Krank-/Urlaubsmeldung frei wird.',
+            },
+            { status: 403 }
+          );
+        }
+
+        if (!alreadyActive && st.isFull) {
+          return NextResponse.json(
+            { error: `Diese Schicht ist bereits voll besetzt (${st.capacity}/${st.capacity} Plaetze).` },
             { status: 409 }
           );
         }
         nextAssignees = Array.from(new Set([...(existing.assigneeIds || []), user._id]));
       }
+
+      const cleanedAbsences = (existing.absentAssignees || []).filter(
+        (a) => !(a.userId === user._id && (!d.slotId || !a.slotId || a.slotId === d.slotId))
+      );
 
       const nextPending = isChild
         ? Array.from(new Set([...(existing.pendingAssigneeIds || []), user._id]))
@@ -141,6 +217,7 @@ export async function PATCH(
       const setPayload: Record<string, unknown> = {
         assigneeIds: nextAssignees,
         pendingAssigneeIds: nextPending,
+        absentAssignees: cleanedAbsences,
         updatedAt: now,
       };
       if (nextRoleSlots) setPayload.roleSlots = nextRoleSlots;
@@ -153,7 +230,7 @@ export async function PATCH(
         actor: user,
         details: isChild
           ? `${user.profile.displayName || user.username} ist der Schicht „${existing.title}${slotSuffix}“ (${existing.date}) als Geistereintrag beigetreten (wartet auf Eltern-Bestaetigung).`
-          : `${user.profile.displayName || user.username} ist der Schicht „${existing.title}${slotSuffix}“ (${existing.date}, ${existing.startTime}–${existing.endTime}) beigetreten.`,
+          : `${user.profile.displayName || user.username} hat die Schicht „${existing.title}${slotSuffix}“ (${existing.date}, ${existing.startTime}–${existing.endTime}) uebernommen.`,
       });
 
       if (isChild) {
@@ -174,8 +251,18 @@ export async function PATCH(
       );
     }
 
-    // 2. SELBST-AUSTRAGEN AUS EINER SCHICHT ODER EINEM POSTEN
+    // 2. SELBST-AUSTRAGEN (bei fester Zuteilung GESPERRT!)
     if (d.action === 'leave') {
+      if (existing.fixedAssignment) {
+        return NextResponse.json(
+          {
+            error:
+              'Bei fester Zuteilung kannst du dich nicht einfach austragen. Bitte nutze „Krank / Urlaub melden“, damit dein Platz fuer eine Vertretung freigegeben wird.',
+          },
+          { status: 403 }
+        );
+      }
+
       let nextAssignees: string[];
       let nextRoleSlots: ShiftRoleSlot[] | undefined;
       let leftSlotLabel: string | null = null;
@@ -204,10 +291,14 @@ export async function PATCH(
       const nextPending = stillInShift
         ? (existing.pendingAssigneeIds || [])
         : (existing.pendingAssigneeIds || []).filter((uid) => uid !== user._id);
+      const nextAbsences = (existing.absentAssignees || []).filter(
+        (a) => !(a.userId === user._id && (!d.slotId || !a.slotId || a.slotId === d.slotId))
+      );
 
       const setPayload: Record<string, unknown> = {
         assigneeIds: nextAssignees,
         pendingAssigneeIds: nextPending,
+        absentAssignees: nextAbsences,
         updatedAt: now,
       };
       if (nextRoleSlots) setPayload.roleSlots = nextRoleSlots;
@@ -224,14 +315,102 @@ export async function PATCH(
       return NextResponse.json({ shift: updated }, { headers: { 'Cache-Control': 'no-store' } });
     }
 
-    // 3. STRUKTURELLE BEARBEITUNG (nur Admin, Manager, Verwaltung oder berechtigte Rollen)
-    if (!(await canUserManageShiftsEffective(user))) {
+    // 3. KRANK / URLAUB MELDEN (gibt Vertretungsplatz frei!)
+    if (d.action === 'report_absence') {
+      const targetUid = canManage && d.targetUserId ? d.targetUserId : user._id;
+      const isAssigned = (existing.assigneeIds || []).includes(targetUid);
+      if (!isAssigned) {
+        return NextResponse.json(
+          { error: 'Du bist in dieser Schicht nicht eingeteilt.' },
+          { status: 400 }
+        );
+      }
+
+      const matchedSlot = d.slotId ? existingSlots.find((sl) => sl.id === d.slotId) : null;
+      const nextAbsences: ShiftAbsenceEntry[] = [
+        ...(existing.absentAssignees || []).filter(
+          (a) => !(a.userId === targetUid && (a.slotId || null) === (d.slotId || null))
+        ),
+        {
+          userId: targetUid,
+          slotId: d.slotId || null,
+          reason: d.absenceReason,
+          note: d.absenceNote.trim(),
+          absentAt: now,
+        },
+      ];
+
+      await shifts.updateOne(
+        { _id: existing._id },
+        { $set: { absentAssignees: nextAbsences, updatedAt: now } }
+      );
+
+      if (d.alsoCreateGlobalAbsence && targetUid === user._id) {
+        const alreadyGlobal = await userAbsences.findOne({
+          userId: user._id,
+          startDate: { $lte: existing.date },
+          endDate: { $gte: existing.date },
+        });
+        if (!alreadyGlobal) {
+          const absDoc: UserAbsenceRecord = {
+            _id: crypto.randomUUID(),
+            userId: user._id,
+            userDisplayName: user.profile.displayName || user.username,
+            username: user.username,
+            reason: d.absenceReason,
+            note: d.absenceNote.trim(),
+            startDate: existing.date,
+            endDate: existing.date,
+            createdBy: user._id,
+            createdByName: user.profile.displayName || user.username,
+            createdAt: now,
+            updatedAt: now,
+          };
+          await userAbsences.insertOne(absDoc);
+        }
+      }
+
+      await recordActivity({
+        action: 'shift_absence_reported',
+        actor: user,
+        details: `${user.profile.displayName || user.username} hat sich abwesend gemeldet (${USER_ABSENCE_REASON_LABELS[d.absenceReason]}) fuer „${existing.eventTitle || existing.title}“ – ${existing.areaName || existing.title}${matchedSlot ? ` (${matchedSlot.label})` : ''} am ${existing.date}. Vertretungsplatz freigegeben.`,
+      });
+
+      await notifyPlannersOfShiftAbsence({
+        shift: existing,
+        absentUser: user,
+        reason: d.absenceReason,
+        slotLabel: matchedSlot?.label || null,
+        note: d.absenceNote,
+      });
+
+      const updated = await shifts.findOne({ _id: existing._id });
+      return NextResponse.json({ shift: updated }, { headers: { 'Cache-Control': 'no-store' } });
+    }
+
+    // 4. ABWESENHEITSMELDUNG ZURUECKNEHMEN
+    if (d.action === 'cancel_absence') {
+      const targetUid = canManage && d.targetUserId ? d.targetUserId : user._id;
+      const nextAbsences = (existing.absentAssignees || []).filter(
+        (a) => !(a.userId === targetUid && (!d.slotId || (a.slotId || null) === d.slotId))
+      );
+      await shifts.updateOne(
+        { _id: existing._id },
+        { $set: { absentAssignees: nextAbsences, updatedAt: now } }
+      );
+      const updated = await shifts.findOne({ _id: existing._id });
+      return NextResponse.json({ shift: updated }, { headers: { 'Cache-Control': 'no-store' } });
+    }
+
+    // 5. STRUKTURELLE BEARBEITUNG (Admin, Manager, Verwaltung)
+    if (!canManage) {
       return NextResponse.json(
         { error: 'Nur Admin, Manager oder Verwaltung duerfen Schichten bearbeiten.' },
         { status: 403 }
       );
     }
 
+    const prevAssigneeSet = new Set(existing.assigneeIds || []);
     const nextStart = d.startTime ?? existing.startTime;
     const nextEnd = d.endTime ?? existing.endTime;
     const updates: Record<string, unknown> = {
@@ -241,13 +420,13 @@ export async function PATCH(
 
     if (d.title !== undefined) updates.title = d.title.trim();
     if (d.maxHelpers !== undefined) updates.maxHelpers = d.maxHelpers;
+    if (d.fixedAssignment !== undefined) updates.fixedAssignment = Boolean(d.fixedAssignment);
     if (d.eventId !== undefined) updates.eventId = d.eventId;
     if (d.eventTitle !== undefined) updates.eventTitle = d.eventTitle;
     if (d.areaId !== undefined) {
       updates.areaId = d.areaId;
       const targetEvId = d.eventId !== undefined ? d.eventId : existing.eventId;
       if (targetEvId && d.areaId) {
-        const { shiftEvents } = await getCollections();
         const ev = await shiftEvents.findOne({ _id: targetEvId });
         const matchedArea = (ev?.areas || []).find((a) => a.id === d.areaId);
         if (matchedArea) {
@@ -267,6 +446,49 @@ export async function PATCH(
     if (d.endTime !== undefined) updates.endTime = d.endTime;
     if (d.columnSlot !== undefined) updates.columnSlot = d.columnSlot;
 
+    // Externe Personen (ohne Benutzerkonto): STRIKT nur durch Admin!
+    if (d.guestAssignees !== undefined) {
+      if (user.role !== 'admin') {
+        const prevJson = JSON.stringify(
+          (existing.guestAssignees || []).map((g) => ({
+            id: g.id,
+            name: g.name,
+            note: g.note || '',
+            slotId: g.slotId || null,
+          }))
+        );
+        const nextJson = JSON.stringify(
+          d.guestAssignees.map((g) => ({
+            id: g.id || '',
+            name: g.name.trim(),
+            note: (g.note || '').trim(),
+            slotId: g.slotId || null,
+          }))
+        );
+        if (prevJson !== nextJson) {
+          return NextResponse.json(
+            { error: 'Nur Administratoren duerfen externe Personen ohne Benutzerkonto hinzufuegen oder entfernen.' },
+            { status: 403 }
+          );
+        }
+      } else {
+        updates.guestAssignees = d.guestAssignees
+          .filter((g) => g.name.trim().length > 0)
+          .map(
+            (g): ShiftGuestAssignee => ({
+              id: (g.id || crypto.randomUUID()).trim(),
+              name: g.name.trim().slice(0, 80),
+              note: (g.note || '').trim().slice(0, 160),
+              slotId: g.slotId || null,
+              addedBy: g.addedBy || user._id,
+              addedAt: g.addedAt || now,
+            })
+          );
+      }
+    }
+
+    let nextAssigneeList: string[] | null = null;
+
     if (d.roleSlots !== undefined) {
       const normalizedSlots: ShiftRoleSlot[] = d.roleSlots
         .filter((sl) => sl.label.trim().length > 0)
@@ -279,6 +501,7 @@ export async function PATCH(
 
       if (normalizedSlots.length > 0) {
         const unionIds = Array.from(new Set(normalizedSlots.flatMap((sl) => sl.assigneeIds)));
+        nextAssigneeList = unionIds;
         updates.roleSlots = normalizedSlots;
         updates.assigneeIds = unionIds;
         updates.maxHelpers = normalizedSlots.some((sl) => sl.maxHelpers === 0)
@@ -294,6 +517,7 @@ export async function PATCH(
 
     if (d.assigneeIds !== undefined && updates.assigneeIds === undefined) {
       const uniqueIds = Array.from(new Set(d.assigneeIds));
+      nextAssigneeList = uniqueIds;
       updates.assigneeIds = uniqueIds;
       updates.pendingAssigneeIds = (existing.pendingAssigneeIds || []).filter(
         (pid) => uniqueIds.includes(pid) && !(d.assigneeIds || []).includes(pid)
@@ -338,6 +562,18 @@ export async function PATCH(
     }
 
     const updated = await shifts.findOne({ _id: existing._id });
+
+    if (updated && nextAssigneeList && parentEvent?.status !== 'draft') {
+      const newlyAdded = nextAssigneeList.filter((uid) => !prevAssigneeSet.has(uid));
+      if (newlyAdded.length > 0) {
+        await notifyShiftAssignments({
+          shift: updated,
+          recipientUserIds: newlyAdded,
+          actor: user,
+        });
+      }
+    }
+
     return NextResponse.json({ shift: updated }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (err) {
     console.error('PATCH /api/shifts/[id] error:', err);

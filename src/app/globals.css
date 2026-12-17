@@ -7,6 +7,21 @@
     font-size: 16px;
     -webkit-text-size-adjust: 100%;
     transition: font-size 120ms ease;
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+  select option,
+  select optgroup {
+    background-color: #FFFFFF;
+    color: #1E1E1E;
+  }
+  html.dark select,
+  html.dark select option,
+  html.dark select optgroup {
+    background-color: #23262B;
+    color: #F2F2F2;
   }
   html.hr-large-text {
     font-size: 18.5px;

@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import {
   X, Plus, Trash2, Calendar as CalIcon, ArrowUp, ArrowDown,
   Sparkles, Check, AlertCircle, Copy, MapPin, Clock, ListChecks,
+  Lock, Unlock, EyeOff, Globe,
 } from 'lucide-react';
 import {
   CalendarColor,
@@ -31,6 +32,7 @@ interface DraftArea {
   name: string;
   colorHex: string;
   description: string;
+  fixedAssignment: boolean;
   defaultSlots: ShiftRoleSlotTemplate[];
   existingShiftCount?: number;
 }
@@ -70,8 +72,9 @@ export function EventEditorModal({
   const [description, setDescription] = useState(event?.description || '');
   const [color, setColor] = useState<CalendarColor>(event?.color || 'emerald');
   const [colorHex, setColorHex] = useState(event?.colorHex || '#16a34a');
+  // Standard beim Neuanlegen / Duplizieren: Entwurf (nur Admin, Manager, Verwaltung sehen es, bis veroeffentlicht!)
   const [status, setStatus] = useState<ShiftEventStatus>(
-    mode === 'edit' && event ? event.status : 'open'
+    mode === 'edit' && event ? event.status : 'draft'
   );
   const [syncToCalendar, setSyncToCalendar] = useState(
     event ? event.syncToCalendar !== false : true
@@ -84,6 +87,7 @@ export function EventEditorModal({
         name: a.name,
         colorHex: a.colorHex || '#1473e6',
         description: a.description || '',
+        fixedAssignment: Boolean(a.fixedAssignment),
         defaultSlots: (a.defaultSlots || []).map((sl) => ({
           label: sl.label,
           maxHelpers: typeof sl.maxHelpers === 'number' ? sl.maxHelpers : 1,
@@ -101,6 +105,7 @@ export function EventEditorModal({
   const [newAreaName, setNewAreaName] = useState('');
   const [newAreaColor, setNewAreaColor] = useState('#1473e6');
   const [newAreaDesc, setNewAreaDesc] = useState('');
+  const [newAreaFixed, setNewAreaFixed] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -108,7 +113,12 @@ export function EventEditorModal({
   const hasPreset = (presetName: string) =>
     areas.some((a) => a.name.trim().toLowerCase() === presetName.toLowerCase());
 
-  const togglePreset = (preset: { name: string; colorHex: string; description: string }) => {
+  const togglePreset = (preset: {
+    name: string;
+    colorHex: string;
+    description: string;
+    defaultFixedAssignment?: boolean;
+  }) => {
     if (hasPreset(preset.name)) {
       const target = areas.find(
         (a) => a.name.trim().toLowerCase() === preset.name.toLowerCase()
@@ -133,6 +143,7 @@ export function EventEditorModal({
           name: preset.name,
           colorHex: preset.colorHex,
           description: preset.description,
+          fixedAssignment: Boolean(preset.defaultFixedAssignment),
           defaultSlots: [],
           existingShiftCount: 0,
         },
@@ -150,6 +161,7 @@ export function EventEditorModal({
             name: p.name,
             colorHex: p.colorHex,
             description: p.description,
+            fixedAssignment: Boolean(p.defaultFixedAssignment),
             defaultSlots: [],
             existingShiftCount: 0,
           });
@@ -174,12 +186,14 @@ export function EventEditorModal({
         name: trimmed,
         colorHex: newAreaColor,
         description: newAreaDesc.trim(),
+        fixedAssignment: newAreaFixed,
         defaultSlots: [],
         existingShiftCount: 0,
       },
     ]);
     setNewAreaName('');
     setNewAreaDesc('');
+    setNewAreaFixed(false);
     const nextColorIdx = (areas.length + 1) % COLOR_SWATCH_PRESETS.length;
     setNewAreaColor(COLOR_SWATCH_PRESETS[nextColorIdx]);
   };
@@ -270,6 +284,7 @@ export function EventEditorModal({
           name: a.name.trim(),
           colorHex: a.colorHex,
           description: a.description.trim(),
+          fixedAssignment: Boolean(a.fixedAssignment),
           defaultSlots: a.defaultSlots
             .filter((sl) => sl.label.trim().length > 0)
             .map((sl) => ({ label: sl.label.trim(), maxHelpers: sl.maxHelpers })),
@@ -339,10 +354,10 @@ export function EventEditorModal({
                   ? `Event bearbeiten: ${event?.title}`
                   : mode === 'duplicate'
                   ? `Event duplizieren (Vorlage: ${event?.title})`
-                  : 'Neues Event mit Bereichen anlegen'}
+                  : 'Neues Event mit Bereichen planen'}
               </h3>
               <p className="text-[11px] text-[#555555] dark:text-[#A3A3A3]">
-                Sofort für alle Mitglieder sichtbar • Bereiche &amp; optionale Posten jederzeit erweiterbar
+                In Ruhe als Entwurf vorplanen oder direkt für alle Mitglieder veröffentlichen
               </p>
             </div>
           </div>
@@ -365,11 +380,65 @@ export function EventEditorModal({
             </div>
           )}
 
-          {mode === 'duplicate' && (
-            <div className="rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-300 dark:border-sky-800 text-sky-900 dark:text-sky-200 px-3.5 py-2.5 text-xs">
-              Alle Bereiche, Posten-Einteilungen und die gesamte Schicht-Struktur werden automatisch auf das neue Startdatum übertragen (ohne alte Helfer-Einträge).
+          {/* Sichtbarkeit / Entwurf vs. Veröffentlicht */}
+          <div className="rounded-2xl bg-[#E3E3E3] dark:bg-[#25282D] border border-[#C0C0C0] dark:border-[#444850] p-3 space-y-2">
+            <div className="text-xs font-extrabold">Sichtbarkeit für Mitglieder</div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => setStatus('draft')}
+                className={`rounded-xl border px-3 py-2 text-left transition ${
+                  status === 'draft'
+                    ? 'bg-amber-500/15 border-amber-500 text-amber-900 dark:text-amber-200 shadow-sm'
+                    : 'bg-white dark:bg-[#1E2126] border-[#C6C6C6] dark:border-[#444850]'
+                }`}
+              >
+                <div className="text-xs font-extrabold flex items-center gap-1.5">
+                  <EyeOff className="h-3.5 w-3.5 text-amber-600" />
+                  <span>Entwurf (Vorplanen)</span>
+                </div>
+                <div className="text-[10px] opacity-80 mt-0.5">
+                  Nur für Admin, Verwaltung &amp; Manager sichtbar
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setStatus('open')}
+                className={`rounded-xl border px-3 py-2 text-left transition ${
+                  status === 'open'
+                    ? 'bg-emerald-500/15 border-emerald-500 text-emerald-900 dark:text-emerald-200 shadow-sm'
+                    : 'bg-white dark:bg-[#1E2126] border-[#C6C6C6] dark:border-[#444850]'
+                }`}
+              >
+                <div className="text-xs font-extrabold flex items-center gap-1.5">
+                  <Globe className="h-3.5 w-3.5 text-emerald-600" />
+                  <span>Veröffentlicht (Offen)</span>
+                </div>
+                <div className="text-[10px] opacity-80 mt-0.5">
+                  Für alle Mitglieder sichtbar &amp; im Kalender
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setStatus('completed')}
+                className={`rounded-xl border px-3 py-2 text-left transition ${
+                  status === 'completed'
+                    ? 'bg-zinc-500/20 border-zinc-500 text-zinc-900 dark:text-zinc-200 shadow-sm'
+                    : 'bg-white dark:bg-[#1E2126] border-[#C6C6C6] dark:border-[#444850]'
+                }`}
+              >
+                <div className="text-xs font-extrabold flex items-center gap-1.5">
+                  <Check className="h-3.5 w-3.5" />
+                  <span>Abgeschlossen</span>
+                </div>
+                <div className="text-[10px] opacity-80 mt-0.5">
+                  Keine neuen Eintragungen mehr möglich
+                </div>
+              </button>
             </div>
-          )}
+          </div>
 
           {/* Basisdaten */}
           <div className="space-y-3.5">
@@ -379,7 +448,7 @@ export function EventEditorModal({
                 type="text"
                 required
                 autoFocus
-                placeholder="z. B. Ponyfest 2026, Sommerfest, Weihnachtsreiten..."
+                placeholder="z. B. Ponyfest, Ponyführen, Sommerfest, Weihnachtsreiten..."
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 className="w-full rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#23262B] px-3.5 py-2 text-sm font-semibold outline-none focus:border-[#1473e6]"
@@ -444,7 +513,7 @@ export function EventEditorModal({
                 </label>
                 <input
                   type="text"
-                  placeholder="z. B. Ponyhof Karsau / Vereinsgelände"
+                  placeholder="z. B. Ponyhof / Vereinsgelände"
                   value={location}
                   onChange={(e) => setLocation(e.target.value)}
                   className="w-full rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#23262B] px-3 py-2 text-xs"
@@ -483,7 +552,11 @@ export function EventEditorModal({
                   className="h-4 w-4 accent-[#1473e6]"
                 />
                 <CalIcon className="h-3.5 w-3.5" />
-                <span>Automatisch im Team-Kalender eintragen &amp; synchron halten</span>
+                <span>
+                  {status === 'draft'
+                    ? 'Bei Veröffentlichung automatisch im Team-Kalender eintragen'
+                    : 'Automatisch im Team-Kalender eintragen & synchron halten'}
+                </span>
               </label>
 
               <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer select-none">
@@ -495,27 +568,13 @@ export function EventEditorModal({
                 />
                 <span>Ganztägig im Kalender</span>
               </label>
-
-              {mode === 'edit' && (
-                <label className="inline-flex items-center gap-2 text-xs font-medium">
-                  <span>Status:</span>
-                  <select
-                    value={status}
-                    onChange={(e) => setStatus(e.target.value as ShiftEventStatus)}
-                    className="rounded-lg border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#23262B] px-2 py-1 text-xs font-semibold"
-                  >
-                    <option value="open">Offen (Helfer können sich eintragen)</option>
-                    <option value="completed">Abgeschlossen</option>
-                  </select>
-                </label>
-              )}
             </div>
 
             <div>
-              <label className="block text-xs font-bold mb-1">Beschreibung / Infos für Helfer</label>
+              <label className="block text-xs font-bold mb-1">Beschreibung / Infos für Mitglieder</label>
               <textarea
                 rows={2}
-                placeholder="z. B. Treffpunkt 15 Min. vor Schichtbeginn an der Kasse, feste Schuhe beim Pony führen..."
+                placeholder="z. B. Treffpunkt 15 Min. vor Beginn, feste Schuhe beim Pony führen..."
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 className="w-full rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#23262B] px-3 py-2 text-xs outline-none focus:border-[#1473e6]"
@@ -523,15 +582,15 @@ export function EventEditorModal({
             </div>
           </div>
 
-          {/* Bereiche / Stationen */}
+          {/* Bereiche / Unterkategorien */}
           <div className="rounded-2xl bg-[#E3E3E3] dark:bg-[#25282D] border border-[#C0C0C0] dark:border-[#444850] p-3.5 sm:p-4 space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h4 className="text-xs sm:text-sm font-extrabold text-[#1E1E1E] dark:text-[#F2F2F2]">
-                  Bereiche / Tätigkeiten festlegen ({areas.length})
+                  Bereiche / Unterkategorien festlegen ({areas.length})
                 </h4>
                 <p className="text-[11px] text-[#555555] dark:text-[#A3A3A3]">
-                  Klicke auf Vorlagen oder erstelle eigene Bereiche. Über „Posten“ kannst du optional Unter-Einteilungen (z. B. Ponys, Pommes, Grill) vorbelegen.
+                  Pro Bereich wählst du <strong>Frei eintragen</strong> (jedes Mitglied darf sich eintragen) oder <strong>Gesperrt</strong> (feste Zuteilung durch Admin, Manager oder Verwaltung).
                 </p>
               </div>
               <button
@@ -585,11 +644,11 @@ export function EventEditorModal({
                     handleAddCustomArea();
                   }
                 }}
-                className="sm:col-span-5 rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#1E2126] px-3 py-2 text-xs outline-none focus:border-[#1473e6]"
+                className="sm:col-span-4 rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#1E2126] px-3 py-2 text-xs outline-none focus:border-[#1473e6]"
               />
               <input
                 type="text"
-                placeholder="Kurzer Hinweis (optional)"
+                placeholder="Hinweis (optional)"
                 value={newAreaDesc}
                 onChange={(e) => setNewAreaDesc(e.target.value)}
                 onKeyDown={(e) => {
@@ -598,8 +657,21 @@ export function EventEditorModal({
                     handleAddCustomArea();
                   }
                 }}
-                className="sm:col-span-4 rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#1E2126] px-3 py-2 text-xs outline-none focus:border-[#1473e6]"
+                className="sm:col-span-3 rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#1E2126] px-3 py-2 text-xs outline-none focus:border-[#1473e6]"
               />
+              <button
+                type="button"
+                onClick={() => setNewAreaFixed((v) => !v)}
+                className={`sm:col-span-2 inline-flex items-center justify-center gap-1 rounded-xl border px-2.5 py-2 text-[11px] font-bold transition ${
+                  newAreaFixed
+                    ? 'bg-amber-500/20 border-amber-500 text-amber-900 dark:text-amber-200'
+                    : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-800 dark:text-emerald-200'
+                }`}
+                title="Umschalten zwischen Frei eintragen und Gesperrt (feste Zuteilung)"
+              >
+                {newAreaFixed ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+                <span>{newAreaFixed ? 'Gesperrt' : 'Frei'}</span>
+              </button>
               <div className="sm:col-span-3 flex items-center gap-1.5">
                 <input
                   type="color"
@@ -615,7 +687,7 @@ export function EventEditorModal({
                   className="flex-1 inline-flex items-center justify-center gap-1 rounded-xl bg-[#1473e6] hover:bg-[#0d66d0] disabled:opacity-50 text-white px-3 py-2 text-xs font-bold transition"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  <span>Hinzufügen</span>
+                  <span>Neu</span>
                 </button>
               </div>
             </div>
@@ -634,7 +706,7 @@ export function EventEditorModal({
                       key={area.id}
                       className="rounded-xl bg-white dark:bg-[#1E2126] border border-[#C6C6C6] dark:border-[#444850] px-2.5 py-2 space-y-2"
                     >
-                      <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <input
                           type="color"
                           value={area.colorHex}
@@ -645,15 +717,41 @@ export function EventEditorModal({
                           type="text"
                           value={area.name}
                           onChange={(e) => updateAreaField(idx, { name: e.target.value })}
-                          className="flex-1 min-w-[120px] rounded-lg border border-transparent hover:border-[#C0C0C0] focus:border-[#1473e6] bg-transparent px-2 py-1 text-xs font-bold outline-none"
+                          className="flex-1 min-w-[115px] rounded-lg border border-transparent hover:border-[#C0C0C0] focus:border-[#1473e6] bg-transparent px-2 py-1 text-xs font-bold outline-none"
                         />
                         <input
                           type="text"
                           value={area.description}
                           placeholder="Hinweis..."
                           onChange={(e) => updateAreaField(idx, { description: e.target.value })}
-                          className="flex-1 min-w-[110px] rounded-lg border border-transparent hover:border-[#C0C0C0] focus:border-[#1473e6] bg-transparent px-2 py-1 text-[11px] text-[#555555] dark:text-[#A3A3A3] outline-none"
+                          className="flex-1 min-w-[100px] rounded-lg border border-transparent hover:border-[#C0C0C0] focus:border-[#1473e6] bg-transparent px-2 py-1 text-[11px] text-[#555555] dark:text-[#A3A3A3] outline-none"
                         />
+
+                        {/* 1-Klick Umschalter: Frei eintragen vs. Gesperrt (Admin/Manager/Verwaltung) */}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateAreaField(idx, { fixedAssignment: !area.fixedAssignment })
+                          }
+                          className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-extrabold border transition shrink-0 ${
+                            area.fixedAssignment
+                              ? 'bg-amber-500/20 border-amber-500/60 text-amber-900 dark:text-amber-200'
+                              : 'bg-emerald-500/15 border-emerald-500/45 text-emerald-800 dark:text-emerald-200'
+                          }`}
+                          title={
+                            area.fixedAssignment
+                              ? 'Gesperrt (feste Zuteilung durch Admin/Manager/Verwaltung) – klicken für Frei eintragen'
+                              : 'Frei eintragen (jedes Mitglied darf sich selbst eintragen) – klicken für Gesperrt'
+                          }
+                        >
+                          {area.fixedAssignment ? (
+                            <Lock className="h-3 w-3" />
+                          ) : (
+                            <Unlock className="h-3 w-3" />
+                          )}
+                          <span>{area.fixedAssignment ? 'Gesperrt (Leitung)' : 'Frei eintragen'}</span>
+                        </button>
+
                         <button
                           type="button"
                           onClick={() => {
@@ -666,27 +764,22 @@ export function EventEditorModal({
                               ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-700 dark:text-indigo-300'
                               : 'bg-[#F2F2F2] dark:bg-[#2C3038] border-[#C8C8C8] dark:border-[#4E525B] text-[#555] dark:text-[#CCC]'
                           }`}
-                          title="Optionale Unter-Einteilung / Posten für diesen Bereich (z. B. Pferdenamen oder Pommes, Grill)"
+                          title="Optionale Posten / Unter-Einteilung für diesen Bereich"
                         >
                           <ListChecks className="h-3 w-3" />
                           <span>
                             {area.defaultSlots.length > 0
                               ? `${area.defaultSlots.length} Posten`
-                              : 'Posten (optional)'}
+                              : 'Posten'}
                           </span>
                         </button>
-                        {(area.existingShiftCount || 0) > 0 && (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#E6E6E6] dark:bg-[#32363E] text-[#444] dark:text-[#CCC] shrink-0">
-                            {area.existingShiftCount} Schicht(en)
-                          </span>
-                        )}
+
                         <div className="flex items-center gap-0.5 shrink-0">
                           <button
                             type="button"
                             disabled={idx === 0}
                             onClick={() => moveArea(idx, -1)}
                             className="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10 disabled:opacity-30"
-                            title="Nach oben"
                           >
                             <ArrowUp className="h-3.5 w-3.5" />
                           </button>
@@ -695,7 +788,6 @@ export function EventEditorModal({
                             disabled={idx === areas.length - 1}
                             onClick={() => moveArea(idx, 1)}
                             className="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10 disabled:opacity-30"
-                            title="Nach unten"
                           >
                             <ArrowDown className="h-3.5 w-3.5" />
                           </button>
@@ -710,12 +802,11 @@ export function EventEditorModal({
                         </div>
                       </div>
 
-                      {/* Aufklappbare Standard-Posten-Vorlage pro Bereich (100% optional) */}
                       {isExpanded && (
                         <div className="rounded-xl bg-[#F4F4F6] dark:bg-[#262A31] border border-[#D4D4DC] dark:border-[#3E434D] p-2.5 space-y-2">
                           <div className="flex flex-wrap items-center justify-between gap-1.5">
                             <span className="text-[11px] font-bold text-[#333] dark:text-[#E2E2E2]">
-                              Optionale Standard-Posten für „{area.name}“ (werden bei neuen Schichten vorausgewählt)
+                              Optionale Standard-Posten für „{area.name}“
                             </span>
                             <div className="flex flex-wrap items-center gap-1">
                               {horses.length > 0 && (
@@ -765,9 +856,9 @@ export function EventEditorModal({
                               onChange={(e) => setDraftSlotCap(Number(e.target.value))}
                               className="rounded-lg border border-[#B8B8B8] dark:border-[#525660] bg-white dark:bg-[#1B1E23] px-2 py-1 text-xs font-semibold"
                             >
-                              <option value={1}>1 Helfer</option>
-                              <option value={2}>2 Helfer</option>
-                              <option value={3}>3 Helfer</option>
+                              <option value={1}>1 Mitglied</option>
+                              <option value={2}>2 Mitglieder</option>
+                              <option value={3}>3 Mitglieder</option>
                               <option value={0}>Unbegrenzt</option>
                             </select>
                             <button
@@ -834,7 +925,9 @@ export function EventEditorModal({
                 ? 'Änderungen speichern'
                 : mode === 'duplicate'
                 ? 'Event & Schichten duplizieren'
-                : 'Event anlegen'}
+                : status === 'draft'
+                ? 'Als Entwurf speichern'
+                : 'Event direkt veröffentlichen'}
             </button>
           </div>
         </form>
