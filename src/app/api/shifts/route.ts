@@ -31,6 +31,11 @@ const WEEKDAY_NAMES = [
 ];
 
 const createShiftSchema = z.object({
+  eventId: z.string().nullable().optional(),
+  eventTitle: z.string().max(140).nullable().optional(),
+  areaId: z.string().nullable().optional(),
+  areaName: z.string().max(80).nullable().optional(),
+  maxHelpers: z.number().int().min(0).max(100).optional(),
   title: z.string().min(1, 'Schicht- oder Event-Titel erforderlich').max(140),
   shiftType: z.enum(['frueh', 'spaet', 'nacht', 'ganztag', 'event', 'bereitschaft', 'custom']).default('custom'),
   categoryId: z.string().nullable().optional(),
@@ -510,13 +515,32 @@ export async function POST(req: NextRequest) {
     }
 
     const d = parsed.data;
-    const { shifts, shiftCategories } = await getCollections();
+    const { shifts, shiftCategories, shiftEvents } = await getCollections();
 
     let resolvedCategoryId = d.categoryId || null;
     let resolvedCategoryName = d.categoryName || null;
     let resolvedColorHex = normalizeHexColor(d.colorHex, d.color);
+    let resolvedEventId = d.eventId || null;
+    let resolvedEventTitle = d.eventTitle || null;
+    let resolvedAreaId = d.areaId || null;
+    let resolvedAreaName = d.areaName || null;
+    let resolvedLocation = d.location.trim();
 
-    if (resolvedCategoryId) {
+    if (resolvedEventId) {
+      const ev = await shiftEvents.findOne({ _id: resolvedEventId });
+      if (ev) {
+        resolvedEventTitle = ev.title;
+        if (!resolvedLocation && ev.location) resolvedLocation = ev.location;
+        if (resolvedAreaId) {
+          const matchedArea = (ev.areas || []).find((a) => a.id === resolvedAreaId);
+          if (matchedArea) {
+            resolvedAreaName = matchedArea.name;
+            resolvedCategoryName = matchedArea.name;
+            resolvedColorHex = matchedArea.colorHex;
+          }
+        }
+      }
+    } else if (resolvedCategoryId) {
       const cat = await shiftCategories.findOne({ _id: resolvedCategoryId });
       if (cat) {
         resolvedCategoryName = cat.name;
@@ -557,13 +581,18 @@ export async function POST(req: NextRequest) {
     const docs: ShiftRecord[] = dates.map((dt) => ({
       _id: crypto.randomUUID(),
       seriesId,
+      eventId: resolvedEventId,
+      eventTitle: resolvedEventTitle,
+      areaId: resolvedAreaId,
+      areaName: resolvedAreaName,
+      maxHelpers: typeof d.maxHelpers === 'number' ? d.maxHelpers : (resolvedEventId ? 2 : 0),
       title: d.title.trim(),
-      shiftType: d.shiftType,
+      shiftType: resolvedEventId ? 'event' : d.shiftType,
       categoryId: resolvedCategoryId,
       categoryName: resolvedCategoryName,
       colorHex: resolvedColorHex,
       description: d.description.trim(),
-      location: d.location.trim(),
+      location: resolvedLocation,
       date: dt,
       startTime: d.startTime,
       endTime: d.endTime,

@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  ChevronLeft, ChevronRight, Plus, Download, MapPin, Clock, Trash2, Edit3, X, RefreshCw,
+  ChevronLeft, ChevronRight, Plus, Download, MapPin, Clock, Trash2, Edit3, X, RefreshCw, Users,
 } from 'lucide-react';
 import { CalendarColor, CalendarEventRecord, PublicUser } from '@/types';
 import { IconCalendar } from '@/components/icons/HRIcons';
@@ -28,7 +28,13 @@ function toLocalInput(iso: string): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export function CalendarModule({ user }: { user: PublicUser }) {
+export function CalendarModule({
+  user,
+  onOpenShiftEvent,
+}: {
+  user: PublicUser;
+  onOpenShiftEvent?: (shiftEventId: string) => void;
+}) {
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth());
@@ -338,7 +344,20 @@ export function CalendarModule({ user }: { user: PublicUser }) {
                       <span className="truncate">{ev.location}</span>
                     </div>
                   )}
-                  <div className="text-[10px] text-[#777777]">Von {ev.createdByName}</div>
+                  {ev.sourceShiftEventId && onOpenShiftEvent && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenShiftEvent(ev.sourceShiftEventId!)}
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1.5 text-[11px] font-bold transition"
+                    >
+                      <Users className="h-3.5 w-3.5" />
+                      <span>Schichten &amp; Bereiche öffnen</span>
+                    </button>
+                  )}
+                  <div className="text-[10px] text-[#777777]">
+                    Von {ev.createdByName}
+                    {ev.sourceShiftEventId ? ' • Eventplaner' : ''}
+                  </div>
                 </div>
               ))}
             </div>
@@ -355,6 +374,26 @@ export function CalendarModule({ user }: { user: PublicUser }) {
             </div>
             <form onSubmit={handleSave} className="p-5 space-y-3.5">
               {error && <div className="rounded-lg bg-rose-50 border border-rose-300 text-rose-800 text-xs p-2.5">{error}</div>}
+              {editing?.sourceShiftEventId && (
+                <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/35 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-emerald-800 dark:text-emerald-300">
+                    Dieser Termin gehört zu einem Event im Eventplaner.
+                  </span>
+                  {onOpenShiftEvent && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModalOpen(false);
+                        onOpenShiftEvent(editing.sourceShiftEventId!);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 text-[11px] font-bold"
+                    >
+                      <Users className="h-3.5 w-3.5" />
+                      <span>Schichten öffnen</span>
+                    </button>
+                  )}
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-semibold mb-1">Titel *</label>
                 <input type="text" required autoFocus value={title} onChange={(e) => setTitle(e.target.value)} className="w-full rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#262626] px-3 py-2 text-sm outline-none focus:border-[#1473e6]" />

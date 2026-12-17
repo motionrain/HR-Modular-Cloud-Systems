@@ -18,7 +18,7 @@ import {
 } from '@/lib/zip';
 import { CloudBackupItem, CloudBackupManifest } from '@/types';
 
-/** Alle 24 MongoDB-Collections der HR Modular Cloud */
+/** Alle 25 MongoDB-Collections der HR Modular Cloud */
 export const BACKUP_COLLECTION_NAMES = [
   'users',
   'nodes',
@@ -32,6 +32,7 @@ export const BACKUP_COLLECTION_NAMES = [
   'activity_logs',
   'system_settings',
   'shifts',
+  'shift_events',
   'shift_categories',
   'mail_messages',
   'mail_accounts',

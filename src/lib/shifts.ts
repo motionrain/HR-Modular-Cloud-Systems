@@ -257,3 +257,101 @@ export function snapMinutesToStep(
   const snapped = Math.round(minutes / step) * step;
   return Math.max(minVal, Math.min(maxVal, snapped));
 }
+
+/* ============================================================================
+   Eventplaner-Vorlagen (Bereiche inkl. Springer & Datums-Hilfsfunktionen)
+   ============================================================================ */
+
+export interface EventAreaPreset {
+  name: string;
+  colorHex: string;
+  description: string;
+}
+
+export const EVENT_AREA_PRESETS: EventAreaPreset[] = [
+  { name: 'Kasse', colorHex: '#16a34a', description: 'Eintritt, Markenverkauf und Kasse' },
+  { name: 'Pony führen', colorHex: '#9333ea', description: 'Ponyreiten und Betreuung der Pferde' },
+  { name: 'Aufstiegshilfe', colorHex: '#db2777', description: 'Hilfe beim Auf- und Absteigen der Kinder' },
+  { name: 'Service', colorHex: '#0284c7', description: 'Getränke, Ausgabe und Tische abräumen' },
+  { name: 'Grill / Kochen', colorHex: '#ea580c', description: 'Grillstand, Würstchen und warme Speisen' },
+  { name: 'Kaffee & Kuchen', colorHex: '#d97706', description: 'Kuchentheke und Kaffeeausgabe' },
+  { name: 'Springer', colorHex: '#0d9488', description: 'Flexibler Einsatz überall dort, wo gerade Hilfe fehlt' },
+  { name: 'Aufbau-Helfer', colorHex: '#4f46e5', description: 'Zelte, Bänke, Schilder und Stationen aufbauen' },
+  { name: 'Abbau-Helfer', colorHex: '#64748b', description: 'Abbau, Aufräumen und Platz sauber hinterlassen' },
+];
+
+export const EVENT_COLOR_PRESETS: Array<{ color: CalendarColor; hex: string; label: string }> = [
+  { color: 'emerald', hex: '#16a34a', label: 'Grün' },
+  { color: 'blue', hex: '#1473e6', label: 'Blau' },
+  { color: 'amber', hex: '#d97706', label: 'Orange' },
+  { color: 'rose', hex: '#e11d48', label: 'Rot' },
+  { color: 'violet', hex: '#7c3aed', label: 'Violett' },
+  { color: 'slate', hex: '#64748b', label: 'Grau' },
+];
+
+export function enumerateDatesBetween(startYmd: string, endYmd: string): string[] {
+  const start = parseYmd(startYmd);
+  const end = parseYmd(endYmd || startYmd);
+  if (end.getTime() < start.getTime()) return [formatDateYmd(start)];
+  const result: string[] = [];
+  const cursor = new Date(start);
+  for (let i = 0; i < 31; i++) {
+    result.push(formatDateYmd(cursor));
+    if (formatDateYmd(cursor) >= formatDateYmd(end)) break;
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return result;
+}
+
+export function formatYmdWeekdayDe(ymd: string): string {
+  const d = parseYmd(ymd);
+  const wd = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][d.getDay()] || '';
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  return `${wd}., ${dd}.${mm}.${yyyy}`;
+}
+
+export function formatEventDateRangeDe(startYmd: string, endYmd?: string | null): string {
+  if (!endYmd || endYmd === startYmd) {
+    return formatYmdWeekdayDe(startYmd);
+  }
+  return `${formatYmdWeekdayDe(startYmd)} – ${formatYmdWeekdayDe(endYmd)}`;
+}
+
+export function buildEventCalendarDates(params: {
+  startDate: string;
+  endDate: string;
+  startTime: string;
+  endTime: string;
+  allDay: boolean;
+}): { startIso: string; endIso: string } {
+  const sDate = params.startDate;
+  const eDate = params.endDate && params.endDate >= sDate ? params.endDate : sDate;
+  if (params.allDay) {
+    const start = new Date(`${sDate}T00:00:00`);
+    const end = new Date(`${eDate}T23:59:59`);
+    return { startIso: start.toISOString(), endIso: end.toISOString() };
+  }
+  const sTime = /^\d{2}:\d{2}$/.test(params.startTime) ? params.startTime : '09:00';
+  const eTime = /^\d{2}:\d{2}$/.test(params.endTime) ? params.endTime : '18:00';
+  const start = new Date(`${sDate}T${sTime}:00`);
+  let end = new Date(`${eDate}T${eTime}:00`);
+  if (end.getTime() <= start.getTime()) {
+    end = new Date(start.getTime() + 2 * 60 * 60 * 1000);
+  }
+  return { startIso: start.toISOString(), endIso: end.toISOString() };
+}
+
+export function doShiftTimesOverlap(
+  aStart: string,
+  aEnd: string,
+  bStart: string,
+  bEnd: string
+): boolean {
+  const aS = timeToMinutes(aStart);
+  const aE = aS + computeDurationMinutes(aStart, aEnd);
+  const bS = timeToMinutes(bStart);
+  const bE = bS + computeDurationMinutes(bStart, bEnd);
+  return aS < bE && bS < aE;
+}

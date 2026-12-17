@@ -10,31 +10,44 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url);
   const mineOnly = searchParams.get('mine') === '1';
+  const eventId = searchParams.get('eventId');
 
-  const { shifts, users } = await getCollections();
-  const filter = mineOnly ? { assigneeIds: user._id } : {};
-  const [list, allUsers] = await Promise.all([
+  const { shifts, shiftEvents, users } = await getCollections();
+  const filter: Record<string, unknown> = {};
+  if (mineOnly) filter.assigneeIds = user._id;
+  if (eventId) filter.eventId = eventId;
+
+  const [list, allUsers, targetEvent] = await Promise.all([
     shifts.find(filter).sort({ date: 1, startTime: 1 }).toArray(),
     users.find({}).toArray(),
+    eventId ? shiftEvents.findOne({ _id: eventId }) : Promise.resolve(null),
   ]);
 
   const userMap = new Map(allUsers.map((u) => [u._id, u.profile.displayName || u.username]));
 
   const events: CalendarEventRecord[] = list.map((s) => {
     const start = new Date(`${s.date}T${s.startTime}:00`);
-    const end = new Date(start.getTime() + (s.durationMinutes || 480) * 60_000);
+    const end = new Date(start.getTime() + (s.durationMinutes || 120) * 60_000);
     const names = (s.assigneeIds || []).map((id) => userMap.get(id)).filter(Boolean).join(', ');
-    const descParts = [s.description, names ? `Eingeteilt: ${names}` : ''].filter(Boolean);
+    const prefix = s.eventTitle
+      ? `[${s.eventTitle}${s.areaName ? ` • ${s.areaName}` : ''}]`
+      : '[Schicht]';
+    const descParts = [
+      s.eventTitle ? `Event: ${s.eventTitle}` : '',
+      s.areaName ? `Bereich: ${s.areaName}` : '',
+      s.description,
+      names ? `Helfer: ${names}` : 'Noch keine Helfer eingetragen',
+    ].filter(Boolean);
     return {
       _id: s._id,
-      title: `[Schicht] ${s.title}`,
+      title: `${prefix} ${s.title}`,
       description: descParts.join('\n'),
       location: s.location,
       startDate: start.toISOString(),
       endDate: end.toISOString(),
       allDay: false,
       color: s.color,
-      category: s.shiftType,
+      category: s.areaName || s.shiftType,
       createdBy: s.createdBy,
       createdByName: s.createdByName,
       createdAt: s.createdAt,
@@ -42,15 +55,24 @@ export async function GET(req: NextRequest) {
     };
   });
 
-  const ics = buildIcsFile(
-    events,
-    mineOnly ? `Meine Schichten (${user.profile.displayName || user.username})` : 'HR Team-Schichtplan'
-  );
+  const calTitle = targetEvent
+    ? `Schichtplan: ${targetEvent.title}`
+    : mineOnly
+    ? `Meine Schichten (${user.profile.displayName || user.username})`
+    : 'HR Event- & Schichtplan';
+
+  const safeFile = targetEvent
+    ? encodeURIComponent(`Schichtplan_${targetEvent.title.replace(/[^a-zA-Z0-9äöüÄÖÜß _-]/g, '_')}.ics`)
+    : mineOnly
+    ? 'Meine-Schichten.ics'
+    : 'HR-Eventplan.ics';
+
+  const ics = buildIcsFile(events, calTitle);
 
   return new NextResponse(ics, {
     headers: {
       'Content-Type': 'text/calendar; charset=utf-8',
-      'Content-Disposition': `attachment; filename="${mineOnly ? 'Meine-Schichten.ics' : 'HR-Schichtplan.ics'}"`,
+      'Content-Disposition': `attachment; filename*=UTF-8''${safeFile}`,
       'Cache-Control': 'no-store',
     },
   });

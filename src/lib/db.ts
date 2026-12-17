@@ -14,6 +14,7 @@ import {
   ActivityLogRecord,
   GlobalFolderSettings,
   ShiftRecord,
+  ShiftEventRecord,
   ShiftCategoryRecord,
   MailMessageRecord,
   ExternalMailAccountRecord,
@@ -80,6 +81,7 @@ export async function getCollections() {
     activityLogs: db.collection<ActivityLogRecord>('activity_logs'),
     systemSettings: db.collection<GlobalFolderSettings>('system_settings'),
     shifts: db.collection<ShiftRecord>('shifts'),
+    shiftEvents: db.collection<ShiftEventRecord>('shift_events'),
     shiftCategories: db.collection<ShiftCategoryRecord>('shift_categories'),
     mailMessages: db.collection<MailMessageRecord>('mail_messages'),
     mailAccounts: db.collection<ExternalMailAccountRecord>('mail_accounts'),
@@ -106,6 +108,7 @@ async function initializeDatabase(db: Db) {
   const taskCards = db.collection<TaskCardRecord>('task_cards');
   const activityLogs = db.collection<ActivityLogRecord>('activity_logs');
   const shifts = db.collection<ShiftRecord>('shifts');
+  const shiftEvents = db.collection<ShiftEventRecord>('shift_events');
   const mailMessages = db.collection<MailMessageRecord>('mail_messages');
   const mailAccounts = db.collection<ExternalMailAccountRecord>('mail_accounts');
   const mailBlobs = db.collection<JmapBlobRecord>('mail_blobs');
@@ -133,6 +136,10 @@ async function initializeDatabase(db: Db) {
     shifts.createIndex({ date: 1, startTime: 1 }),
     shifts.createIndex({ seriesId: 1 }),
     shifts.createIndex({ assigneeIds: 1 }),
+    shifts.createIndex({ eventId: 1, areaId: 1, date: 1, startTime: 1 }),
+    shiftEvents.createIndex({ startDate: 1 }),
+    shiftEvents.createIndex({ calendarEventId: 1 }),
+    calendarEvents.createIndex({ sourceShiftEventId: 1 }),
     mailMessages.createIndex({ ownerId: 1, folder: 1, sentAt: -1 }),
     mailMessages.createIndex({ ownerId: 1, accountId: 1, externalUid: 1 }),
     mailAccounts.createIndex({ ownerId: 1 }),

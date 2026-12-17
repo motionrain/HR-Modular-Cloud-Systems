@@ -145,7 +145,7 @@ export async function GET() {
           childUserId: pid,
           childDisplayName: cName,
           isMyChild: myChildIds.has(pid),
-          title: `Schichtplan: ${s.title}`,
+          title: s.eventTitle ? `Event: ${s.eventTitle} • ${s.areaName || s.title}` : `Schichtplan: ${s.title}`,
           subtitle: `${formatYmdShortDe(s.date)} • ${s.startTime}–${s.endTime} Uhr${s.location ? ` • ${s.location}` : ''}`,
           date: s.date,
           createdAt: s.updatedAt || s.createdAt,

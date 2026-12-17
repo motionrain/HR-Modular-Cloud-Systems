@@ -55,7 +55,7 @@ export function DashboardView({ user, summary, onNavigate, onRefresh }: Dashboar
     {
       id: 'shifts',
       title: 'Eventplaner & Statistik',
-      desc: 'Ponyfest, Turniere & Vereins-Events planen (1–6 Wochen), Selbst-Beitritt für Helfer & Team-Analyse.',
+      desc: 'Events (z. B. Ponyfest) mit eigenen Bereichen (Kasse, Pony führen, Springer...), Schichten, Kalender-Sync & Druckliste.',
       icon: IconShifts,
     },
     {

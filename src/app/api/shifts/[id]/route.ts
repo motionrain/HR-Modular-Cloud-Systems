@@ -12,6 +12,11 @@ export const dynamic = 'force-dynamic';
 
 const patchShiftSchema = z.object({
   action: z.enum(['update', 'join', 'leave']).optional().default('update'),
+  eventId: z.string().nullable().optional(),
+  eventTitle: z.string().max(140).nullable().optional(),
+  areaId: z.string().nullable().optional(),
+  areaName: z.string().max(80).nullable().optional(),
+  maxHelpers: z.number().int().min(0).max(100).optional(),
   title: z.string().min(1).max(140).optional(),
   shiftType: z.enum(['frueh', 'spaet', 'nacht', 'ganztag', 'event', 'bereitschaft', 'custom']).optional(),
   categoryId: z.string().nullable().optional(),
@@ -70,6 +75,16 @@ export async function PATCH(
         );
       }
 
+      const alreadyJoined = (existing.assigneeIds || []).includes(user._id);
+      const maxH = typeof existing.maxHelpers === 'number' ? existing.maxHelpers : 0;
+      if (!alreadyJoined && maxH > 0 && (existing.assigneeIds || []).length >= maxH) {
+        return NextResponse.json(
+          { error: `Diese Schicht ist bereits voll besetzt (${maxH}/${maxH} Plaetze).` },
+          { status: 409 }
+        );
+      }
+
+      // Bewusst KEINE Zeitueberschneidungs-Sperre: Helfer duerfen z. B. zusaetzlich als Springer eingetragen sein.
       const isChild = (Boolean(user.isChild) || (user.parentUserIds || []).length > 0) && !(await canUserManageShiftsEffective(user));
       const nextAssignees = Array.from(new Set([...(existing.assigneeIds || []), user._id]));
       const nextPending = isChild
@@ -96,10 +111,13 @@ export async function PATCH(
       });
 
       if (isChild) {
+        const ctxLabel = existing.eventTitle
+          ? `${existing.eventTitle} (${existing.areaName || existing.title})`
+          : existing.title;
         await notifyParentsDirectChat({
           child: user,
           text:
-            `👻 Eltern-Bestaetigung im Schichtplan erforderlich: **${user.profile.displayName || user.username}** moechte am ${formatYmdShortDe(existing.date)} (${existing.startTime}–${existing.endTime} Uhr) der Schicht **„${existing.title}“** beitreten. Bitte oben in der Cloud bestaetigen, aendern, uebernehmen oder loeschen.`,
+            `👻 Eltern-Bestaetigung im Eventplaner erforderlich: **${user.profile.displayName || user.username}** moechte am ${formatYmdShortDe(existing.date)} (${existing.startTime}–${existing.endTime} Uhr) die Schicht **„${ctxLabel}“** uebernehmen. Bitte oben in der Cloud bestaetigen, aendern, uebernehmen oder loeschen.`,
         });
       }
 
@@ -152,6 +170,26 @@ export async function PATCH(
     };
 
     if (d.title !== undefined) updates.title = d.title.trim();
+    if (d.maxHelpers !== undefined) updates.maxHelpers = d.maxHelpers;
+    if (d.eventId !== undefined) updates.eventId = d.eventId;
+    if (d.eventTitle !== undefined) updates.eventTitle = d.eventTitle;
+    if (d.areaId !== undefined) {
+      updates.areaId = d.areaId;
+      const targetEvId = d.eventId !== undefined ? d.eventId : existing.eventId;
+      if (targetEvId && d.areaId) {
+        const { shiftEvents } = await getCollections();
+        const ev = await shiftEvents.findOne({ _id: targetEvId });
+        const matchedArea = (ev?.areas || []).find((a) => a.id === d.areaId);
+        if (matchedArea) {
+          updates.areaName = matchedArea.name;
+          updates.categoryName = matchedArea.name;
+          updates.colorHex = matchedArea.colorHex;
+        }
+      }
+    }
+    if (d.areaName !== undefined && updates.areaName === undefined) {
+      updates.areaName = d.areaName;
+    }
     if (d.shiftType !== undefined) updates.shiftType = d.shiftType;
     if (d.description !== undefined) updates.description = d.description.trim();
     if (d.location !== undefined) updates.location = d.location.trim();

@@ -119,6 +119,7 @@ export function CloudShell({
   onLogout,
 }: CloudShellProps) {
   const [activeModule, setActiveModule] = useState<ModuleId>('pony');
+  const [pendingShiftEventId, setPendingShiftEventId] = useState<string | null>(null);
   const [homeTab, setHomeTab] = useState<'pony' | 'dashboard'>('pony');
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -817,8 +818,22 @@ export function CloudShell({
                 onOpenChat={() => navigateTo('chat')}
               />
             )}
-            {activeModule === 'calendar' && <CalendarModule user={user} />}
-            {activeModule === 'shifts' && <ShiftsModule user={user} />}
+            {activeModule === 'calendar' && (
+              <CalendarModule
+                user={user}
+                onOpenShiftEvent={(shiftEventId) => {
+                  setPendingShiftEventId(shiftEventId);
+                  navigateTo('shifts');
+                }}
+              />
+            )}
+            {activeModule === 'shifts' && (
+              <ShiftsModule
+                user={user}
+                initialEventId={pendingShiftEventId}
+                onClearInitialEventId={() => setPendingShiftEventId(null)}
+              />
+            )}
             {activeModule === 'finance' && hasFinanceAccess && <FinanceModule user={user} />}
             {activeModule === 'mail' && <MailModule user={user} />}
             {activeModule === 'tasks' && <TasksModule user={user} />}

@@ -187,6 +187,8 @@ export interface CalendarEventRecord {
   allDay: boolean;
   color: CalendarColor;
   category: string;
+  /** Verknuepfung zum Eventplaner (automatisch synchronisiertes Event) */
+  sourceShiftEventId?: string | null;
   createdBy: string;
   createdByName: string;
   createdAt: string;
@@ -300,6 +302,9 @@ export type ActivityAction =
   | 'shift_created'
   | 'shift_updated'
   | 'shift_deleted'
+  | 'shift_event_created'
+  | 'shift_event_updated'
+  | 'shift_event_deleted'
   | 'finance_created'
   | 'finance_updated'
   | 'finance_deleted'
@@ -368,9 +373,49 @@ export interface ShiftCategoryRecord {
   updatedAt: string;
 }
 
+export type ShiftEventStatus = 'open' | 'completed';
+
+export interface ShiftEventArea {
+  id: string;
+  name: string;
+  colorHex: string;
+  description?: string;
+  order: number;
+}
+
+export interface ShiftEventRecord {
+  _id: string;
+  title: string;
+  description: string;
+  location: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string;   // YYYY-MM-DD
+  startTime: string; // HH:mm
+  endTime: string;   // HH:mm
+  allDay: boolean;
+  color: CalendarColor;
+  colorHex: string;
+  status: ShiftEventStatus;
+  areas: ShiftEventArea[];
+  syncToCalendar: boolean;
+  calendarEventId?: string | null;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ShiftRecord {
   _id: string;
   seriesId?: string | null;
+  /** Zuordnung zu einem Event im Eventplaner */
+  eventId?: string | null;
+  eventTitle?: string | null;
+  /** Bereich / Station innerhalb des Events (z. B. Kasse, Pony fuehren, Springer) */
+  areaId?: string | null;
+  areaName?: string | null;
+  /** Benoetigte Helferzahl (0 = unbegrenzt / offen) */
+  maxHelpers?: number;
   title: string;
   shiftType: ShiftType;
   categoryId?: string | null;
