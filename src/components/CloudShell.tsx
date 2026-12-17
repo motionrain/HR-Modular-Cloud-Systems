@@ -861,7 +861,7 @@ export function CloudShell({
             {activeModule === 'admin' && hasAdminPanel && (
               <AdminModule currentUser={user} onRefresh={onRefresh} />
             )}
-            {activeModule === 'manual' && <ManualModule user={user} />}
+            {activeModule === 'manual' && <ManualModule user={user} onNavigate={navigateTo} />}
           </div>
         </main>
       </div>
