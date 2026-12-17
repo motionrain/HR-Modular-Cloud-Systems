@@ -375,11 +375,27 @@ export interface ShiftCategoryRecord {
 
 export type ShiftEventStatus = 'open' | 'completed';
 
+export interface ShiftRoleSlotTemplate {
+  label: string;
+  /** Benoetigte Helfer pro Posten (Standard: 1; 0 = unbegrenzt) */
+  maxHelpers: number;
+}
+
+export interface ShiftRoleSlot {
+  id: string;
+  label: string;
+  /** Benoetigte Helfer fuer diesen Posten (Standard: 1; 0 = unbegrenzt) */
+  maxHelpers: number;
+  assigneeIds: string[];
+}
+
 export interface ShiftEventArea {
   id: string;
   name: string;
   colorHex: string;
   description?: string;
+  /** Optionale Standard-Posten / Unter-Einteilungen fuer diesen Bereich (z. B. Pferdenamen oder Pommes, Grill...) */
+  defaultSlots?: ShiftRoleSlotTemplate[];
   order: number;
 }
 
@@ -416,6 +432,8 @@ export interface ShiftRecord {
   areaName?: string | null;
   /** Benoetigte Helferzahl (0 = unbegrenzt / offen) */
   maxHelpers?: number;
+  /** Optionale Unter-Einteilung / Posten innerhalb dieser Schicht (z. B. einzelnes Pony oder Pommes/Grill) */
+  roleSlots?: ShiftRoleSlot[];
   title: string;
   shiftType: ShiftType;
   categoryId?: string | null;

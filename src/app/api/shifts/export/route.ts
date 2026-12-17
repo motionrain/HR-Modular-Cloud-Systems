@@ -28,16 +28,37 @@ export async function GET(req: NextRequest) {
   const events: CalendarEventRecord[] = list.map((s) => {
     const start = new Date(`${s.date}T${s.startTime}:00`);
     const end = new Date(start.getTime() + (s.durationMinutes || 120) * 60_000);
+    const slots = Array.isArray(s.roleSlots) ? s.roleSlots : [];
+    const mySlots = slots
+      .filter((sl) => (sl.assigneeIds || []).includes(user._id))
+      .map((sl) => sl.label);
+
     const names = (s.assigneeIds || []).map((id) => userMap.get(id)).filter(Boolean).join(', ');
+    const slotBreakdown =
+      slots.length > 0
+        ? slots
+            .map((sl) => {
+              const sNames = (sl.assigneeIds || [])
+                .map((id) => userMap.get(id))
+                .filter(Boolean)
+                .join(', ');
+              return `- ${sl.label}: ${sNames || 'Noch offen'}`;
+            })
+            .join('\n')
+        : '';
+
     const prefix = s.eventTitle
-      ? `[${s.eventTitle}${s.areaName ? ` • ${s.areaName}` : ''}]`
+      ? `[${s.eventTitle}${s.areaName ? ` • ${s.areaName}` : ''}${mineOnly && mySlots.length > 0 ? ` • ${mySlots.join(', ')}` : ''}]`
       : '[Schicht]';
+
     const descParts = [
       s.eventTitle ? `Event: ${s.eventTitle}` : '',
       s.areaName ? `Bereich: ${s.areaName}` : '',
+      mineOnly && mySlots.length > 0 ? `Mein Posten: ${mySlots.join(', ')}` : '',
       s.description,
-      names ? `Helfer: ${names}` : 'Noch keine Helfer eingetragen',
+      slotBreakdown ? `Einteilung:\n${slotBreakdown}` : names ? `Helfer: ${names}` : 'Noch keine Helfer eingetragen',
     ].filter(Boolean);
+
     return {
       _id: s._id,
       title: `${prefix} ${s.title}`,

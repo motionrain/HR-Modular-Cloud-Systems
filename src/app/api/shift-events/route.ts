@@ -6,6 +6,7 @@ import { getCollections } from '@/lib/db';
 import { getRoleRank } from '@/lib/roles';
 import { canUserManageShiftsEffective, getRoleManagerSettings } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
+import { isFooterHorse } from '@/lib/pony';
 import {
   addDaysToYmd,
   buildEventCalendarDates,
@@ -15,15 +16,28 @@ import {
   normalizeHexColor,
   parseYmd,
 } from '@/lib/shifts';
-import { CalendarEventRecord, ShiftEventArea, ShiftEventRecord, ShiftRecord } from '@/types';
+import {
+  CalendarEventRecord,
+  ShiftEventArea,
+  ShiftEventRecord,
+  ShiftRecord,
+  ShiftRoleSlot,
+  ShiftRoleSlotTemplate,
+} from '@/types';
 
 export const dynamic = 'force-dynamic';
+
+const slotTemplateSchema = z.object({
+  label: z.string().min(1).max(60),
+  maxHelpers: z.number().int().min(0).max(50).optional().default(1),
+});
 
 const areaInputSchema = z.object({
   id: z.string().min(1).max(80).optional(),
   name: z.string().min(1, 'Bereichsname erforderlich').max(80),
   colorHex: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().default('#1473e6'),
   description: z.string().max(240).optional().default(''),
+  defaultSlots: z.array(slotTemplateSchema).max(40).optional().default([]),
   order: z.number().int().min(0).max(500).optional(),
 });
 
@@ -44,21 +58,34 @@ const createEventSchema = z.object({
   duplicateFromEventId: z.string().nullable().optional(),
 });
 
+function normalizeDefaultSlots(raw?: Array<{ label: string; maxHelpers?: number }>): ShiftRoleSlotTemplate[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ShiftRoleSlotTemplate[] = [];
+  for (const item of raw) {
+    const label = String(item.label || '').trim().slice(0, 60);
+    if (!label) continue;
+    const mh = typeof item.maxHelpers === 'number' && item.maxHelpers >= 0 ? Math.min(50, Math.round(item.maxHelpers)) : 1;
+    out.push({ label, maxHelpers: mh });
+  }
+  return out;
+}
+
 export async function GET() {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
 
-    const { shiftEvents, shifts, users, userAbsences } = await getCollections();
+    const { shiftEvents, shifts, users, userAbsences, ponyHorses } = await getCollections();
     const roleSettings = await getRoleManagerSettings();
     const canManage = await canUserManageShiftsEffective(user, roleSettings);
     const todayStr = formatDateYmd(new Date());
 
-    const [eventsList, shiftsList, activeUsers, activeUserAbsences] = await Promise.all([
+    const [eventsList, shiftsList, activeUsers, activeUserAbsences, rawHorses] = await Promise.all([
       shiftEvents.find({}).sort({ startDate: 1, createdAt: -1 }).limit(500).toArray(),
       shifts.find({}).sort({ date: 1, startTime: 1 }).limit(6000).toArray(),
       users.find({ active: true }).toArray(),
       userAbsences.find({ endDate: { $gte: todayStr } }).sort({ startDate: 1 }).toArray(),
+      ponyHorses.find({ active: true }).sort({ order: 1, createdAt: 1 }).toArray(),
     ]);
 
     activeUsers.sort((a, b) => {
@@ -72,11 +99,20 @@ export async function GET() {
       areas: [...(ev.areas || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
     }));
 
+    const horses = rawHorses
+      .filter((h) => !isFooterHorse(h))
+      .map((h) => ({
+        _id: h._id,
+        name: h.name,
+        colorHex: h.colorHex || '#9333ea',
+      }));
+
     return NextResponse.json(
       {
         events: normalizedEvents,
         shifts: shiftsList,
         userAbsences: activeUserAbsences,
+        horses,
         canManage,
         roleSettings,
         members: activeUsers.map((u) => ({
@@ -131,10 +167,11 @@ export async function POST(req: NextRequest) {
       name: a.name.trim(),
       colorHex: normalizeHexColor(a.colorHex, d.color),
       description: (a.description || '').trim(),
+      defaultSlots: normalizeDefaultSlots(a.defaultSlots),
       order: typeof a.order === 'number' ? a.order : idx,
     }));
 
-    // Optional: Duplizieren eines bestehenden Events inkl. Bereichen & Schicht-Struktur (ohne Helfer)
+    // Optional: Duplizieren eines bestehenden Events inkl. Bereichen, Posten & Schicht-Struktur (ohne Helfer)
     let sourceEvent: ShiftEventRecord | null = null;
     const oldAreaToNewArea = new Map<string, ShiftEventArea>();
     if (d.duplicateFromEventId) {
@@ -146,6 +183,7 @@ export async function POST(req: NextRequest) {
             name: a.name,
             colorHex: a.colorHex,
             description: a.description || '',
+            defaultSlots: normalizeDefaultSlots(a.defaultSlots),
             order: idx,
           };
           oldAreaToNewArea.set(a.id, cloned);
@@ -223,7 +261,7 @@ export async function POST(req: NextRequest) {
 
     await shiftEvents.insertOne(record);
 
-    // Falls dupliziert: bestehende Schicht-Struktur (ohne Helfernamen) zeitlich verschoben kopieren
+    // Falls dupliziert: bestehende Schicht-Struktur inkl. optionaler Posten (ohne Helfernamen) kopieren
     let createdShiftsCount = 0;
     if (sourceEvent) {
       const oldShifts = await shifts.find({ eventId: sourceEvent._id }).toArray();
@@ -235,6 +273,12 @@ export async function POST(req: NextRequest) {
         for (const os of oldShifts) {
           const targetArea = os.areaId ? oldAreaToNewArea.get(os.areaId) : undefined;
           const nextDate = addDaysToYmd(os.date, dayDelta);
+          const clonedSlots: ShiftRoleSlot[] = (os.roleSlots || []).map((sl) => ({
+            id: crypto.randomUUID(),
+            label: sl.label,
+            maxHelpers: typeof sl.maxHelpers === 'number' ? sl.maxHelpers : 1,
+            assigneeIds: [],
+          }));
           clonedShifts.push({
             _id: crypto.randomUUID(),
             seriesId: null,
@@ -243,6 +287,7 @@ export async function POST(req: NextRequest) {
             areaId: targetArea ? targetArea.id : (normalizedAreas[0]?.id || null),
             areaName: targetArea ? targetArea.name : (os.areaName || normalizedAreas[0]?.name || 'Allgemein'),
             maxHelpers: typeof os.maxHelpers === 'number' ? os.maxHelpers : 2,
+            roleSlots: clonedSlots.length > 0 ? clonedSlots : undefined,
             title: os.title,
             shiftType: 'event',
             categoryId: null,

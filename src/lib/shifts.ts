@@ -1,4 +1,4 @@
-import { CalendarColor, ShiftCategoryRecord, ShiftRecurrence, ShiftType } from '@/types';
+import { CalendarColor, ShiftCategoryRecord, ShiftRecord, ShiftRecurrence, ShiftRoleSlotTemplate, ShiftType } from '@/types';
 
 export const SHIFT_TYPE_META: Record<
   ShiftType,
@@ -354,4 +354,107 @@ export function doShiftTimesOverlap(
   const bS = timeToMinutes(bStart);
   const bE = bS + computeDurationMinutes(bStart, bEnd);
   return aS < bE && bS < aE;
+}
+
+/* ============================================================================
+   Optionale Schicht-Posten / Unter-Einteilungen (z. B. Pferd, Pommes, Grill)
+   ============================================================================ */
+
+export interface SlotTemplateGroup {
+  id: string;
+  label: string;
+  slots: ShiftRoleSlotTemplate[];
+}
+
+export const SLOT_TEMPLATE_GROUPS: SlotTemplateGroup[] = [
+  {
+    id: 'kueche_grill',
+    label: 'Küche / Grill',
+    slots: [
+      { label: 'Pommes', maxHelpers: 1 },
+      { label: 'Grill / Würstchen', maxHelpers: 1 },
+      { label: 'Ausgabe', maxHelpers: 1 },
+      { label: 'Spülen / Nachschub', maxHelpers: 1 },
+    ],
+  },
+  {
+    id: 'kaffee_kuchen',
+    label: 'Kaffee & Kuchen',
+    slots: [
+      { label: 'Kaffeemaschine', maxHelpers: 1 },
+      { label: 'Kuchenausgabe', maxHelpers: 1 },
+      { label: 'Kasse Theke', maxHelpers: 1 },
+    ],
+  },
+  {
+    id: 'service_getraenke',
+    label: 'Service / Getränke',
+    slots: [
+      { label: 'Getränkeausgabe', maxHelpers: 1 },
+      { label: 'Tische abräumen', maxHelpers: 1 },
+      { label: 'Nachschub holen', maxHelpers: 1 },
+    ],
+  },
+];
+
+export function getShiftSlotStats(shift: Pick<ShiftRecord, 'assigneeIds' | 'maxHelpers' | 'roleSlots'>): {
+  hasSlots: boolean;
+  slotCount: number;
+  filled: number;
+  capacity: number;
+  openSpots: number;
+  hasUnlimited: boolean;
+  isFull: boolean;
+} {
+  const slots = Array.isArray(shift.roleSlots) ? shift.roleSlots : [];
+  if (slots.length > 0) {
+    let filled = 0;
+    let capacity = 0;
+    let openSpots = 0;
+    let hasUnlimited = false;
+    for (const sl of slots) {
+      const f = (sl.assigneeIds || []).length;
+      const m = typeof sl.maxHelpers === 'number' ? sl.maxHelpers : 1;
+      filled += f;
+      if (m > 0) {
+        capacity += m;
+        openSpots += Math.max(0, m - f);
+      } else {
+        hasUnlimited = true;
+      }
+    }
+    return {
+      hasSlots: true,
+      slotCount: slots.length,
+      filled,
+      capacity,
+      openSpots,
+      hasUnlimited,
+      isFull: !hasUnlimited && openSpots === 0,
+    };
+  }
+
+  const filled = (shift.assigneeIds || []).length;
+  const maxH = typeof shift.maxHelpers === 'number' ? shift.maxHelpers : 0;
+  const hasUnlimited = maxH <= 0;
+  const openSpots = hasUnlimited ? 0 : Math.max(0, maxH - filled);
+  return {
+    hasSlots: false,
+    slotCount: 0,
+    filled,
+    capacity: hasUnlimited ? 0 : maxH,
+    openSpots,
+    hasUnlimited,
+    isFull: !hasUnlimited && filled >= maxH,
+  };
+}
+
+export function getUserSlotLabels(
+  shift: Pick<ShiftRecord, 'roleSlots'>,
+  userId: string
+): string[] {
+  const slots = Array.isArray(shift.roleSlots) ? shift.roleSlots : [];
+  return slots
+    .filter((sl) => (sl.assigneeIds || []).includes(userId))
+    .map((sl) => sl.label);
 }

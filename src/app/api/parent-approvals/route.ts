@@ -137,6 +137,10 @@ export async function GET() {
         if (!childMap.has(pid)) continue;
         const cUser = childMap.get(pid)!;
         const cName = cUser.profile.displayName || cUser.username;
+        const childSlotLabels = (s.roleSlots || [])
+          .filter((sl) => (sl.assigneeIds || []).includes(pid))
+          .map((sl) => sl.label);
+        const slotPart = childSlotLabels.length > 0 ? ` (${childSlotLabels.join(', ')})` : '';
         items.push({
           id: `shift_${s._id}_${pid}`,
           kind: 'shift',
@@ -145,7 +149,9 @@ export async function GET() {
           childUserId: pid,
           childDisplayName: cName,
           isMyChild: myChildIds.has(pid),
-          title: s.eventTitle ? `Event: ${s.eventTitle} • ${s.areaName || s.title}` : `Schichtplan: ${s.title}`,
+          title: s.eventTitle
+            ? `Event: ${s.eventTitle} • ${s.areaName || s.title}${slotPart}`
+            : `Schichtplan: ${s.title}${slotPart}`,
           subtitle: `${formatYmdShortDe(s.date)} • ${s.startTime}–${s.endTime} Uhr${s.location ? ` • ${s.location}` : ''}`,
           date: s.date,
           createdAt: s.updatedAt || s.createdAt,
@@ -396,17 +402,39 @@ export async function POST(req: NextRequest) {
     }
 
     if (d.action === 'takeover') {
-      await shifts.updateOne(
-        { _id: shift._id },
-        {
-          $pull: { assigneeIds: childUser._id, pendingAssigneeIds: childUser._id },
-          $set: { updatedAt: now },
-        }
-      );
-      await shifts.updateOne(
-        { _id: shift._id },
-        { $addToSet: { assigneeIds: user._id } }
-      );
+      if (Array.isArray(shift.roleSlots) && shift.roleSlots.length > 0) {
+        const updatedSlots = shift.roleSlots.map((sl) => {
+          const hadChild = (sl.assigneeIds || []).includes(childUser._id);
+          const cleaned = (sl.assigneeIds || []).filter((uid) => uid !== childUser._id);
+          return hadChild
+            ? { ...sl, assigneeIds: Array.from(new Set([...cleaned, user._id])) }
+            : sl;
+        });
+        const nextAssignees = Array.from(new Set(updatedSlots.flatMap((sl) => sl.assigneeIds || [])));
+        await shifts.updateOne(
+          { _id: shift._id },
+          {
+            $set: {
+              roleSlots: updatedSlots,
+              assigneeIds: nextAssignees,
+              pendingAssigneeIds: (shift.pendingAssigneeIds || []).filter((uid) => uid !== childUser._id),
+              updatedAt: now,
+            },
+          }
+        );
+      } else {
+        await shifts.updateOne(
+          { _id: shift._id },
+          {
+            $pull: { assigneeIds: childUser._id, pendingAssigneeIds: childUser._id },
+            $set: { updatedAt: now },
+          }
+        );
+        await shifts.updateOne(
+          { _id: shift._id },
+          { $addToSet: { assigneeIds: user._id } }
+        );
+      }
       await recordActivity({
         action: 'parent_approved',
         actor: user,
@@ -425,13 +453,31 @@ export async function POST(req: NextRequest) {
       if (!targetShift) {
         return NextResponse.json({ error: 'Ziel-Schicht nicht gefunden.' }, { status: 404 });
       }
-      await shifts.updateOne(
-        { _id: shift._id },
-        {
-          $pull: { assigneeIds: childUser._id, pendingAssigneeIds: childUser._id },
-          $set: { updatedAt: now },
-        }
-      );
+      if (Array.isArray(shift.roleSlots) && shift.roleSlots.length > 0) {
+        const cleanedSlots = shift.roleSlots.map((sl) => ({
+          ...sl,
+          assigneeIds: (sl.assigneeIds || []).filter((uid) => uid !== childUser._id),
+        }));
+        await shifts.updateOne(
+          { _id: shift._id },
+          {
+            $set: {
+              roleSlots: cleanedSlots,
+              assigneeIds: Array.from(new Set(cleanedSlots.flatMap((sl) => sl.assigneeIds || []))),
+              pendingAssigneeIds: (shift.pendingAssigneeIds || []).filter((uid) => uid !== childUser._id),
+              updatedAt: now,
+            },
+          }
+        );
+      } else {
+        await shifts.updateOne(
+          { _id: shift._id },
+          {
+            $pull: { assigneeIds: childUser._id, pendingAssigneeIds: childUser._id },
+            $set: { updatedAt: now },
+          }
+        );
+      }
       await shifts.updateOne(
         { _id: targetShift._id },
         {
@@ -451,13 +497,31 @@ export async function POST(req: NextRequest) {
     }
 
     if (d.action === 'delete') {
-      await shifts.updateOne(
-        { _id: shift._id },
-        {
-          $pull: { assigneeIds: childUser._id, pendingAssigneeIds: childUser._id },
-          $set: { updatedAt: now },
-        }
-      );
+      if (Array.isArray(shift.roleSlots) && shift.roleSlots.length > 0) {
+        const cleanedSlots = shift.roleSlots.map((sl) => ({
+          ...sl,
+          assigneeIds: (sl.assigneeIds || []).filter((uid) => uid !== childUser._id),
+        }));
+        await shifts.updateOne(
+          { _id: shift._id },
+          {
+            $set: {
+              roleSlots: cleanedSlots,
+              assigneeIds: Array.from(new Set(cleanedSlots.flatMap((sl) => sl.assigneeIds || []))),
+              pendingAssigneeIds: (shift.pendingAssigneeIds || []).filter((uid) => uid !== childUser._id),
+              updatedAt: now,
+            },
+          }
+        );
+      } else {
+        await shifts.updateOne(
+          { _id: shift._id },
+          {
+            $pull: { assigneeIds: childUser._id, pendingAssigneeIds: childUser._id },
+            $set: { updatedAt: now },
+          }
+        );
+      }
       await recordActivity({
         action: 'parent_rejected',
         actor: user,

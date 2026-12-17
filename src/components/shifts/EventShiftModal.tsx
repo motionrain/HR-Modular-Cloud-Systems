@@ -3,17 +3,20 @@
 import React, { useMemo, useState } from 'react';
 import {
   X, Zap, Clock, Users, Check, AlertCircle, Trash2, Search, Calendar as CalIcon,
+  ListChecks, Plus, ArrowUp, ArrowDown,
 } from 'lucide-react';
-import { ShiftEventRecord, ShiftRecord, UserAbsenceRecord } from '@/types';
+import { ShiftEventRecord, ShiftRecord, ShiftRoleSlot, UserAbsenceRecord } from '@/types';
 import {
   computeDurationMinutes,
   enumerateDatesBetween,
   formatMinutesAsHours,
   formatYmdWeekdayDe,
   minutesToTime,
+  SLOT_TEMPLATE_GROUPS,
   timeToMinutes,
 } from '@/lib/shifts';
 import { findAbsenceForUserOnDate, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
+import { EventHorseOption } from '@/components/shifts/EventEditorModal';
 
 export interface EventMemberItem {
   _id: string;
@@ -26,12 +29,24 @@ export interface EventMemberItem {
   isChild?: boolean;
 }
 
+interface DraftRoleSlot {
+  id: string;
+  label: string;
+  maxHelpers: number;
+  assigneeIds: string[];
+}
+
+function makeTempSlotId(): string {
+  return `slot_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
 export function EventShiftModal({
   event,
   initialMode = 'single',
   initialAreaId,
   editingShift,
   members,
+  horses = [],
   userAbsences,
   onSaved,
   onClose,
@@ -41,6 +56,7 @@ export function EventShiftModal({
   initialAreaId?: string | null;
   editingShift?: ShiftRecord | null;
   members: EventMemberItem[];
+  horses?: EventHorseOption[];
   userAbsences: UserAbsenceRecord[];
   onSaved: () => Promise<void>;
   onClose: () => void;
@@ -55,6 +71,7 @@ export function EventShiftModal({
 
   const defaultAreaId =
     editingShift?.areaId || initialAreaId || event.areas[0]?.id || '';
+  const initialAreaObj = event.areas.find((a) => a.id === defaultAreaId) || null;
 
   // Einzelne Schicht
   const [areaId, setAreaId] = useState<string>(defaultAreaId);
@@ -63,15 +80,42 @@ export function EventShiftModal({
   const [startTime, setStartTime] = useState<string>(
     editingShift?.startTime || event.startTime || '10:00'
   );
-  const [endTime, setEndTime] = useState<string>(
-    editingShift?.endTime || '12:00'
-  );
+  const [endTime, setEndTime] = useState<string>(editingShift?.endTime || '12:00');
   const [maxHelpers, setMaxHelpers] = useState<number>(
     typeof editingShift?.maxHelpers === 'number' ? editingShift.maxHelpers : 2
   );
   const [description, setDescription] = useState<string>(editingShift?.description || '');
   const [assigneeIds, setAssigneeIds] = useState<string[]>(editingShift?.assigneeIds || []);
   const [memberSearch, setMemberSearch] = useState('');
+
+  // Optionale Unter-Einteilung / Posten fuer Einzelne Schicht
+  const [useRoleSlots, setUseRoleSlots] = useState<boolean>(() => {
+    if (editingShift) {
+      return Boolean(editingShift.roleSlots && editingShift.roleSlots.length > 0);
+    }
+    return Boolean(initialAreaObj?.defaultSlots && initialAreaObj.defaultSlots.length > 0);
+  });
+  const [roleSlots, setRoleSlots] = useState<DraftRoleSlot[]>(() => {
+    if (editingShift && editingShift.roleSlots && editingShift.roleSlots.length > 0) {
+      return editingShift.roleSlots.map((sl) => ({
+        id: sl.id,
+        label: sl.label,
+        maxHelpers: typeof sl.maxHelpers === 'number' ? sl.maxHelpers : 1,
+        assigneeIds: [...(sl.assigneeIds || [])],
+      }));
+    }
+    if (!editingShift && initialAreaObj?.defaultSlots && initialAreaObj.defaultSlots.length > 0) {
+      return initialAreaObj.defaultSlots.map((ts) => ({
+        id: makeTempSlotId(),
+        label: ts.label,
+        maxHelpers: typeof ts.maxHelpers === 'number' ? ts.maxHelpers : 1,
+        assigneeIds: [],
+      }));
+    }
+    return [];
+  });
+  const [newSlotLabel, setNewSlotLabel] = useState('');
+  const [newSlotCap, setNewSlotCap] = useState(1);
 
   // Zeitblock-Generator
   const [genAreaIds, setGenAreaIds] = useState<string[]>(() =>
@@ -84,10 +128,30 @@ export function EventShiftModal({
   const [genMaxHelpers, setGenMaxHelpers] = useState<number>(2);
   const [genPrefix, setGenPrefix] = useState<string>('');
 
+  // Optionale Unter-Einteilung / Posten fuer Zeitblock-Generator
+  const [genUseRoleSlots, setGenUseRoleSlots] = useState<boolean>(() => {
+    if (initialAreaId && initialAreaObj?.defaultSlots && initialAreaObj.defaultSlots.length > 0) {
+      return true;
+    }
+    return false;
+  });
+  const [genRoleSlots, setGenRoleSlots] = useState<Array<{ label: string; maxHelpers: number }>>(() => {
+    if (initialAreaId && initialAreaObj?.defaultSlots && initialAreaObj.defaultSlots.length > 0) {
+      return initialAreaObj.defaultSlots.map((ts) => ({
+        label: ts.label,
+        maxHelpers: typeof ts.maxHelpers === 'number' ? ts.maxHelpers : 1,
+      }));
+    }
+    return [];
+  });
+  const [genNewSlotLabel, setGenNewSlotLabel] = useState('');
+  const [genNewSlotCap, setGenNewSlotCap] = useState(1);
+
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const selectedArea = event.areas.find((a) => a.id === areaId) || null;
+  const memberMap = useMemo(() => new Map(members.map((m) => [m._id, m])), [members]);
 
   const filteredMembers = useMemo(() => {
     const q = memberSearch.trim().toLowerCase();
@@ -114,6 +178,24 @@ export function EventShiftModal({
     return list;
   }, [genStart, genEnd, genDuration]);
 
+  const handleAreaSelectChange = (nextAreaId: string) => {
+    setAreaId(nextAreaId);
+    if (!isEditing) {
+      const nextArea = event.areas.find((a) => a.id === nextAreaId);
+      if (nextArea?.defaultSlots && nextArea.defaultSlots.length > 0 && roleSlots.length === 0) {
+        setUseRoleSlots(true);
+        setRoleSlots(
+          nextArea.defaultSlots.map((ts) => ({
+            id: makeTempSlotId(),
+            label: ts.label,
+            maxHelpers: typeof ts.maxHelpers === 'number' ? ts.maxHelpers : 1,
+            assigneeIds: [],
+          }))
+        );
+      }
+    }
+  };
+
   const toggleAssignee = (uid: string) => {
     setAssigneeIds((prev) =>
       prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]
@@ -126,12 +208,110 @@ export function EventShiftModal({
     );
   };
 
+  // Single-shift slot helpers
+  const addSingleSlot = (label: string, cap: number) => {
+    const clean = label.trim().slice(0, 60);
+    if (!clean) return;
+    setRoleSlots((prev) => {
+      if (prev.some((s) => s.label.toLowerCase() === clean.toLowerCase())) return prev;
+      return [...prev, { id: makeTempSlotId(), label: clean, maxHelpers: cap, assigneeIds: [] }];
+    });
+  };
+
+  const applySingleSlotTemplates = (items: Array<{ label: string; maxHelpers: number }>) => {
+    setRoleSlots((prev) => {
+      const next = [...prev];
+      for (const it of items) {
+        if (!next.some((s) => s.label.toLowerCase() === it.label.toLowerCase())) {
+          next.push({
+            id: makeTempSlotId(),
+            label: it.label,
+            maxHelpers: it.maxHelpers,
+            assigneeIds: [],
+          });
+        }
+      }
+      return next;
+    });
+  };
+
+  const moveSingleSlot = (idx: number, dir: -1 | 1) => {
+    const t = idx + dir;
+    if (t < 0 || t >= roleSlots.length) return;
+    setRoleSlots((prev) => {
+      const copy = [...prev];
+      const tmp = copy[idx];
+      copy[idx] = copy[t];
+      copy[t] = tmp;
+      return copy;
+    });
+  };
+
+  const assignMemberToSlot = (slotIdx: number, uid: string) => {
+    if (!uid) return;
+    setRoleSlots((prev) =>
+      prev.map((sl, i) =>
+        i === slotIdx
+          ? { ...sl, assigneeIds: Array.from(new Set([...sl.assigneeIds, uid])) }
+          : sl
+      )
+    );
+  };
+
+  const removeMemberFromSlot = (slotIdx: number, uid: string) => {
+    setRoleSlots((prev) =>
+      prev.map((sl, i) =>
+        i === slotIdx
+          ? { ...sl, assigneeIds: sl.assigneeIds.filter((id) => id !== uid) }
+          : sl
+      )
+    );
+  };
+
+  // Generator slot helpers
+  const addGenSlot = (label: string, cap: number) => {
+    const clean = label.trim().slice(0, 60);
+    if (!clean) return;
+    setGenRoleSlots((prev) => {
+      if (prev.some((s) => s.label.toLowerCase() === clean.toLowerCase())) return prev;
+      return [...prev, { label: clean, maxHelpers: cap }];
+    });
+  };
+
+  const applyGenSlotTemplates = (items: Array<{ label: string; maxHelpers: number }>) => {
+    setGenRoleSlots((prev) => {
+      const next = [...prev];
+      for (const it of items) {
+        if (!next.some((s) => s.label.toLowerCase() === it.label.toLowerCase())) {
+          next.push({ label: it.label, maxHelpers: it.maxHelpers });
+        }
+      }
+      return next;
+    });
+  };
+
   const handleSaveSingle = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!areaId && event.areas.length > 0) {
       setError('Bitte einen Bereich auswählen.');
       return;
     }
+    const cleanSlots: ShiftRoleSlot[] = useRoleSlots
+      ? roleSlots
+          .filter((sl) => sl.label.trim().length > 0)
+          .map((sl) => ({
+            id: sl.id,
+            label: sl.label.trim(),
+            maxHelpers: sl.maxHelpers,
+            assigneeIds: Array.from(new Set(sl.assigneeIds)),
+          }))
+      : [];
+
+    if (useRoleSlots && cleanSlots.length === 0) {
+      setError('Bitte mindestens einen Posten hinzufügen oder die Unter-Einteilung deaktivieren.');
+      return;
+    }
+
     setSaving(true);
     setError(null);
     try {
@@ -151,8 +331,9 @@ export function EventShiftModal({
             startTime,
             endTime,
             maxHelpers,
+            roleSlots: cleanSlots,
             description: description.trim(),
-            assigneeIds,
+            assigneeIds: cleanSlots.length > 0 ? undefined : assigneeIds,
           }),
         });
         const json = await res.json();
@@ -177,9 +358,10 @@ export function EventShiftModal({
             startTime,
             endTime,
             maxHelpers,
+            roleSlots: cleanSlots.length > 0 ? cleanSlots : undefined,
             description: description.trim(),
             location: event.location,
-            assigneeIds,
+            assigneeIds: cleanSlots.length > 0 ? [] : assigneeIds,
             recurrence: 'none',
           }),
         });
@@ -208,6 +390,17 @@ export function EventShiftModal({
       setError('Bitte einen gültigen Zeitraum wählen (Endzeit nach Startzeit).');
       return;
     }
+    const cleanGenSlots = genUseRoleSlots
+      ? genRoleSlots
+          .filter((sl) => sl.label.trim().length > 0)
+          .map((sl) => ({ label: sl.label.trim(), maxHelpers: sl.maxHelpers }))
+      : [];
+
+    if (genUseRoleSlots && cleanGenSlots.length === 0) {
+      setError('Bitte mindestens einen Posten hinzufügen oder die Unter-Einteilung deaktivieren.');
+      return;
+    }
+
     setSaving(true);
     setError(null);
     try {
@@ -223,6 +416,8 @@ export function EventShiftModal({
             endTime: genEnd,
             slotDurationMinutes: genDuration,
             maxHelpers: genMaxHelpers,
+            roleSlots: cleanGenSlots,
+            useAreaDefaultSlots: !genUseRoleSlots,
             titlePrefix: genPrefix.trim(),
           }),
         }
@@ -275,7 +470,7 @@ export function EventShiftModal({
               {isEditing ? 'Schicht bearbeiten' : `Schichten für „${event.title}“ anlegen`}
             </h3>
             <p className="text-[11px] text-[#555555] dark:text-[#A3A3A3]">
-              Einzelne Wunsch-Schicht anlegen oder Zeitblöcke automatisch erzeugen
+              Einzelne Schicht oder Zeitblöcke – mit optionaler Posten-Auswahl (z. B. Pony, Pommes, Grill)
             </p>
           </div>
           <button
@@ -335,10 +530,10 @@ export function EventShiftModal({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-bold mb-1">Bereich / Station *</label>
+                <label className="block text-xs font-bold mb-1">Bereich / Tätigkeit *</label>
                 <select
                   value={areaId}
-                  onChange={(e) => setAreaId(e.target.value)}
+                  onChange={(e) => handleAreaSelectChange(e.target.value)}
                   className="w-full rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#23262B] px-3 py-2 text-xs font-semibold"
                 >
                   {event.areas.map((a) => (
@@ -354,7 +549,7 @@ export function EventShiftModal({
                 </label>
                 <input
                   type="text"
-                  placeholder={selectedArea ? `z. B. ${selectedArea.name} – Frühschicht` : 'z. B. Frühschicht, Aufbau Zelt, Springer...'}
+                  placeholder={selectedArea ? `z. B. ${selectedArea.name} – Schicht 1` : 'z. B. Frühschicht, Aufbau Zelt...'}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   className="w-full rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#23262B] px-3 py-2 text-xs outline-none focus:border-[#1473e6]"
@@ -362,10 +557,10 @@ export function EventShiftModal({
               </div>
             </div>
 
-            {/* Datum + Schnellwahl Event-Tage */}
+            {/* Datum + Zeiten */}
             <div>
               <label className="block text-xs font-bold mb-1 flex items-center gap-1">
-                <CalIcon className="h-3.5 w-3.5" /> Datum *
+                <CalIcon className="h-3.5 w-3.5" /> Datum &amp; Uhrzeit *
               </label>
               {eventDates.length > 1 && (
                 <div className="flex flex-wrap gap-1.5 mb-2">
@@ -419,39 +614,298 @@ export function EventShiftModal({
               </div>
             </div>
 
-            {/* Benötigte Helfer */}
-            <div>
-              <label className="block text-xs font-bold mb-1.5 flex items-center gap-1">
-                <Users className="h-3.5 w-3.5" /> Benötigte Helfer für diese Schicht
-              </label>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {[1, 2, 3, 4, 6, 0].map((num) => (
-                  <button
-                    key={num}
-                    type="button"
-                    onClick={() => setMaxHelpers(num)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
-                      maxHelpers === num
-                        ? 'bg-[#1473e6] text-white border-[#1473e6]'
-                        : 'bg-white dark:bg-[#23262B] border-[#B8B8B8] dark:border-[#525660]'
-                    }`}
-                  >
-                    {num === 0 ? 'Unbegrenzt' : `${num} Helfer`}
-                  </button>
-                ))}
+            {/* OPTIONALE UNTER-EINTEILUNG / POSTEN */}
+            <div className="rounded-2xl bg-[#E3E3E3] dark:bg-[#25282D] border border-[#BDBDBD] dark:border-[#444850] p-3.5 space-y-3">
+              <label className="flex items-start gap-2.5 cursor-pointer select-none">
                 <input
-                  type="number"
-                  min={0}
-                  max={100}
-                  value={maxHelpers}
-                  onChange={(e) => setMaxHelpers(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
-                  className="w-20 rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#23262B] px-2.5 py-1.5 text-xs font-bold text-center"
+                  type="checkbox"
+                  checked={useRoleSlots}
+                  onChange={(e) => setUseRoleSlots(e.target.checked)}
+                  className="h-4 w-4 mt-0.5 accent-[#1473e6]"
                 />
-              </div>
-              <p className="text-[10px] text-[#606060] dark:text-[#A3A3A3] mt-1">
-                Tipp: „Unbegrenzt (0)“ eignet sich ideal für Aufbau-Helfer, Abbau-Helfer oder flexible Springer.
-              </p>
+                <div>
+                  <div className="text-xs font-extrabold flex items-center gap-1.5">
+                    <ListChecks className="h-4 w-4 text-indigo-500" />
+                    <span>Optionale Unter-Einteilung / Posten festlegen</span>
+                  </div>
+                  <p className="text-[11px] text-[#555] dark:text-[#A3A3A3]">
+                    Helfer wählen gezielt ihren Posten – z. B. welches Pony sie führen (Hummel, Lotti...) oder in der Küche (Pommes, Grill, Ausgabe).
+                  </p>
+                </div>
+              </label>
+
+              {useRoleSlots && (
+                <div className="space-y-3 pt-1 border-t border-[#CCCCCC] dark:border-[#3E424A]">
+                  {/* Schnell-Vorlagen */}
+                  <div className="flex flex-wrap gap-1.5">
+                    {horses.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          applySingleSlotTemplates(
+                            horses.map((h) => ({ label: h.name, maxHelpers: 1 }))
+                          )
+                        }
+                        className="rounded-lg bg-purple-600/15 hover:bg-purple-600/25 border border-purple-500/35 text-purple-800 dark:text-purple-200 px-2.5 py-1 text-[11px] font-bold"
+                      >
+                        + Alle Pferde aus Pony-Plan ({horses.length})
+                      </button>
+                    )}
+                    {SLOT_TEMPLATE_GROUPS.map((grp) => (
+                      <button
+                        key={grp.id}
+                        type="button"
+                        onClick={() => applySingleSlotTemplates(grp.slots)}
+                        className="rounded-lg bg-sky-600/10 hover:bg-sky-600/20 border border-sky-500/30 text-sky-800 dark:text-sky-200 px-2.5 py-1 text-[11px] font-bold"
+                      >
+                        + {grp.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Eigenen Posten hinzufügen */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      placeholder="Posten eingeben (z. B. Hummel, Pommes, Grill, Kasse 1)..."
+                      value={newSlotLabel}
+                      onChange={(e) => setNewSlotLabel(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          addSingleSlot(newSlotLabel, newSlotCap);
+                          setNewSlotLabel('');
+                        }
+                      }}
+                      className="flex-1 min-w-[170px] rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#1E2126] px-3 py-1.5 text-xs outline-none focus:border-[#1473e6]"
+                    />
+                    <select
+                      value={newSlotCap}
+                      onChange={(e) => setNewSlotCap(Number(e.target.value))}
+                      className="rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#1E2126] px-2.5 py-1.5 text-xs font-semibold"
+                    >
+                      <option value={1}>1 Helfer</option>
+                      <option value={2}>2 Helfer</option>
+                      <option value={3}>3 Helfer</option>
+                      <option value={4}>4 Helfer</option>
+                      <option value={0}>Unbegrenzt</option>
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!newSlotLabel.trim()}
+                      onClick={() => {
+                        addSingleSlot(newSlotLabel, newSlotCap);
+                        setNewSlotLabel('');
+                      }}
+                      className="inline-flex items-center gap-1 rounded-xl bg-[#1473e6] hover:bg-[#0d66d0] disabled:opacity-50 text-white px-3 py-1.5 text-xs font-bold"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Posten</span>
+                    </button>
+                  </div>
+
+                  {/* Liste der Posten inkl. direkter Helfer-Zuweisung */}
+                  {roleSlots.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-[#B0B0B0] dark:border-[#525660] p-3 text-center text-xs text-[#666] dark:text-[#AAA]">
+                      Noch keine Posten angelegt – nutze oben eine Vorlage (z. B. Pferde aus Pony-Plan) oder gib eigene Posten ein.
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {roleSlots.map((sl, idx) => (
+                        <div
+                          key={sl.id}
+                          className="rounded-xl bg-white dark:bg-[#1E2126] border border-[#C6C6C6] dark:border-[#444850] p-2.5 space-y-2"
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={sl.label}
+                              onChange={(e) =>
+                                setRoleSlots((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, label: e.target.value } : item
+                                  )
+                                )
+                              }
+                              className="flex-1 min-w-[130px] rounded-lg border border-transparent hover:border-[#C0C0C0] focus:border-[#1473e6] bg-transparent px-2 py-1 text-xs font-bold outline-none"
+                            />
+                            <select
+                              value={sl.maxHelpers}
+                              onChange={(e) =>
+                                setRoleSlots((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx
+                                      ? { ...item, maxHelpers: Number(e.target.value) }
+                                      : item
+                                  )
+                                )
+                              }
+                              className="rounded-lg border border-[#C0C0C0] dark:border-[#4A4E57] bg-[#F4F4F4] dark:bg-[#2A2E36] px-2 py-1 text-[11px] font-bold"
+                            >
+                              <option value={1}>1 Helfer</option>
+                              <option value={2}>2 Helfer</option>
+                              <option value={3}>3 Helfer</option>
+                              <option value={4}>4 Helfer</option>
+                              <option value={0}>Unbegrenzt</option>
+                            </select>
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => moveSingleSlot(idx, -1)}
+                              className="p-1 rounded hover:bg-black/10 disabled:opacity-30"
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === roleSlots.length - 1}
+                              onClick={() => moveSingleSlot(idx, 1)}
+                              className="p-1 rounded hover:bg-black/10 disabled:opacity-30"
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setRoleSlots((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              className="p-1 rounded text-rose-600 hover:bg-rose-500/15"
+                              title="Posten entfernen"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+
+                          {/* Direkte Helfer-Zuweisung für diesen Posten */}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {sl.assigneeIds.map((uid) => (
+                              <span
+                                key={uid}
+                                className="inline-flex items-center gap-1 rounded-full bg-[#1473e6]/15 border border-[#1473e6]/40 text-[#1473e6] dark:text-[#93C5FD] px-2 py-0.5 text-[11px] font-bold"
+                              >
+                                <span>{memberMap.get(uid)?.displayName || 'Unbekannt'}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => removeMemberFromSlot(idx, uid)}
+                                  className="hover:text-rose-500 font-extrabold"
+                                >
+                                  ×
+                                </button>
+                              </span>
+                            ))}
+                            <select
+                              value=""
+                              onChange={(e) => assignMemberToSlot(idx, e.target.value)}
+                              className="rounded-lg border border-dashed border-[#A8A8A8] dark:border-[#525660] bg-transparent px-2 py-0.5 text-[11px] font-semibold text-[#555] dark:text-[#BBB]"
+                            >
+                              <option value="">+ Helfer einteilen...</option>
+                              {members
+                                .filter((m) => !sl.assigneeIds.includes(m._id))
+                                .map((m) => {
+                                  const abs = findAbsenceForUserOnDate(userAbsences, m._id, date);
+                                  return (
+                                    <option key={m._id} value={m._id}>
+                                      {m.displayName}
+                                      {abs ? ` (${USER_ABSENCE_REASON_LABELS[abs.reason]})` : ''}
+                                    </option>
+                                  );
+                                })}
+                            </select>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
+
+            {/* Normale Helferzahl & Helfer-Auswahl (nur wenn KEINE Posten aktiv sind) */}
+            {!useRoleSlots && (
+              <>
+                <div>
+                  <label className="block text-xs font-bold mb-1.5 flex items-center gap-1">
+                    <Users className="h-3.5 w-3.5" /> Benötigte Helfer für diese Schicht
+                  </label>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[1, 2, 3, 4, 6, 0].map((num) => (
+                      <button
+                        key={num}
+                        type="button"
+                        onClick={() => setMaxHelpers(num)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+                          maxHelpers === num
+                            ? 'bg-[#1473e6] text-white border-[#1473e6]'
+                            : 'bg-white dark:bg-[#23262B] border-[#B8B8B8] dark:border-[#525660]'
+                        }`}
+                      >
+                        {num === 0 ? 'Unbegrenzt' : `${num} Helfer`}
+                      </button>
+                    ))}
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={maxHelpers}
+                      onChange={(e) =>
+                        setMaxHelpers(Math.max(0, Math.min(100, Number(e.target.value) || 0)))
+                      }
+                      className="w-20 rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#23262B] px-2.5 py-1.5 text-xs font-bold text-center"
+                    />
+                  </div>
+                  <p className="text-[10px] text-[#606060] dark:text-[#A3A3A3] mt-1">
+                    Tipp: „Unbegrenzt (0)“ eignet sich ideal für Aufbau-Helfer, Abbau-Helfer oder flexible Springer.
+                  </p>
+                </div>
+
+                {/* Helfer direkt einteilen */}
+                <div className="rounded-xl bg-[#E3E3E3] dark:bg-[#25282D] border border-[#C0C0C0] dark:border-[#444850] p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold">
+                      Helfer direkt zuweisen ({assigneeIds.length} ausgewählt)
+                    </span>
+                    <div className="relative">
+                      <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[#777]" />
+                      <input
+                        type="text"
+                        placeholder="Suchen..."
+                        value={memberSearch}
+                        onChange={(e) => setMemberSearch(e.target.value)}
+                        className="rounded-lg border border-[#B8B8B8] dark:border-[#525660] bg-white dark:bg-[#1E2126] pl-7 pr-2.5 py-1 text-xs w-40 outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div className="max-h-40 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 pr-1">
+                    {filteredMembers.map((m) => {
+                      const checked = assigneeIds.includes(m._id);
+                      const abs = findAbsenceForUserOnDate(userAbsences, m._id, date);
+                      return (
+                        <button
+                          key={m._id}
+                          type="button"
+                          onClick={() => toggleAssignee(m._id)}
+                          className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs border transition ${
+                            checked
+                              ? 'bg-[#1473e6]/15 border-[#1473e6] font-bold text-[#1473e6] dark:text-[#93C5FD]'
+                              : 'bg-white dark:bg-[#1E2126] border-[#C8C8C8] dark:border-[#444850]'
+                          }`}
+                        >
+                          <span className="truncate">
+                            {m.displayName}
+                            {abs && (
+                              <span className="ml-1 text-[10px] text-rose-600 dark:text-rose-400">
+                                ({USER_ABSENCE_REASON_LABELS[abs.reason]})
+                              </span>
+                            )}
+                          </span>
+                          {checked && <Check className="h-3.5 w-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
 
             <div>
               <label className="block text-xs font-bold mb-1">Hinweis / Aufgabe (optional)</label>
@@ -462,53 +916,6 @@ export function EventShiftModal({
                 onChange={(e) => setDescription(e.target.value)}
                 className="w-full rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#23262B] px-3 py-2 text-xs"
               />
-            </div>
-
-            {/* Helfer direkt einteilen */}
-            <div className="rounded-xl bg-[#E3E3E3] dark:bg-[#25282D] border border-[#C0C0C0] dark:border-[#444850] p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold">
-                  Helfer direkt zuweisen ({assigneeIds.length} ausgewählt)
-                </span>
-                <div className="relative">
-                  <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[#777]" />
-                  <input
-                    type="text"
-                    placeholder="Suchen..."
-                    value={memberSearch}
-                    onChange={(e) => setMemberSearch(e.target.value)}
-                    className="rounded-lg border border-[#B8B8B8] dark:border-[#525660] bg-white dark:bg-[#1E2126] pl-7 pr-2.5 py-1 text-xs w-40 outline-none"
-                  />
-                </div>
-              </div>
-              <div className="max-h-40 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 pr-1">
-                {filteredMembers.map((m) => {
-                  const checked = assigneeIds.includes(m._id);
-                  const abs = findAbsenceForUserOnDate(userAbsences, m._id, date);
-                  return (
-                    <button
-                      key={m._id}
-                      type="button"
-                      onClick={() => toggleAssignee(m._id)}
-                      className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs border transition ${
-                        checked
-                          ? 'bg-[#1473e6]/15 border-[#1473e6] font-bold text-[#1473e6] dark:text-[#93C5FD]'
-                          : 'bg-white dark:bg-[#1E2126] border-[#C8C8C8] dark:border-[#444850]'
-                      }`}
-                    >
-                      <span className="truncate">
-                        {m.displayName}
-                        {abs && (
-                          <span className="ml-1 text-[10px] text-rose-600 dark:text-rose-400">
-                            ({USER_ABSENCE_REASON_LABELS[abs.reason]})
-                          </span>
-                        )}
-                      </span>
-                      {checked && <Check className="h-3.5 w-3.5 shrink-0" />}
-                    </button>
-                  );
-                })}
-              </div>
             </div>
 
             <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#CCCCCC] dark:border-[#444850]">
@@ -544,6 +951,9 @@ export function EventShiftModal({
             </div>
           </form>
         ) : (
+          /* ================================================================
+             TAB 2: ZEITBLÖCKE AUTOMATISCH ERZEUGEN (mit optionalen Posten!)
+             ================================================================ */
           <form onSubmit={handleGenerate} className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
             {error && (
               <div className="rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200 px-3 py-2 text-xs font-medium flex items-center gap-2">
@@ -652,28 +1062,145 @@ export function EventShiftModal({
               </div>
             </div>
 
-            {/* Helfer pro Schicht */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold mb-1.5">Helfer pro Schicht</label>
-                <div className="flex flex-wrap gap-1.5">
-                  {[1, 2, 3, 4, 0].map((num) => (
-                    <button
-                      key={num}
-                      type="button"
-                      onClick={() => setGenMaxHelpers(num)}
-                      className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition ${
-                        genMaxHelpers === num
-                          ? 'bg-[#1473e6] text-white border-[#1473e6]'
-                          : 'bg-white dark:bg-[#23262B] border-[#B8B8B8] dark:border-[#525660]'
-                      }`}
-                    >
-                      {num === 0 ? 'Unbegrenzt' : num}
-                    </button>
-                  ))}
+            {/* OPTIONALE UNTER-EINTEILUNG / POSTEN FÜR ALLE ZEITBLÖCKE */}
+            <div className="rounded-2xl bg-[#E3E3E3] dark:bg-[#25282D] border border-[#BDBDBD] dark:border-[#444850] p-3.5 space-y-3">
+              <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={genUseRoleSlots}
+                  onChange={(e) => setGenUseRoleSlots(e.target.checked)}
+                  className="h-4 w-4 mt-0.5 accent-[#1473e6]"
+                />
+                <div>
+                  <div className="text-xs font-extrabold flex items-center gap-1.5">
+                    <ListChecks className="h-4 w-4 text-indigo-500" />
+                    <span>Unter-Einteilung / Posten für jeden Zeitblock anlegen (optional)</span>
+                  </div>
+                  <p className="text-[11px] text-[#555] dark:text-[#A3A3A3]">
+                    Ideal z. B. für Pony führen (jeder Zeitblock bekommt sofort alle Ponys zur Auswahl) oder Küche (Pommes, Grill, Ausgabe).
+                  </p>
                 </div>
-              </div>
-              <div>
+              </label>
+
+              {genUseRoleSlots && (
+                <div className="space-y-2.5 pt-1 border-t border-[#CCCCCC] dark:border-[#3E424A]">
+                  <div className="flex flex-wrap gap-1.5">
+                    {horses.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          applyGenSlotTemplates(
+                            horses.map((h) => ({ label: h.name, maxHelpers: 1 }))
+                          )
+                        }
+                        className="rounded-lg bg-purple-600/15 hover:bg-purple-600/25 border border-purple-500/35 text-purple-800 dark:text-purple-200 px-2.5 py-1 text-[11px] font-bold"
+                      >
+                        + Alle Pferde aus Pony-Plan ({horses.length})
+                      </button>
+                    )}
+                    {SLOT_TEMPLATE_GROUPS.map((grp) => (
+                      <button
+                        key={grp.id}
+                        type="button"
+                        onClick={() => applyGenSlotTemplates(grp.slots)}
+                        className="rounded-lg bg-sky-600/10 hover:bg-sky-600/20 border border-sky-500/30 text-sky-800 dark:text-sky-200 px-2.5 py-1 text-[11px] font-bold"
+                      >
+                        + {grp.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      placeholder="Posten eingeben (z. B. Hummel, Pommes, Grill)..."
+                      value={genNewSlotLabel}
+                      onChange={(e) => setGenNewSlotLabel(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          addGenSlot(genNewSlotLabel, genNewSlotCap);
+                          setGenNewSlotLabel('');
+                        }
+                      }}
+                      className="flex-1 min-w-[160px] rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#1E2126] px-3 py-1.5 text-xs outline-none focus:border-[#1473e6]"
+                    />
+                    <select
+                      value={genNewSlotCap}
+                      onChange={(e) => setGenNewSlotCap(Number(e.target.value))}
+                      className="rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#1E2126] px-2.5 py-1.5 text-xs font-semibold"
+                    >
+                      <option value={1}>1 Helfer</option>
+                      <option value={2}>2 Helfer</option>
+                      <option value={3}>3 Helfer</option>
+                      <option value={0}>Unbegrenzt</option>
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!genNewSlotLabel.trim()}
+                      onClick={() => {
+                        addGenSlot(genNewSlotLabel, genNewSlotCap);
+                        setGenNewSlotLabel('');
+                      }}
+                      className="inline-flex items-center gap-1 rounded-xl bg-[#1473e6] hover:bg-[#0d66d0] disabled:opacity-50 text-white px-3 py-1.5 text-xs font-bold"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Posten</span>
+                    </button>
+                  </div>
+
+                  {genRoleSlots.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {genRoleSlots.map((sl, idx) => (
+                        <span
+                          key={`${sl.label}_${idx}`}
+                          className="inline-flex items-center gap-1 rounded-full bg-white dark:bg-[#1E2126] border border-[#C6C6C6] dark:border-[#4A4E57] px-2.5 py-1 text-[11px] font-bold"
+                        >
+                          <span>{sl.label}</span>
+                          <span className="text-[10px] text-[#666] dark:text-[#AAA]">
+                            ({sl.maxHelpers === 0 ? '∞' : `${sl.maxHelpers}×`})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setGenRoleSlots((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="text-rose-600 hover:text-rose-500 ml-0.5 font-extrabold"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Helfer pro Schicht (wenn keine Posten) & Name-Zusatz */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {!genUseRoleSlots && (
+                <div>
+                  <label className="block text-xs font-bold mb-1.5">Helfer pro Schicht</label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[1, 2, 3, 4, 0].map((num) => (
+                      <button
+                        key={num}
+                        type="button"
+                        onClick={() => setGenMaxHelpers(num)}
+                        className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition ${
+                          genMaxHelpers === num
+                            ? 'bg-[#1473e6] text-white border-[#1473e6]'
+                            : 'bg-white dark:bg-[#23262B] border-[#B8B8B8] dark:border-[#525660]'
+                        }`}
+                      >
+                        {num === 0 ? 'Unbegrenzt' : num}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div className={genUseRoleSlots ? 'sm:col-span-2' : ''}>
                 <label className="block text-xs font-bold mb-1.5">Eigener Name-Zusatz (optional)</label>
                 <input
                   type="text"
@@ -689,7 +1216,15 @@ export function EventShiftModal({
             <div className="rounded-xl bg-[#E3E3E3] dark:bg-[#25282D] border border-[#C0C0C0] dark:border-[#444850] p-3.5 space-y-2">
               <div className="text-xs font-extrabold">
                 Vorschau: {previewSlots.length} Zeitblöcke × {genAreaIds.length} Bereich(e) ={' '}
-                <span className="text-[#1473e6]">{previewSlots.length * genAreaIds.length} Schichten</span>
+                <span className="text-[#1473e6]">
+                  {previewSlots.length * genAreaIds.length} Schichten
+                </span>
+                {genUseRoleSlots && genRoleSlots.length > 0 && (
+                  <span className="text-indigo-600 dark:text-indigo-300">
+                    {' '}
+                    (je {genRoleSlots.length} Posten: {genRoleSlots.map((s) => s.label).join(', ')})
+                  </span>
+                )}
               </div>
               {previewSlots.length > 0 ? (
                 <div className="flex flex-wrap gap-1.5">

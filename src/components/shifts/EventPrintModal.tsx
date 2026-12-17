@@ -8,6 +8,8 @@ import {
   formatEventDateRangeDe,
   formatMinutesAsHours,
   formatYmdWeekdayDe,
+  getShiftSlotStats,
+  getUserSlotLabels,
 } from '@/lib/shifts';
 import { EventMemberItem } from '@/components/shifts/EventShiftModal';
 
@@ -22,7 +24,9 @@ function escapeHtml(str: string): string {
 
 function escapeCsvCell(val: string | number): string {
   const s = String(val ?? '');
-  if (s.includes('"') || s.includes(';') || s.includes('\n') || s.includes('\r')) return `"${s.replace(/"/g, '""')}"`;
+  if (s.includes('"') || s.includes(';') || s.includes('\n') || s.includes('\r')) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
   return s;
 }
 
@@ -97,6 +101,7 @@ export function EventPrintModal({
           startTime: string;
           endTime: string;
           areaName: string;
+          slotLabels: string[];
           title: string;
           pending: boolean;
         }>;
@@ -120,6 +125,7 @@ export function EventPrintModal({
           startTime: s.startTime,
           endTime: s.endTime,
           areaName: s.areaName || s.categoryName || 'Bereich',
+          slotLabels: getUserSlotLabels(s, uid),
           title: s.title,
           pending: pendingSet.has(uid),
         });
@@ -142,13 +148,10 @@ export function EventPrintModal({
     let totalFilled = 0;
     let openSpots = 0;
     for (const s of filteredShifts) {
-      const filled = (s.assigneeIds || []).length;
-      const maxH = typeof s.maxHelpers === 'number' ? s.maxHelpers : 0;
-      totalFilled += filled;
-      if (maxH > 0) {
-        totalRequired += maxH;
-        openSpots += Math.max(0, maxH - filled);
-      }
+      const st = getShiftSlotStats(s);
+      totalFilled += st.filled;
+      totalRequired += st.capacity;
+      openSpots += st.openSpots;
     }
     return {
       shiftsCount: filteredShifts.length,
@@ -178,29 +181,58 @@ export function EventPrintModal({
         } else {
           for (const s of area.shifts) {
             const pendingSet = new Set(s.pendingAssigneeIds || []);
-            const assignees = (s.assigneeIds || []).map((uid) => {
-              const m = memberMap.get(uid);
-              const name = m?.displayName || 'Unbekannt';
-              const phoneTxt = includePhones && canManage && m?.phone ? ` (${m.phone})` : '';
-              const pendingTag = pendingSet.has(uid) ? ' <span class="pending">[Eltern-OK offen]</span>' : '';
-              return `<span class="helper-pill">${escapeHtml(name + phoneTxt)}${pendingTag}</span>`;
-            });
-            const maxH = typeof s.maxHelpers === 'number' ? s.maxHelpers : 0;
-            const openCount = maxH > 0 ? Math.max(0, maxH - assignees.length) : 0;
-            if (includeBlankLines && openCount > 0) {
-              for (let k = 0; k < openCount; k++) {
-                assignees.push(`<span class="blank-line">______________________</span>`);
+            const st = getShiftSlotStats(s);
+            const slots = Array.isArray(s.roleSlots) ? s.roleSlots : [];
+
+            let helpersCellHtml = '';
+            if (slots.length > 0) {
+              const slotLines = slots.map((sl) => {
+                const slAssignees = (sl.assigneeIds || []).map((uid) => {
+                  const m = memberMap.get(uid);
+                  const name = m?.displayName || 'Unbekannt';
+                  const phoneTxt = includePhones && canManage && m?.phone ? ` (${m.phone})` : '';
+                  const pendingTag = pendingSet.has(uid)
+                    ? ' <span class="pending">[Eltern-OK offen]</span>'
+                    : '';
+                  return `<span class="helper-pill">${escapeHtml(name + phoneTxt)}${pendingTag}</span>`;
+                });
+                const slMax = typeof sl.maxHelpers === 'number' ? sl.maxHelpers : 1;
+                const slOpen = slMax > 0 ? Math.max(0, slMax - slAssignees.length) : 0;
+                if (includeBlankLines && slOpen > 0) {
+                  for (let k = 0; k < slOpen; k++) {
+                    slAssignees.push(`<span class="blank-line">__________________</span>`);
+                  }
+                } else if (slAssignees.length === 0 && !includeBlankLines) {
+                  slAssignees.push(`<span class="muted">Offen</span>`);
+                }
+                return `<div class="slot-row"><strong class="slot-label">${escapeHtml(sl.label)}:</strong> ${slAssignees.join(' ')}</div>`;
+              });
+              helpersCellHtml = slotLines.join('');
+            } else {
+              const assignees = (s.assigneeIds || []).map((uid) => {
+                const m = memberMap.get(uid);
+                const name = m?.displayName || 'Unbekannt';
+                const phoneTxt = includePhones && canManage && m?.phone ? ` (${m.phone})` : '';
+                const pendingTag = pendingSet.has(uid)
+                  ? ' <span class="pending">[Eltern-OK offen]</span>'
+                  : '';
+                return `<span class="helper-pill">${escapeHtml(name + phoneTxt)}${pendingTag}</span>`;
+              });
+              if (includeBlankLines && st.openSpots > 0) {
+                for (let k = 0; k < st.openSpots; k++) {
+                  assignees.push(`<span class="blank-line">______________________</span>`);
+                }
+              } else if (assignees.length === 0 && !includeBlankLines) {
+                assignees.push(`<span class="muted">Noch offen</span>`);
               }
-            } else if (assignees.length === 0 && !includeBlankLines) {
-              assignees.push(`<span class="muted">Noch offen</span>`);
+              helpersCellHtml = assignees.join(' ');
             }
 
             const capacityLabel =
-              maxH > 0
-                ? `${(s.assigneeIds || []).length} / ${maxH}`
-                : `${(s.assigneeIds || []).length} (offen)`;
-            const capacityCls =
-              maxH > 0 && (s.assigneeIds || []).length >= maxH ? 'cap-full' : 'cap-open';
+              st.capacity > 0
+                ? `${st.filled} / ${st.capacity}`
+                : `${st.filled} (offen)`;
+            const capacityCls = st.isFull ? 'cap-full' : 'cap-open';
 
             const showSubTitle =
               s.title && s.title.trim().toLowerCase() !== area.name.trim().toLowerCase();
@@ -216,7 +248,7 @@ export function EventPrintModal({
                   ${s.description ? `<div class="shift-note">${escapeHtml(s.description)}</div>` : ''}
                 </td>
                 <td class="col-cap"><span class="cap-badge ${capacityCls}">${escapeHtml(capacityLabel)}</span></td>
-                <td class="col-helpers">${assignees.join(' ')}</td>
+                <td class="col-helpers">${helpersCellHtml}</td>
               </tr>
             `;
           }
@@ -234,10 +266,10 @@ export function EventPrintModal({
             <table>
               <thead>
                 <tr>
-                  <th style="width: 18%;">Zeit</th>
-                  <th style="width: 22%;">Schicht / Aufgabe</th>
+                  <th style="width: 17%;">Zeit</th>
+                  <th style="width: 21%;">Schicht / Aufgabe</th>
                   <th style="width: 11%;">Besetzt</th>
-                  <th style="width: 49%;">Eingeteilte Helfer</th>
+                  <th style="width: 51%;">Eingeteilte Helfer / Posten</th>
                 </tr>
               </thead>
               <tbody>${rowsHtml}</tbody>
@@ -254,7 +286,8 @@ export function EventPrintModal({
           const shiftItems = h.entries
             .map((e) => {
               const dt = isMultiDay ? `${formatYmdWeekdayDe(e.date)} ` : '';
-              return `${dt}${e.startTime}–${e.endTime} <strong>${escapeHtml(e.areaName)}</strong>${e.pending ? ' <em>(Eltern-OK offen)</em>' : ''}`;
+              const slotTxt = e.slotLabels.length > 0 ? ` (${escapeHtml(e.slotLabels.join(', '))})` : '';
+              return `${dt}${e.startTime}–${e.endTime} <strong>${escapeHtml(e.areaName)}</strong>${slotTxt}${e.pending ? ' <em>(Eltern-OK offen)</em>' : ''}`;
             })
             .join('<br/>');
           return `
@@ -277,7 +310,7 @@ export function EventPrintModal({
                 <th style="width: 24%;">Helfer</th>
                 <th style="width: 10%; text-align:center;">Schichten</th>
                 <th style="width: 12%; text-align:center;">Stunden</th>
-                <th style="width: 54%;">Einsätze (Zeit &amp; Bereich)</th>
+                <th style="width: 54%;">Einsätze (Zeit, Bereich &amp; Posten)</th>
               </tr>
             </thead>
             <tbody>${hRows}</tbody>
@@ -362,6 +395,9 @@ export function EventPrintModal({
   .date-tag { font-size: 9.5px; color: #52525b; font-weight: 600; }
   .shift-name { font-weight: 700; }
   .shift-note { font-size: 10px; color: #52525b; margin-top: 2px; }
+  .slot-row { margin-bottom: 4px; }
+  .slot-row:last-child { margin-bottom: 0; }
+  .slot-label { display: inline-block; min-width: 78px; color: #27272a; }
   .cap-badge {
     display: inline-block;
     padding: 2px 6px;
@@ -379,13 +415,13 @@ export function EventPrintModal({
     padding: 2px 7px;
     border-radius: 5px;
     font-weight: 600;
-    margin: 1px 4px 3px 0;
+    margin: 1px 4px 2px 0;
   }
   .pending { color: #b45309; font-weight: 700; font-size: 9.5px; }
   .blank-line {
     display: inline-block;
     color: #71717a;
-    margin: 2px 6px 3px 0;
+    margin: 2px 6px 2px 0;
     font-family: monospace;
   }
   .muted { color: #71717a; font-style: italic; }
@@ -463,6 +499,7 @@ export function EventPrintModal({
     const header = [
       'Event',
       'Bereich',
+      'Posten / Einteilung',
       'Datum',
       'Von',
       'Bis',
@@ -477,30 +514,62 @@ export function EventPrintModal({
     for (const area of groupedAreas) {
       for (const s of area.shifts) {
         const pendingSet = new Set(s.pendingAssigneeIds || []);
-        const confirmedNames = (s.assigneeIds || [])
-          .filter((uid) => !pendingSet.has(uid))
-          .map((uid) => memberMap.get(uid)?.displayName || 'Unbekannt');
-        const pendingNames = (s.assigneeIds || [])
-          .filter((uid) => pendingSet.has(uid))
-          .map((uid) => memberMap.get(uid)?.displayName || 'Unbekannt');
-        const maxH = typeof s.maxHelpers === 'number' ? s.maxHelpers : 0;
-        rows.push(
-          [
-            event.title,
-            area.name,
-            formatYmdWeekdayDe(s.date),
-            s.startTime,
-            s.endTime,
-            s.title,
-            (s.assigneeIds || []).length,
-            maxH > 0 ? maxH : 'Unbegrenzt',
-            confirmedNames.join(', '),
-            pendingNames.join(', '),
-            s.description || '',
-          ]
-            .map(escapeCsvCell)
-            .join(';')
-        );
+        const slots = Array.isArray(s.roleSlots) ? s.roleSlots : [];
+        if (slots.length > 0) {
+          for (const sl of slots) {
+            const confirmedNames = (sl.assigneeIds || [])
+              .filter((uid) => !pendingSet.has(uid))
+              .map((uid) => memberMap.get(uid)?.displayName || 'Unbekannt');
+            const pendingNames = (sl.assigneeIds || [])
+              .filter((uid) => pendingSet.has(uid))
+              .map((uid) => memberMap.get(uid)?.displayName || 'Unbekannt');
+            const slMax = typeof sl.maxHelpers === 'number' ? sl.maxHelpers : 1;
+            rows.push(
+              [
+                event.title,
+                area.name,
+                sl.label,
+                formatYmdWeekdayDe(s.date),
+                s.startTime,
+                s.endTime,
+                s.title,
+                (sl.assigneeIds || []).length,
+                slMax > 0 ? slMax : 'Unbegrenzt',
+                confirmedNames.join(', '),
+                pendingNames.join(', '),
+                s.description || '',
+              ]
+                .map(escapeCsvCell)
+                .join(';')
+            );
+          }
+        } else {
+          const confirmedNames = (s.assigneeIds || [])
+            .filter((uid) => !pendingSet.has(uid))
+            .map((uid) => memberMap.get(uid)?.displayName || 'Unbekannt');
+          const pendingNames = (s.assigneeIds || [])
+            .filter((uid) => pendingSet.has(uid))
+            .map((uid) => memberMap.get(uid)?.displayName || 'Unbekannt');
+          const maxH = typeof s.maxHelpers === 'number' ? s.maxHelpers : 0;
+          rows.push(
+            [
+              event.title,
+              area.name,
+              '',
+              formatYmdWeekdayDe(s.date),
+              s.startTime,
+              s.endTime,
+              s.title,
+              (s.assigneeIds || []).length,
+              maxH > 0 ? maxH : 'Unbegrenzt',
+              confirmedNames.join(', '),
+              pendingNames.join(', '),
+              s.description || '',
+            ]
+              .map(escapeCsvCell)
+              .join(';')
+          );
+        }
       }
     }
     const blob = new Blob(['\uFEFF' + rows.join('\r\n')], {
@@ -528,7 +597,7 @@ export function EventPrintModal({
                 Druckliste &amp; Einsatzplan: {event.title}
               </h3>
               <p className="text-[11px] text-[#555555] dark:text-[#A3A3A3]">
-                Perfekt zum Aushängen am Fest oder als PDF / Excel-Export
+                Inkl. aller Posten (z. B. Pferd, Pommes, Grill) • Perfekt zum Aushängen oder als Excel-CSV
               </p>
             </div>
           </div>
@@ -672,9 +741,8 @@ export function EventPrintModal({
                       <div className="divide-y divide-zinc-200">
                         {area.shifts.map((s) => {
                           const pendingSet = new Set(s.pendingAssigneeIds || []);
-                          const maxH = typeof s.maxHelpers === 'number' ? s.maxHelpers : 0;
-                          const filled = (s.assigneeIds || []).length;
-                          const openCount = maxH > 0 ? Math.max(0, maxH - filled) : 0;
+                          const st = getShiftSlotStats(s);
+                          const slots = Array.isArray(s.roleSlots) ? s.roleSlots : [];
                           return (
                             <div
                               key={s._id}
@@ -691,39 +759,87 @@ export function EventPrintModal({
                               <div className="col-span-8 sm:col-span-3">
                                 <div className="font-semibold">{s.title}</div>
                                 <div className="text-[10px] text-zinc-500">
-                                  {maxH > 0 ? `${filled} / ${maxH} Plätze` : `${filled} Helfer (offen)`}
+                                  {st.capacity > 0
+                                    ? `${st.filled} / ${st.capacity} Plätze`
+                                    : `${st.filled} Helfer (offen)`}
                                 </div>
                               </div>
-                              <div className="col-span-12 sm:col-span-6 flex flex-wrap gap-1">
-                                {(s.assigneeIds || []).map((uid) => {
-                                  const m = memberMap.get(uid);
-                                  const isPend = pendingSet.has(uid);
-                                  return (
-                                    <span
-                                      key={uid}
-                                      className="inline-flex items-center gap-1 rounded bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[11px] font-semibold text-indigo-950"
-                                    >
-                                      <span>{m?.displayName || 'Unbekannt'}</span>
-                                      {includePhones && canManage && m?.phone && (
-                                        <span className="text-zinc-500 font-normal">({m.phone})</span>
-                                      )}
-                                      {isPend && (
-                                        <span className="text-amber-700 text-[10px]">[Eltern-OK]</span>
-                                      )}
-                                    </span>
-                                  );
-                                })}
-                                {includeBlankLines &&
-                                  Array.from({ length: openCount }).map((_, idx) => (
-                                    <span
-                                      key={`blank_${idx}`}
-                                      className="inline-block text-[11px] text-zinc-400 font-mono"
-                                    >
-                                      ________________
-                                    </span>
-                                  ))}
-                                {filled === 0 && !includeBlankLines && (
-                                  <span className="text-[11px] text-zinc-400 italic">Noch offen</span>
+                              <div className="col-span-12 sm:col-span-6 space-y-1">
+                                {slots.length > 0 ? (
+                                  slots.map((sl) => {
+                                    const slMax = typeof sl.maxHelpers === 'number' ? sl.maxHelpers : 1;
+                                    const slOpen = slMax > 0 ? Math.max(0, slMax - (sl.assigneeIds || []).length) : 0;
+                                    return (
+                                      <div key={sl.id} className="flex flex-wrap items-center gap-1">
+                                        <span className="font-bold text-[11px] text-zinc-800 min-w-[72px]">
+                                          {sl.label}:
+                                        </span>
+                                        {(sl.assigneeIds || []).map((uid) => {
+                                          const m = memberMap.get(uid);
+                                          const isPend = pendingSet.has(uid);
+                                          return (
+                                            <span
+                                              key={uid}
+                                              className="inline-flex items-center gap-1 rounded bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[11px] font-semibold text-indigo-950"
+                                            >
+                                              <span>{m?.displayName || 'Unbekannt'}</span>
+                                              {includePhones && canManage && m?.phone && (
+                                                <span className="text-zinc-500 font-normal">({m.phone})</span>
+                                              )}
+                                              {isPend && (
+                                                <span className="text-amber-700 text-[10px]">[Eltern-OK]</span>
+                                              )}
+                                            </span>
+                                          );
+                                        })}
+                                        {includeBlankLines &&
+                                          Array.from({ length: slOpen }).map((_, idx) => (
+                                            <span
+                                              key={`blank_${idx}`}
+                                              className="inline-block text-[11px] text-zinc-400 font-mono"
+                                            >
+                                              ______________
+                                            </span>
+                                          ))}
+                                        {(sl.assigneeIds || []).length === 0 && !includeBlankLines && (
+                                          <span className="text-[11px] text-zinc-400 italic">Offen</span>
+                                        )}
+                                      </div>
+                                    );
+                                  })
+                                ) : (
+                                  <div className="flex flex-wrap gap-1">
+                                    {(s.assigneeIds || []).map((uid) => {
+                                      const m = memberMap.get(uid);
+                                      const isPend = pendingSet.has(uid);
+                                      return (
+                                        <span
+                                          key={uid}
+                                          className="inline-flex items-center gap-1 rounded bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[11px] font-semibold text-indigo-950"
+                                        >
+                                          <span>{m?.displayName || 'Unbekannt'}</span>
+                                          {includePhones && canManage && m?.phone && (
+                                            <span className="text-zinc-500 font-normal">({m.phone})</span>
+                                          )}
+                                          {isPend && (
+                                            <span className="text-amber-700 text-[10px]">[Eltern-OK]</span>
+                                          )}
+                                        </span>
+                                      );
+                                    })}
+                                    {includeBlankLines &&
+                                      Array.from({ length: st.openSpots }).map((_, idx) => (
+                                        <span
+                                          key={`blank_${idx}`}
+                                          className="inline-block text-[11px] text-zinc-400 font-mono"
+                                        >
+                                          ________________
+                                        </span>
+                                      ))}
+                                    {st.filled === 0 && !includeBlankLines && (
+                                      <span className="text-[11px] text-zinc-400 italic">Noch offen</span>
+                                    )}
+                                  </div>
                                 )}
                               </div>
                             </div>
@@ -759,6 +875,12 @@ export function EventPrintModal({
                           >
                             {availableDates.length > 1 && selectedDate === 'all' ? `${formatYmdWeekdayDe(e.date)} ` : ''}
                             {e.startTime}–{e.endTime} <strong>{e.areaName}</strong>
+                            {e.slotLabels.length > 0 && (
+                              <span className="text-indigo-800 font-semibold">
+                                {' '}
+                                ({e.slotLabels.join(', ')})
+                              </span>
+                            )}
                           </span>
                         ))}
                       </div>

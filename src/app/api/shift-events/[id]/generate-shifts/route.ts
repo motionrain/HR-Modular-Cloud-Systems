@@ -6,9 +6,14 @@ import { getCollections } from '@/lib/db';
 import { canUserManageShiftsEffective } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
 import { computeDurationMinutes, minutesToTime, timeToMinutes } from '@/lib/shifts';
-import { ShiftRecord } from '@/types';
+import { ShiftRecord, ShiftRoleSlot } from '@/types';
 
 export const dynamic = 'force-dynamic';
+
+const slotTemplateSchema = z.object({
+  label: z.string().min(1).max(60),
+  maxHelpers: z.number().int().min(0).max(50).optional().default(1),
+});
 
 const generateSchema = z.object({
   areaIds: z.array(z.string().min(1)).min(1, 'Mindestens einen Bereich auswaehlen'),
@@ -17,6 +22,8 @@ const generateSchema = z.object({
   endTime: z.string().regex(/^\d{2}:\d{2}$/),
   slotDurationMinutes: z.number().int().min(30).max(720),
   maxHelpers: z.number().int().min(0).max(100).default(2),
+  roleSlots: z.array(slotTemplateSchema).max(40).optional().default([]),
+  useAreaDefaultSlots: z.boolean().optional().default(false),
   titlePrefix: z.string().max(80).optional().default(''),
   description: z.string().max(1000).optional().default(''),
 });
@@ -86,11 +93,38 @@ export async function POST(
     const docs: ShiftRecord[] = [];
 
     for (const area of selectedAreas) {
+      const templateSlots =
+        d.roleSlots && d.roleSlots.length > 0
+          ? d.roleSlots
+          : d.useAreaDefaultSlots && area.defaultSlots && area.defaultSlots.length > 0
+          ? area.defaultSlots
+          : [];
+
       slots.forEach((slot, idx) => {
         const prefix = d.titlePrefix.trim();
         const title = prefix
           ? `${prefix} (Schicht ${idx + 1})`
           : `${area.name} – Schicht ${idx + 1}`;
+
+        const roleSlots: ShiftRoleSlot[] | undefined =
+          templateSlots.length > 0
+            ? templateSlots
+                .filter((ts) => ts.label.trim().length > 0)
+                .map((ts) => ({
+                  id: crypto.randomUUID(),
+                  label: ts.label.trim().slice(0, 60),
+                  maxHelpers: typeof ts.maxHelpers === 'number' && ts.maxHelpers >= 0 ? ts.maxHelpers : 1,
+                  assigneeIds: [],
+                }))
+            : undefined;
+
+        const computedMaxHelpers =
+          roleSlots && roleSlots.length > 0
+            ? roleSlots.some((rs) => rs.maxHelpers === 0)
+              ? 0
+              : roleSlots.reduce((sum, rs) => sum + rs.maxHelpers, 0)
+            : d.maxHelpers;
+
         docs.push({
           _id: crypto.randomUUID(),
           seriesId: null,
@@ -98,7 +132,8 @@ export async function POST(
           eventTitle: event.title,
           areaId: area.id,
           areaName: area.name,
-          maxHelpers: d.maxHelpers,
+          maxHelpers: computedMaxHelpers,
+          roleSlots,
           title,
           shiftType: 'event',
           categoryId: null,

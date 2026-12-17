@@ -5,7 +5,7 @@ import {
   Plus, Calendar as CalIcon, BarChart3, Clock, Trash2, RefreshCw, Download,
   Printer, Edit3, Copy, ArrowLeft, MapPin, Users, CheckCircle2, AlertCircle,
   Zap, Ghost, UserPlus, UserMinus, LayoutGrid, Table2, ChevronDown, ChevronRight,
-  Info, Sparkles, Award, Check,
+  Info, Sparkles, Award, Check, ListChecks,
 } from 'lucide-react';
 import {
   PublicUser, RoleManagerSettings, ShiftEventRecord, ShiftRecord, UserAbsenceRecord,
@@ -20,12 +20,14 @@ import {
   formatEventDateRangeDe,
   formatMinutesAsHours,
   formatYmdWeekdayDe,
+  getShiftSlotStats,
+  getUserSlotLabels,
   hexToRgba,
   normalizeHexColor,
 } from '@/lib/shifts';
 import { findAbsenceForUserOnDate, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
 import { IconShifts } from '@/components/icons/HRIcons';
-import { EventEditorModal } from '@/components/shifts/EventEditorModal';
+import { EventEditorModal, EventHorseOption } from '@/components/shifts/EventEditorModal';
 import { EventMemberItem, EventShiftModal } from '@/components/shifts/EventShiftModal';
 import { EventPrintModal } from '@/components/shifts/EventPrintModal';
 
@@ -45,12 +47,13 @@ export function ShiftsModule({
   const [events, setEvents] = useState<ShiftEventRecord[]>([]);
   const [shifts, setShifts] = useState<ShiftRecord[]>([]);
   const [members, setMembers] = useState<EventMemberItem[]>([]);
+  const [horses, setHorses] = useState<EventHorseOption[]>([]);
   const [userAbsences, setUserAbsences] = useState<UserAbsenceRecord[]>([]);
   const [canManage, setCanManage] = useState<boolean>(() => canManageShifts(user.role));
   const [, setRoleSettings] = useState<RoleManagerSettings | null>(null);
 
   const [loading, setLoading] = useState(true);
-  const [busyShiftId, setBusyShiftId] = useState<string | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [mainTab, setMainTab] = useState<MainTab>('events');
@@ -104,6 +107,7 @@ export function ShiftsModule({
       setEvents(json.events || []);
       setShifts(json.shifts || []);
       setMembers(json.members || []);
+      setHorses(json.horses || []);
       setUserAbsences(json.userAbsences || []);
       setCanManage(Boolean(json.canManage));
       setRoleSettings(json.roleSettings || null);
@@ -206,7 +210,7 @@ export function ShiftsModule({
     return Array.from(set).sort();
   }, [selectedEvent, selectedEventShifts]);
 
-  // Helfer-Kennzahlen fuer ein Event
+  // Helfer-Kennzahlen fuer ein Event (inkl. optionaler Posten)
   const getEventStats = useCallback(
     (ev: ShiftEventRecord) => {
       const list = shiftsByEventId.get(ev._id) || [];
@@ -217,15 +221,11 @@ export function ShiftsModule({
       let myCount = 0;
 
       for (const s of list) {
-        const filled = (s.assigneeIds || []).length;
-        const maxH = typeof s.maxHelpers === 'number' ? s.maxHelpers : 0;
-        totalFilled += filled;
-        if (maxH > 0) {
-          totalCapacity += maxH;
-          openSpots += Math.max(0, maxH - filled);
-        } else {
-          unlimitedShifts += 1;
-        }
+        const st = getShiftSlotStats(s);
+        totalFilled += st.filled;
+        totalCapacity += st.capacity;
+        openSpots += st.openSpots;
+        if (st.hasUnlimited) unlimitedShifts += 1;
         if ((s.assigneeIds || []).includes(user._id)) myCount += 1;
       }
 
@@ -267,63 +267,100 @@ export function ShiftsModule({
     [shifts, user._id]
   );
 
-  const handleJoinOrLeave = async (shift: ShiftRecord, action: 'join' | 'leave') => {
-    setBusyShiftId(shift._id);
+  const handleJoinOrLeave = async (
+    shift: ShiftRecord,
+    action: 'join' | 'leave',
+    slotId?: string | null,
+    slotLabel?: string | null
+  ) => {
+    const key = slotId ? `${shift._id}:${slotId}` : shift._id;
+    setBusyKey(key);
     try {
       const res = await fetch(`/api/shifts/${encodeURIComponent(shift._id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({ action, slotId: slotId || null }),
       });
       const json = await res.json();
       if (!res.ok) {
         showToast('err', json.error || 'Aktion fehlgeschlagen.');
         return;
       }
+      const labelTarget = slotLabel
+        ? `${shift.areaName || shift.title} – ${slotLabel}`
+        : shift.areaName || shift.title;
       if (action === 'join') {
         if (json.pendingParent) {
           showToast(
             'ok',
-            `Als Geistereintrag vorgemerkt – Eltern wurden per Chat um Bestätigung gebeten.`
+            `Als Geistereintrag vorgemerkt („${labelTarget}“) – Eltern wurden per Chat um Bestätigung gebeten.`
           );
           window.dispatchEvent(new Event('hr-parent-approvals-changed'));
         } else {
-          showToast('ok', `Du hast die Schicht „${shift.areaName || shift.title}“ (${shift.startTime}–${shift.endTime}) übernommen!`);
+          showToast('ok', `Du hast „${labelTarget}“ (${shift.startTime}–${shift.endTime}) übernommen!`);
         }
       } else {
-        showToast('ok', `Du hast dich aus „${shift.areaName || shift.title}“ ausgetragen.`);
+        showToast('ok', `Du hast dich aus „${labelTarget}“ ausgetragen.`);
         window.dispatchEvent(new Event('hr-parent-approvals-changed'));
       }
       await loadData();
     } catch {
       showToast('err', 'Netzwerkfehler.');
     } finally {
-      setBusyShiftId(null);
+      setBusyKey(null);
     }
   };
 
-  const handlePlannerRemoveHelper = async (shift: ShiftRecord, targetUserId: string) => {
-    const nextAssignees = (shift.assigneeIds || []).filter((id) => id !== targetUserId);
-    const nextPending = (shift.pendingAssigneeIds || []).filter((id) => id !== targetUserId);
-    setBusyShiftId(shift._id);
+  const handlePlannerRemoveHelper = async (
+    shift: ShiftRecord,
+    targetUserId: string,
+    slotId?: string
+  ) => {
+    const key = slotId ? `${shift._id}:${slotId}` : shift._id;
+    setBusyKey(key);
     try {
-      const res = await fetch(`/api/shifts/${encodeURIComponent(shift._id)}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'update',
-          assigneeIds: nextAssignees,
-          pendingAssigneeIds: nextPending,
-        }),
-      });
-      if (res.ok) {
-        await loadData();
+      const slots = Array.isArray(shift.roleSlots) ? shift.roleSlots : [];
+      if (slots.length > 0 && slotId) {
+        const nextSlots = slots.map((sl) =>
+          sl.id === slotId
+            ? { ...sl, assigneeIds: (sl.assigneeIds || []).filter((id) => id !== targetUserId) }
+            : sl
+        );
+        const res = await fetch(`/api/shifts/${encodeURIComponent(shift._id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'update',
+            roleSlots: nextSlots,
+          }),
+        });
+        if (res.ok) {
+          await loadData();
+        } else {
+          const json = await res.json().catch(() => ({}));
+          showToast('err', json.error || 'Helfer konnte nicht entfernt werden.');
+        }
       } else {
-        const json = await res.json().catch(() => ({}));
-        showToast('err', json.error || 'Helfer konnte nicht entfernt werden.');
+        const nextAssignees = (shift.assigneeIds || []).filter((id) => id !== targetUserId);
+        const nextPending = (shift.pendingAssigneeIds || []).filter((id) => id !== targetUserId);
+        const res = await fetch(`/api/shifts/${encodeURIComponent(shift._id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'update',
+            assigneeIds: nextAssignees,
+            pendingAssigneeIds: nextPending,
+          }),
+        });
+        if (res.ok) {
+          await loadData();
+        } else {
+          const json = await res.json().catch(() => ({}));
+          showToast('err', json.error || 'Helfer konnte nicht entfernt werden.');
+        }
       }
     } finally {
-      setBusyShiftId(null);
+      setBusyKey(null);
     }
   };
 
@@ -363,8 +400,8 @@ export function ShiftsModule({
         return (s.assigneeIds || []).includes(user._id);
       }
       if (detailFilter === 'open') {
-        const maxH = typeof s.maxHelpers === 'number' ? s.maxHelpers : 0;
-        return maxH === 0 || (s.assigneeIds || []).length < maxH;
+        const st = getShiftSlotStats(s);
+        return st.hasUnlimited || st.openSpots > 0;
       }
       return true;
     });
@@ -391,6 +428,7 @@ export function ShiftsModule({
 
     for (const s of scopeShifts) {
       const dur = s.durationMinutes || computeDurationMinutes(s.startTime, s.endTime);
+      const st = getShiftSlotStats(s);
       const areaLabel = s.areaName || s.categoryName || 'Allgemein';
       const areaHex = normalizeHexColor(s.colorHex, s.color);
       const areaKey = areaLabel.toLowerCase();
@@ -404,10 +442,8 @@ export function ShiftsModule({
         minutes: 0,
       };
       aRec.shifts += 1;
-      aRec.filled += (s.assigneeIds || []).length;
-      if (typeof s.maxHelpers === 'number' && s.maxHelpers > 0) {
-        aRec.capacity += s.maxHelpers;
-      }
+      aRec.filled += st.filled;
+      aRec.capacity += st.capacity;
       aRec.minutes += dur * (s.assigneeIds || []).length;
       perAreaMap.set(areaKey, aRec);
 
@@ -424,7 +460,8 @@ export function ShiftsModule({
         };
         uRec.shifts += 1;
         uRec.minutes += dur;
-        uRec.areas.add(areaLabel);
+        const userSlots = getUserSlotLabels(s, uid);
+        uRec.areas.add(userSlots.length > 0 ? `${areaLabel} (${userSlots.join(', ')})` : areaLabel);
         perUserMap.set(uid, uRec);
       }
     }
@@ -450,13 +487,14 @@ export function ShiftsModule({
   const renderShiftRow = (s: ShiftRecord, eventObj: ShiftEventRecord, showAreaChip = false) => {
     const assignees = s.assigneeIds || [];
     const pendingSet = new Set(s.pendingAssigneeIds || []);
+    const slots = Array.isArray(s.roleSlots) ? s.roleSlots : [];
+    const hasSlots = slots.length > 0;
+    const st = getShiftSlotStats(s);
     const isJoined = assignees.includes(user._id);
     const isPendingMe = pendingSet.has(user._id);
-    const maxH = typeof s.maxHelpers === 'number' ? s.maxHelpers : 0;
-    const isFull = maxH > 0 && assignees.length >= maxH;
     const isCompleted = eventObj.status === 'completed';
     const myAbs = findAbsenceForUserOnDate(userAbsences, user._id, s.date);
-    const overlaps = !isJoined ? getOverlappingShiftsForUser(s) : [];
+    const overlaps = getOverlappingShiftsForUser(s);
     const dur = s.durationMinutes || computeDurationMinutes(s.startTime, s.endTime);
     const accentHex = normalizeHexColor(s.colorHex, eventObj.color);
 
@@ -495,18 +533,24 @@ export function ShiftsModule({
               </span>
               <span
                 className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
-                  maxH === 0
+                  st.hasUnlimited && st.capacity === 0
                     ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
-                    : isFull
+                    : st.isFull
                     ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                     : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
                 }`}
               >
-                {maxH === 0
-                  ? `${assignees.length} Helfer • Offen / Unbegrenzt`
-                  : isFull
-                  ? `Voll besetzt (${assignees.length}/${maxH})`
-                  : `${assignees.length} / ${maxH} Plätze • ${maxH - assignees.length} frei`}
+                {hasSlots
+                  ? st.isFull
+                    ? `Alle ${st.slotCount} Posten besetzt (${st.filled}/${st.capacity})`
+                    : st.capacity > 0
+                    ? `${st.filled} / ${st.capacity} Plätze • ${st.openSpots} frei (${st.slotCount} Posten)`
+                    : `${st.filled} Helfer • ${st.slotCount} Posten`
+                  : st.hasUnlimited
+                  ? `${st.filled} Helfer • Offen / Unbegrenzt`
+                  : st.isFull
+                  ? `Voll besetzt (${st.filled}/${st.capacity})`
+                  : `${st.filled} / ${st.capacity} Plätze • ${st.openSpots} frei`}
               </span>
             </div>
 
@@ -518,7 +562,7 @@ export function ShiftsModule({
             )}
 
             {/* Informative Zeit-Info (niemals blockierend - Springer/Doppel-Einsatz erlaubt!) */}
-            {overlaps.length > 0 && (
+            {!isJoined && overlaps.length > 0 && (
               <div className="inline-flex items-center gap-1.5 text-[11px] text-teal-800 dark:text-teal-300 bg-teal-500/10 border border-teal-500/30 rounded-lg px-2 py-0.5">
                 <Info className="h-3.5 w-3.5 shrink-0" />
                 <span>
@@ -529,47 +573,51 @@ export function ShiftsModule({
             )}
           </div>
 
-          {/* Rechts: Helfer-Aktion + Planer-Buttons */}
+          {/* Rechts: Bei normaler Schicht (ohne Posten) direkter Button + Planer-Button */}
           <div className="flex items-center gap-1.5 shrink-0">
-            {isJoined ? (
-              <button
-                type="button"
-                disabled={busyShiftId === s._id}
-                onClick={() => void handleJoinOrLeave(s, 'leave')}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-rose-600 text-white px-3.5 py-2 text-xs font-bold shadow-sm transition min-h-[38px]"
-                title="Klicken zum Austragen"
-              >
-                {isPendingMe ? <Ghost className="h-3.5 w-3.5" /> : <UserMinus className="h-3.5 w-3.5" />}
-                <span>
-                  {busyShiftId === s._id
-                    ? '...'
-                    : isPendingMe
-                    ? 'Eltern-OK offen (Austragen)'
-                    : 'Eingetragen ✓ (Austragen)'}
-                </span>
-              </button>
-            ) : myAbs ? (
-              <span className="inline-flex items-center gap-1 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-700 dark:text-rose-300 px-3 py-2 text-[11px] font-bold">
-                Abwesend ({USER_ABSENCE_REASON_LABELS[myAbs.reason]})
-              </span>
-            ) : isCompleted ? (
-              <span className="rounded-xl bg-[#E0E0E0] dark:bg-[#32363E] text-[#666] dark:text-[#A3A3A3] px-3 py-2 text-[11px] font-bold">
-                Abgeschlossen
-              </span>
-            ) : isFull ? (
-              <span className="inline-flex items-center gap-1 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 px-3 py-2 text-xs font-bold">
-                <Check className="h-3.5 w-3.5" /> Voll besetzt
-              </span>
-            ) : (
-              <button
-                type="button"
-                disabled={busyShiftId === s._id}
-                onClick={() => void handleJoinOrLeave(s, 'join')}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1473e6] hover:bg-[#0d66d0] disabled:opacity-50 text-white px-3.5 py-2 text-xs font-bold shadow-sm transition min-h-[38px]"
-              >
-                <UserPlus className="h-3.5 w-3.5" />
-                <span>{busyShiftId === s._id ? 'Speichert...' : 'Schicht übernehmen'}</span>
-              </button>
+            {!hasSlots && (
+              <>
+                {isJoined ? (
+                  <button
+                    type="button"
+                    disabled={busyKey === s._id}
+                    onClick={() => void handleJoinOrLeave(s, 'leave')}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-rose-600 text-white px-3.5 py-2 text-xs font-bold shadow-sm transition min-h-[38px]"
+                    title="Klicken zum Austragen"
+                  >
+                    {isPendingMe ? <Ghost className="h-3.5 w-3.5" /> : <UserMinus className="h-3.5 w-3.5" />}
+                    <span>
+                      {busyKey === s._id
+                        ? '...'
+                        : isPendingMe
+                        ? 'Eltern-OK offen (Austragen)'
+                        : 'Eingetragen ✓ (Austragen)'}
+                    </span>
+                  </button>
+                ) : myAbs ? (
+                  <span className="inline-flex items-center gap-1 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-700 dark:text-rose-300 px-3 py-2 text-[11px] font-bold">
+                    Abwesend ({USER_ABSENCE_REASON_LABELS[myAbs.reason]})
+                  </span>
+                ) : isCompleted ? (
+                  <span className="rounded-xl bg-[#E0E0E0] dark:bg-[#32363E] text-[#666] dark:text-[#A3A3A3] px-3 py-2 text-[11px] font-bold">
+                    Abgeschlossen
+                  </span>
+                ) : st.isFull ? (
+                  <span className="inline-flex items-center gap-1 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 px-3 py-2 text-xs font-bold">
+                    <Check className="h-3.5 w-3.5" /> Voll besetzt
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busyKey === s._id}
+                    onClick={() => void handleJoinOrLeave(s, 'join')}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1473e6] hover:bg-[#0d66d0] disabled:opacity-50 text-white px-3.5 py-2 text-xs font-bold shadow-sm transition min-h-[38px]"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" />
+                    <span>{busyKey === s._id ? 'Speichert...' : 'Schicht übernehmen'}</span>
+                  </button>
+                )}
+              </>
             )}
 
             {canManage && (
@@ -584,7 +632,7 @@ export function ShiftsModule({
                   })
                 }
                 className="p-2 rounded-xl border border-[#C0C0C0] dark:border-[#4A4E57] bg-[#F2F2F2] dark:bg-[#2F333B] hover:bg-[#E2E2E2] dark:hover:bg-[#3A3E46]"
-                title="Schicht bearbeiten / Helfer zuweisen"
+                title="Schicht / Posten bearbeiten oder Helfer zuweisen"
               >
                 <Edit3 className="h-3.5 w-3.5" />
               </button>
@@ -592,53 +640,178 @@ export function ShiftsModule({
           </div>
         </div>
 
-        {/* Eingeteilte Helfer-Chips */}
-        <div className="mt-2.5 pt-2.5 border-t border-[#E6E6E6] dark:border-[#343840] flex flex-wrap items-center gap-1.5">
-          {assignees.length === 0 ? (
-            <span className="text-[11px] text-[#777] dark:text-[#9A9A9A] italic">
-              Noch keine Helfer eingetragen – sei der Erste!
-            </span>
-          ) : (
-            assignees.map((uid) => {
-              const m = memberMap.get(uid);
-              const name = m?.displayName || 'Unbekannt';
-              const isPend = pendingSet.has(uid);
-              const isMe = uid === user._id;
-              return (
-                <span
-                  key={uid}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold border ${
-                    isPend
-                      ? 'bg-amber-100 dark:bg-amber-950/50 border-amber-400/70 text-amber-900 dark:text-amber-200 border-dashed'
-                      : isMe
-                      ? 'bg-emerald-600 text-white border-emerald-600'
-                      : 'bg-[#EDEDED] dark:bg-[#31353D] border-[#C8C8C8] dark:border-[#4A4E57] text-[#1E1E1E] dark:text-[#EAEAEA]'
-                  }`}
-                >
-                  <span className="h-4 w-4 rounded-full bg-black/15 text-[9px] font-extrabold inline-flex items-center justify-center shrink-0">
-                    {getInitials(name)}
-                  </span>
-                  <span>{name}</span>
-                  {isPend && (
-                    <span className="inline-flex items-center gap-0.5 text-[10px]">
-                      <Ghost className="h-3 w-3" /> Eltern-OK
-                    </span>
-                  )}
-                  {canManage && (
-                    <button
-                      type="button"
-                      onClick={() => void handlePlannerRemoveHelper(s, uid)}
-                      className="ml-0.5 rounded-full hover:bg-black/20 px-1 text-[11px] leading-none"
-                      title={`${name} aus dieser Schicht entfernen`}
-                    >
-                      ×
-                    </button>
-                  )}
+        {/* ================================================================
+            MODUS A: SCHICHT MIT OPTIONALEN POSTEN (z. B. Pferd / Pommes / Grill)
+           ================================================================ */}
+        {hasSlots ? (
+          <div className="mt-2.5 pt-2.5 border-t border-[#E6E6E6] dark:border-[#343840] space-y-2">
+            <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-[#555] dark:text-[#A8A8A8]">
+              <span className="inline-flex items-center gap-1">
+                <ListChecks className="h-3.5 w-3.5 text-indigo-500" />
+                Posten / Auswahl für diese Schicht:
+              </span>
+              {myAbs && (
+                <span className="text-rose-600 dark:text-rose-400">
+                  Du bist abwesend ({USER_ABSENCE_REASON_LABELS[myAbs.reason]})
                 </span>
-              );
-            })
-          )}
-        </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {slots.map((sl) => {
+                const slAssignees = sl.assigneeIds || [];
+                const slMax = typeof sl.maxHelpers === 'number' ? sl.maxHelpers : 1;
+                const slFull = slMax > 0 && slAssignees.length >= slMax;
+                const meInSlot = slAssignees.includes(user._id);
+                const slotBusy = busyKey === `${s._id}:${sl.id}`;
+
+                return (
+                  <div
+                    key={sl.id}
+                    className={`rounded-xl border px-3 py-2.5 flex flex-col gap-2 transition ${
+                      meInSlot
+                        ? 'bg-emerald-500/12 border-emerald-500/50'
+                        : 'bg-[#F6F6F8] dark:bg-[#1C1F24] border-[#D6D6DC] dark:border-[#3A3F48]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold text-[#1E1E1E] dark:text-[#F4F4F4] truncate">
+                          {sl.label}
+                        </div>
+                        <div className="text-[10px] font-bold text-[#666] dark:text-[#A3A3A3]">
+                          {slMax === 0
+                            ? `${slAssignees.length} Helfer (offen)`
+                            : slFull
+                            ? `Besetzt (${slAssignees.length}/${slMax})`
+                            : `${slAssignees.length} / ${slMax} • ${slMax - slAssignees.length} frei`}
+                        </div>
+                      </div>
+
+                      <div className="shrink-0">
+                        {meInSlot ? (
+                          <button
+                            type="button"
+                            disabled={slotBusy}
+                            onClick={() => void handleJoinOrLeave(s, 'leave', sl.id, sl.label)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-rose-600 text-white px-2.5 py-1.5 text-[11px] font-bold transition"
+                            title="Aus diesem Posten austragen"
+                          >
+                            {isPendingMe ? <Ghost className="h-3 w-3" /> : <Check className="h-3 w-3" />}
+                            <span>{slotBusy ? '...' : isPendingMe ? 'Eltern-OK' : 'Ich ✓'}</span>
+                          </button>
+                        ) : myAbs || isCompleted ? (
+                          <span className="text-[10px] font-bold text-[#888]">—</span>
+                        ) : slFull ? (
+                          <span className="inline-flex items-center gap-0.5 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 px-2 py-1 text-[10px] font-bold">
+                            Voll
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={slotBusy}
+                            onClick={() => void handleJoinOrLeave(s, 'join', sl.id, sl.label)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#1473e6] hover:bg-[#0d66d0] disabled:opacity-50 text-white px-2.5 py-1.5 text-[11px] font-bold shadow-sm transition"
+                          >
+                            <UserPlus className="h-3 w-3" />
+                            <span>{slotBusy ? '...' : 'Wählen'}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Eingeteilte Helfer in diesem Posten */}
+                    {slAssignees.length > 0 && (
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {slAssignees.map((uid) => {
+                          const m = memberMap.get(uid);
+                          const name = m?.displayName || 'Unbekannt';
+                          const isPend = pendingSet.has(uid);
+                          const isMe = uid === user._id;
+                          return (
+                            <span
+                              key={uid}
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold border ${
+                                isPend
+                                  ? 'bg-amber-100 dark:bg-amber-950/50 border-amber-400/70 text-amber-900 dark:text-amber-200 border-dashed'
+                                  : isMe
+                                  ? 'bg-emerald-600 text-white border-emerald-600'
+                                  : 'bg-white dark:bg-[#2C3038] border-[#C8C8C8] dark:border-[#4A4E57] text-[#1E1E1E] dark:text-[#EAEAEA]'
+                              }`}
+                            >
+                              <span>{name}</span>
+                              {isPend && <Ghost className="h-2.5 w-2.5" />}
+                              {canManage && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handlePlannerRemoveHelper(s, uid, sl.id)}
+                                  className="ml-0.5 rounded-full hover:bg-black/20 px-0.5 text-[11px] leading-none"
+                                  title={`${name} aus ${sl.label} entfernen`}
+                                >
+                                  ×
+                                </button>
+                              )}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          /* ================================================================
+             MODUS B: NORMALE SCHICHT OHNE POSTEN (Standard wie bisher)
+             ================================================================ */
+          <div className="mt-2.5 pt-2.5 border-t border-[#E6E6E6] dark:border-[#343840] flex flex-wrap items-center gap-1.5">
+            {assignees.length === 0 ? (
+              <span className="text-[11px] text-[#777] dark:text-[#9A9A9A] italic">
+                Noch keine Helfer eingetragen – sei der Erste!
+              </span>
+            ) : (
+              assignees.map((uid) => {
+                const m = memberMap.get(uid);
+                const name = m?.displayName || 'Unbekannt';
+                const isPend = pendingSet.has(uid);
+                const isMe = uid === user._id;
+                return (
+                  <span
+                    key={uid}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold border ${
+                      isPend
+                        ? 'bg-amber-100 dark:bg-amber-950/50 border-amber-400/70 text-amber-900 dark:text-amber-200 border-dashed'
+                        : isMe
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-[#EDEDED] dark:bg-[#31353D] border-[#C8C8C8] dark:border-[#4A4E57] text-[#1E1E1E] dark:text-[#EAEAEA]'
+                    }`}
+                  >
+                    <span className="h-4 w-4 rounded-full bg-black/15 text-[9px] font-extrabold inline-flex items-center justify-center shrink-0">
+                      {getInitials(name)}
+                    </span>
+                    <span>{name}</span>
+                    {isPend && (
+                      <span className="inline-flex items-center gap-0.5 text-[10px]">
+                        <Ghost className="h-3 w-3" /> Eltern-OK
+                      </span>
+                    )}
+                    {canManage && (
+                      <button
+                        type="button"
+                        onClick={() => void handlePlannerRemoveHelper(s, uid)}
+                        className="ml-0.5 rounded-full hover:bg-black/20 px-1 text-[11px] leading-none"
+                        title={`${name} aus dieser Schicht entfernen`}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </span>
+                );
+              })
+            )}
+          </div>
+        )}
       </div>
     );
   };
@@ -839,7 +1012,7 @@ export function ShiftsModule({
               Event- &amp; Schichtplaner
             </h1>
             <p className="text-[11px] sm:text-xs text-[#5A5A5A] dark:text-[#A3A3A3]">
-              Events mit eigenen Bereichen (Kasse, Pony führen, Springer...) • Automatisch im Kalender &amp; druckfertige Einsatzliste
+              Events mit Bereichen &amp; optionalen Posten (z. B. Pferd, Pommes, Grill) • Kalender-Sync &amp; Druckliste
             </p>
           </div>
         </div>
@@ -1151,11 +1324,11 @@ export function ShiftsModule({
                   const areaShifts = filteredDetailShifts.filter((s) => s.areaId === area.id);
                   const allAreaShifts = selectedEventShifts.filter((s) => s.areaId === area.id);
                   const areaFilled = allAreaShifts.reduce(
-                    (sum, s) => sum + (s.assigneeIds || []).length,
+                    (sum, s) => sum + getShiftSlotStats(s).filled,
                     0
                   );
                   const areaCap = allAreaShifts.reduce(
-                    (sum, s) => sum + (typeof s.maxHelpers === 'number' && s.maxHelpers > 0 ? s.maxHelpers : 0),
+                    (sum, s) => sum + getShiftSlotStats(s).capacity,
                     0
                   );
 
@@ -1267,7 +1440,7 @@ export function ShiftsModule({
               </div>
               <h2 className="text-base font-extrabold">Noch kein kommendes Event geplant</h2>
               <p className="text-xs text-[#5A5A5A] dark:text-[#A3A3A3] max-w-md mx-auto">
-                Lege ein Event wie z. B. das <strong>Ponyfest</strong> an, wähle deine Bereiche (Kasse, Pony führen, Aufstiegshilfe, Service, Grill / Kochen, Springer, Aufbau, Abbau) und erstelle Schichten zum Eintragen. Das Event erscheint automatisch auch im Team-Kalender!
+                Lege ein Event wie z. B. das <strong>Ponyfest</strong> an, wähle deine Bereiche (Kasse, Pony führen, Aufstiegshilfe, Service, Grill / Kochen, Springer, Aufbau, Abbau) und erstelle Schichten – optional mit Posten-Auswahl (Pferd, Pommes, Grill...).
               </p>
               {canManage && (
                 <button
@@ -1385,7 +1558,7 @@ export function ShiftsModule({
             <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#2F3238] border border-dashed border-[#A8A8A8] dark:border-[#525660] p-8 text-center space-y-2">
               <p className="text-sm font-bold">Du hast noch keine Schicht übernommen.</p>
               <p className="text-xs text-[#606060] dark:text-[#A3A3A3]">
-                Öffne ein Event und wähle dort einfach die Schichten aus, bei denen du helfen möchtest.
+                Öffne ein Event und wähle dort einfach die Schichten (und ggf. deinen Wunsch-Posten) aus.
               </p>
               <button
                 type="button"
@@ -1401,6 +1574,7 @@ export function ShiftsModule({
                 const ev = s.eventId ? eventMap.get(s.eventId) : null;
                 const isPend = (s.pendingAssigneeIds || []).includes(user._id);
                 const isPast = s.date < todayStr;
+                const mySlotLabels = getUserSlotLabels(s, user._id);
                 return (
                   <div
                     key={s._id}
@@ -1421,6 +1595,14 @@ export function ShiftsModule({
                         >
                           {s.areaName || s.categoryName || s.title}
                         </span>
+                        {mySlotLabels.map((lbl) => (
+                          <span
+                            key={lbl}
+                            className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-500/35 text-indigo-800 dark:text-indigo-200"
+                          >
+                            <ListChecks className="h-3 w-3" /> {lbl}
+                          </span>
+                        ))}
                         {isPend && (
                           <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300">
                             <Ghost className="h-3 w-3" /> Wartet auf Eltern-Bestätigung
@@ -1455,7 +1637,7 @@ export function ShiftsModule({
                       {!isPast && (
                         <button
                           type="button"
-                          disabled={busyShiftId === s._id}
+                          disabled={busyKey === s._id}
                           onClick={() => void handleJoinOrLeave(s, 'leave')}
                           className="rounded-xl bg-rose-600 hover:bg-rose-700 text-white px-3 py-1.5 text-xs font-bold"
                         >
@@ -1596,6 +1778,7 @@ export function ShiftsModule({
         <EventEditorModal
           mode={eventModal.mode}
           event={eventModal.event}
+          horses={horses}
           shiftCountByArea={
             eventModal.event
               ? (shiftsByEventId.get(eventModal.event._id) || []).reduce<Record<string, number>>(
@@ -1629,6 +1812,7 @@ export function ShiftsModule({
           initialAreaId={shiftModal.initialAreaId}
           editingShift={shiftModal.editingShift}
           members={members}
+          horses={horses}
           userAbsences={userAbsences}
           onSaved={async () => {
             await loadData();

@@ -10,11 +10,17 @@ import { CalendarEventRecord, ShiftEventArea } from '@/types';
 
 export const dynamic = 'force-dynamic';
 
+const slotTemplateSchema = z.object({
+  label: z.string().min(1).max(60),
+  maxHelpers: z.number().int().min(0).max(50).optional().default(1),
+});
+
 const areaInputSchema = z.object({
   id: z.string().min(1).max(80).optional(),
   name: z.string().min(1).max(80),
   colorHex: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().default('#1473e6'),
   description: z.string().max(240).optional().default(''),
+  defaultSlots: z.array(slotTemplateSchema).max(40).optional().default([]),
   order: z.number().int().min(0).max(500).optional(),
 });
 
@@ -88,6 +94,12 @@ export async function PATCH(
         name: a.name.trim(),
         colorHex: normalizeHexColor(a.colorHex, nextColor),
         description: (a.description || '').trim(),
+        defaultSlots: (a.defaultSlots || [])
+          .filter((sl) => sl.label.trim().length > 0)
+          .map((sl) => ({
+            label: sl.label.trim().slice(0, 60),
+            maxHelpers: typeof sl.maxHelpers === 'number' && sl.maxHelpers >= 0 ? sl.maxHelpers : 1,
+          })),
         order: typeof a.order === 'number' ? a.order : idx,
       }));
 

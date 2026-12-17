@@ -16,7 +16,7 @@ import {
   SHIFT_TYPE_META,
   timeToMinutes,
 } from '@/lib/shifts';
-import { ShiftCategoryRecord, ShiftRecord, ShiftType } from '@/types';
+import { ShiftCategoryRecord, ShiftRecord, ShiftRoleSlot, ShiftType } from '@/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,6 +36,12 @@ const createShiftSchema = z.object({
   areaId: z.string().nullable().optional(),
   areaName: z.string().max(80).nullable().optional(),
   maxHelpers: z.number().int().min(0).max(100).optional(),
+  roleSlots: z.array(z.object({
+    id: z.string().min(1).max(80).optional(),
+    label: z.string().min(1).max(60),
+    maxHelpers: z.number().int().min(0).max(50).optional().default(1),
+    assigneeIds: z.array(z.string()).optional().default([]),
+  })).max(40).optional(),
   title: z.string().min(1, 'Schicht- oder Event-Titel erforderlich').max(140),
   shiftType: z.enum(['frueh', 'spaet', 'nacht', 'ganztag', 'event', 'bereitschaft', 'custom']).default('custom'),
   categoryId: z.string().nullable().optional(),
@@ -560,7 +566,28 @@ export async function POST(req: NextRequest) {
     const seriesId = dates.length > 1 ? crypto.randomUUID() : null;
     const now = new Date().toISOString();
     const createdByName = user.profile.displayName || user.username;
-    const uniqueAssignees = Array.from(new Set(d.assigneeIds));
+    const normalizedRoleSlots: ShiftRoleSlot[] = (d.roleSlots || [])
+      .filter((sl) => sl.label.trim().length > 0)
+      .map((sl) => ({
+        id: (sl.id || crypto.randomUUID()).trim(),
+        label: sl.label.trim().slice(0, 60),
+        maxHelpers: typeof sl.maxHelpers === 'number' && sl.maxHelpers >= 0 ? sl.maxHelpers : 1,
+        assigneeIds: Array.from(new Set(sl.assigneeIds || [])),
+      }));
+    const uniqueAssignees =
+      normalizedRoleSlots.length > 0
+        ? Array.from(new Set(normalizedRoleSlots.flatMap((sl) => sl.assigneeIds)))
+        : Array.from(new Set(d.assigneeIds));
+    const computedMaxHelpers =
+      normalizedRoleSlots.length > 0
+        ? normalizedRoleSlots.some((sl) => sl.maxHelpers === 0)
+          ? 0
+          : normalizedRoleSlots.reduce((sum, sl) => sum + sl.maxHelpers, 0)
+        : typeof d.maxHelpers === 'number'
+        ? d.maxHelpers
+        : resolvedEventId
+        ? 2
+        : 0;
     const finalEndDate = dates[dates.length - 1] || null;
 
     let autoSlot: 0 | 1 = d.columnSlot === 1 ? 1 : 0;
@@ -585,7 +612,8 @@ export async function POST(req: NextRequest) {
       eventTitle: resolvedEventTitle,
       areaId: resolvedAreaId,
       areaName: resolvedAreaName,
-      maxHelpers: typeof d.maxHelpers === 'number' ? d.maxHelpers : (resolvedEventId ? 2 : 0),
+      maxHelpers: computedMaxHelpers,
+      roleSlots: normalizedRoleSlots.length > 0 ? normalizedRoleSlots.map((sl) => ({ ...sl, id: dates.length > 1 ? crypto.randomUUID() : sl.id })) : undefined,
       title: d.title.trim(),
       shiftType: resolvedEventId ? 'event' : d.shiftType,
       categoryId: resolvedCategoryId,

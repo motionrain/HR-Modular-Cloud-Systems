@@ -3,33 +3,49 @@
 import React, { useState } from 'react';
 import {
   X, Plus, Trash2, Calendar as CalIcon, ArrowUp, ArrowDown,
-  Sparkles, Check, AlertCircle, Copy, MapPin, Clock,
+  Sparkles, Check, AlertCircle, Copy, MapPin, Clock, ListChecks,
 } from 'lucide-react';
-import { CalendarColor, ShiftEventArea, ShiftEventRecord, ShiftEventStatus } from '@/types';
+import {
+  CalendarColor,
+  ShiftEventArea,
+  ShiftEventRecord,
+  ShiftEventStatus,
+  ShiftRoleSlotTemplate,
+} from '@/types';
 import {
   COLOR_SWATCH_PRESETS,
   EVENT_AREA_PRESETS,
   EVENT_COLOR_PRESETS,
   formatDateYmd,
+  SLOT_TEMPLATE_GROUPS,
 } from '@/lib/shifts';
+
+export interface EventHorseOption {
+  _id: string;
+  name: string;
+  colorHex: string;
+}
 
 interface DraftArea {
   id: string;
   name: string;
   colorHex: string;
   description: string;
+  defaultSlots: ShiftRoleSlotTemplate[];
   existingShiftCount?: number;
 }
 
 export function EventEditorModal({
   mode,
   event,
+  horses = [],
   shiftCountByArea,
   onSaved,
   onClose,
 }: {
   mode: 'create' | 'edit' | 'duplicate';
   event?: ShiftEventRecord | null;
+  horses?: EventHorseOption[];
   shiftCountByArea?: Record<string, number>;
   onSaved: (savedEvent: ShiftEventRecord) => Promise<void>;
   onClose: () => void;
@@ -68,11 +84,19 @@ export function EventEditorModal({
         name: a.name,
         colorHex: a.colorHex || '#1473e6',
         description: a.description || '',
+        defaultSlots: (a.defaultSlots || []).map((sl) => ({
+          label: sl.label,
+          maxHelpers: typeof sl.maxHelpers === 'number' ? sl.maxHelpers : 1,
+        })),
         existingShiftCount: mode === 'edit' ? (shiftCountByArea?.[a.id] || 0) : 0,
       }));
     }
     return [];
   });
+
+  const [expandedSlotAreaId, setExpandedSlotAreaId] = useState<string | null>(null);
+  const [draftSlotLabel, setDraftSlotLabel] = useState('');
+  const [draftSlotCap, setDraftSlotCap] = useState(1);
 
   const [newAreaName, setNewAreaName] = useState('');
   const [newAreaColor, setNewAreaColor] = useState('#1473e6');
@@ -109,6 +133,7 @@ export function EventEditorModal({
           name: preset.name,
           colorHex: preset.colorHex,
           description: preset.description,
+          defaultSlots: [],
           existingShiftCount: 0,
         },
       ]);
@@ -125,6 +150,7 @@ export function EventEditorModal({
             name: p.name,
             colorHex: p.colorHex,
             description: p.description,
+            defaultSlots: [],
             existingShiftCount: 0,
           });
         }
@@ -148,6 +174,7 @@ export function EventEditorModal({
         name: trimmed,
         colorHex: newAreaColor,
         description: newAreaDesc.trim(),
+        defaultSlots: [],
         existingShiftCount: 0,
       },
     ]);
@@ -187,6 +214,46 @@ export function EventEditorModal({
     setAreas((prev) => prev.map((a, i) => (i === idx ? { ...a, ...patch } : a)));
   };
 
+  const addDefaultSlotToArea = (idx: number, label: string, maxHelpers: number) => {
+    const clean = label.trim().slice(0, 60);
+    if (!clean) return;
+    setAreas((prev) =>
+      prev.map((a, i) => {
+        if (i !== idx) return a;
+        if (a.defaultSlots.some((s) => s.label.toLowerCase() === clean.toLowerCase())) return a;
+        return {
+          ...a,
+          defaultSlots: [...a.defaultSlots, { label: clean, maxHelpers }],
+        };
+      })
+    );
+  };
+
+  const applyDefaultSlotsTemplate = (idx: number, templates: ShiftRoleSlotTemplate[]) => {
+    setAreas((prev) =>
+      prev.map((a, i) => {
+        if (i !== idx) return a;
+        const merged = [...a.defaultSlots];
+        for (const t of templates) {
+          if (!merged.some((s) => s.label.toLowerCase() === t.label.toLowerCase())) {
+            merged.push({ label: t.label, maxHelpers: t.maxHelpers });
+          }
+        }
+        return { ...a, defaultSlots: merged };
+      })
+    );
+  };
+
+  const removeDefaultSlotFromArea = (areaIdx: number, slotIdx: number) => {
+    setAreas((prev) =>
+      prev.map((a, i) =>
+        i === areaIdx
+          ? { ...a, defaultSlots: a.defaultSlots.filter((_, si) => si !== slotIdx) }
+          : a
+      )
+    );
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
@@ -203,6 +270,9 @@ export function EventEditorModal({
           name: a.name.trim(),
           colorHex: a.colorHex,
           description: a.description.trim(),
+          defaultSlots: a.defaultSlots
+            .filter((sl) => sl.label.trim().length > 0)
+            .map((sl) => ({ label: sl.label.trim(), maxHelpers: sl.maxHelpers })),
           order: idx,
         }));
 
@@ -272,7 +342,7 @@ export function EventEditorModal({
                   : 'Neues Event mit Bereichen anlegen'}
               </h3>
               <p className="text-[11px] text-[#555555] dark:text-[#A3A3A3]">
-                Sofort für alle Mitglieder sichtbar • Bereiche &amp; Schichten jederzeit erweiterbar
+                Sofort für alle Mitglieder sichtbar • Bereiche &amp; optionale Posten jederzeit erweiterbar
               </p>
             </div>
           </div>
@@ -297,7 +367,7 @@ export function EventEditorModal({
 
           {mode === 'duplicate' && (
             <div className="rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-300 dark:border-sky-800 text-sky-900 dark:text-sky-200 px-3.5 py-2.5 text-xs">
-              Alle Bereiche und die gesamte Schicht-Struktur werden automatisch auf das neue Startdatum übertragen (ohne alte Helfer-Einträge).
+              Alle Bereiche, Posten-Einteilungen und die gesamte Schicht-Struktur werden automatisch auf das neue Startdatum übertragen (ohne alte Helfer-Einträge).
             </div>
           )}
 
@@ -458,10 +528,10 @@ export function EventEditorModal({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h4 className="text-xs sm:text-sm font-extrabold text-[#1E1E1E] dark:text-[#F2F2F2]">
-                  Bereiche / Stationen festlegen ({areas.length})
+                  Bereiche / Tätigkeiten festlegen ({areas.length})
                 </h4>
                 <p className="text-[11px] text-[#555555] dark:text-[#A3A3A3]">
-                  Klicke auf Vorlagen oder erstelle beliebig viele eigene Bereiche (z. B. Kasse, Pony führen, Springer, Aufbau...)
+                  Klicke auf Vorlagen oder erstelle eigene Bereiche. Über „Posten“ kannst du optional Unter-Einteilungen (z. B. Ponys, Pommes, Grill) vorbelegen.
                 </p>
               </div>
               <button
@@ -506,7 +576,7 @@ export function EventEditorModal({
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-1">
               <input
                 type="text"
-                placeholder="Eigenen Bereich eingeben (z. B. Parkplatz, Tombola, Fotograf)..."
+                placeholder="Eigenen Bereich eingeben (z. B. Parkplatz, Küche, Tombola)..."
                 value={newAreaName}
                 onChange={(e) => setNewAreaName(e.target.value)}
                 onKeyDown={(e) => {
@@ -557,65 +627,189 @@ export function EventEditorModal({
               </div>
             ) : (
               <div className="space-y-2">
-                {areas.map((area, idx) => (
-                  <div
-                    key={area.id}
-                    className="flex flex-wrap sm:flex-nowrap items-center gap-2 rounded-xl bg-white dark:bg-[#1E2126] border border-[#C6C6C6] dark:border-[#444850] px-2.5 py-2"
-                  >
-                    <input
-                      type="color"
-                      value={area.colorHex}
-                      onChange={(e) => updateAreaField(idx, { colorHex: e.target.value })}
-                      className="h-7 w-7 rounded border-0 cursor-pointer bg-transparent shrink-0"
-                    />
-                    <input
-                      type="text"
-                      value={area.name}
-                      onChange={(e) => updateAreaField(idx, { name: e.target.value })}
-                      className="flex-1 min-w-[130px] rounded-lg border border-transparent hover:border-[#C0C0C0] focus:border-[#1473e6] bg-transparent px-2 py-1 text-xs font-bold outline-none"
-                    />
-                    <input
-                      type="text"
-                      value={area.description}
-                      placeholder="Hinweis..."
-                      onChange={(e) => updateAreaField(idx, { description: e.target.value })}
-                      className="flex-1 min-w-[130px] rounded-lg border border-transparent hover:border-[#C0C0C0] focus:border-[#1473e6] bg-transparent px-2 py-1 text-[11px] text-[#555555] dark:text-[#A3A3A3] outline-none"
-                    />
-                    {(area.existingShiftCount || 0) > 0 && (
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#E6E6E6] dark:bg-[#32363E] text-[#444] dark:text-[#CCC] shrink-0">
-                        {area.existingShiftCount} Schicht(en)
-                      </span>
-                    )}
-                    <div className="flex items-center gap-0.5 shrink-0">
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        onClick={() => moveArea(idx, -1)}
-                        className="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10 disabled:opacity-30"
-                        title="Nach oben"
-                      >
-                        <ArrowUp className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === areas.length - 1}
-                        onClick={() => moveArea(idx, 1)}
-                        className="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10 disabled:opacity-30"
-                        title="Nach unten"
-                      >
-                        <ArrowDown className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => removeArea(idx)}
-                        className="p-1 rounded text-rose-600 hover:bg-rose-500/15"
-                        title="Bereich entfernen"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                {areas.map((area, idx) => {
+                  const isExpanded = expandedSlotAreaId === area.id;
+                  return (
+                    <div
+                      key={area.id}
+                      className="rounded-xl bg-white dark:bg-[#1E2126] border border-[#C6C6C6] dark:border-[#444850] px-2.5 py-2 space-y-2"
+                    >
+                      <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                        <input
+                          type="color"
+                          value={area.colorHex}
+                          onChange={(e) => updateAreaField(idx, { colorHex: e.target.value })}
+                          className="h-7 w-7 rounded border-0 cursor-pointer bg-transparent shrink-0"
+                        />
+                        <input
+                          type="text"
+                          value={area.name}
+                          onChange={(e) => updateAreaField(idx, { name: e.target.value })}
+                          className="flex-1 min-w-[120px] rounded-lg border border-transparent hover:border-[#C0C0C0] focus:border-[#1473e6] bg-transparent px-2 py-1 text-xs font-bold outline-none"
+                        />
+                        <input
+                          type="text"
+                          value={area.description}
+                          placeholder="Hinweis..."
+                          onChange={(e) => updateAreaField(idx, { description: e.target.value })}
+                          className="flex-1 min-w-[110px] rounded-lg border border-transparent hover:border-[#C0C0C0] focus:border-[#1473e6] bg-transparent px-2 py-1 text-[11px] text-[#555555] dark:text-[#A3A3A3] outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setExpandedSlotAreaId(isExpanded ? null : area.id);
+                            setDraftSlotLabel('');
+                            setDraftSlotCap(1);
+                          }}
+                          className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-bold border transition shrink-0 ${
+                            area.defaultSlots.length > 0 || isExpanded
+                              ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-700 dark:text-indigo-300'
+                              : 'bg-[#F2F2F2] dark:bg-[#2C3038] border-[#C8C8C8] dark:border-[#4E525B] text-[#555] dark:text-[#CCC]'
+                          }`}
+                          title="Optionale Unter-Einteilung / Posten für diesen Bereich (z. B. Pferdenamen oder Pommes, Grill)"
+                        >
+                          <ListChecks className="h-3 w-3" />
+                          <span>
+                            {area.defaultSlots.length > 0
+                              ? `${area.defaultSlots.length} Posten`
+                              : 'Posten (optional)'}
+                          </span>
+                        </button>
+                        {(area.existingShiftCount || 0) > 0 && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#E6E6E6] dark:bg-[#32363E] text-[#444] dark:text-[#CCC] shrink-0">
+                            {area.existingShiftCount} Schicht(en)
+                          </span>
+                        )}
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => moveArea(idx, -1)}
+                            className="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10 disabled:opacity-30"
+                            title="Nach oben"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === areas.length - 1}
+                            onClick={() => moveArea(idx, 1)}
+                            className="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10 disabled:opacity-30"
+                            title="Nach unten"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeArea(idx)}
+                            className="p-1 rounded text-rose-600 hover:bg-rose-500/15"
+                            title="Bereich entfernen"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Aufklappbare Standard-Posten-Vorlage pro Bereich (100% optional) */}
+                      {isExpanded && (
+                        <div className="rounded-xl bg-[#F4F4F6] dark:bg-[#262A31] border border-[#D4D4DC] dark:border-[#3E434D] p-2.5 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <span className="text-[11px] font-bold text-[#333] dark:text-[#E2E2E2]">
+                              Optionale Standard-Posten für „{area.name}“ (werden bei neuen Schichten vorausgewählt)
+                            </span>
+                            <div className="flex flex-wrap items-center gap-1">
+                              {horses.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    applyDefaultSlotsTemplate(
+                                      idx,
+                                      horses.map((h) => ({ label: h.name, maxHelpers: 1 }))
+                                    )
+                                  }
+                                  className="rounded-lg bg-purple-600/15 hover:bg-purple-600/25 border border-purple-500/35 text-purple-800 dark:text-purple-200 px-2 py-0.5 text-[10px] font-bold"
+                                >
+                                  + Pferde aus Pony-Plan ({horses.length})
+                                </button>
+                              )}
+                              {SLOT_TEMPLATE_GROUPS.map((grp) => (
+                                <button
+                                  key={grp.id}
+                                  type="button"
+                                  onClick={() => applyDefaultSlotsTemplate(idx, grp.slots)}
+                                  className="rounded-lg bg-sky-600/10 hover:bg-sky-600/20 border border-sky-500/30 text-sky-800 dark:text-sky-200 px-2 py-0.5 text-[10px] font-bold"
+                                >
+                                  + {grp.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <input
+                              type="text"
+                              placeholder="Posten eingeben (z. B. Hummel, Pommes, Grill)..."
+                              value={draftSlotLabel}
+                              onChange={(e) => setDraftSlotLabel(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  addDefaultSlotToArea(idx, draftSlotLabel, draftSlotCap);
+                                  setDraftSlotLabel('');
+                                }
+                              }}
+                              className="flex-1 min-w-[160px] rounded-lg border border-[#B8B8B8] dark:border-[#525660] bg-white dark:bg-[#1B1E23] px-2.5 py-1 text-xs outline-none focus:border-[#1473e6]"
+                            />
+                            <select
+                              value={draftSlotCap}
+                              onChange={(e) => setDraftSlotCap(Number(e.target.value))}
+                              className="rounded-lg border border-[#B8B8B8] dark:border-[#525660] bg-white dark:bg-[#1B1E23] px-2 py-1 text-xs font-semibold"
+                            >
+                              <option value={1}>1 Helfer</option>
+                              <option value={2}>2 Helfer</option>
+                              <option value={3}>3 Helfer</option>
+                              <option value={0}>Unbegrenzt</option>
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                addDefaultSlotToArea(idx, draftSlotLabel, draftSlotCap);
+                                setDraftSlotLabel('');
+                              }}
+                              disabled={!draftSlotLabel.trim()}
+                              className="rounded-lg bg-[#1473e6] hover:bg-[#0d66d0] disabled:opacity-50 text-white px-2.5 py-1 text-xs font-bold"
+                            >
+                              + Posten
+                            </button>
+                          </div>
+
+                          {area.defaultSlots.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 pt-0.5">
+                              {area.defaultSlots.map((sl, si) => (
+                                <span
+                                  key={`${sl.label}_${si}`}
+                                  className="inline-flex items-center gap-1 rounded-full bg-white dark:bg-[#1B1E23] border border-[#C6C6C6] dark:border-[#4A4E57] px-2.5 py-0.5 text-[11px] font-bold"
+                                >
+                                  <span>{sl.label}</span>
+                                  <span className="text-[10px] text-[#666] dark:text-[#AAA]">
+                                    ({sl.maxHelpers === 0 ? '∞' : `${sl.maxHelpers}×`})
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => removeDefaultSlotFromArea(idx, si)}
+                                    className="text-rose-600 hover:text-rose-500 ml-0.5 font-extrabold"
+                                  >
+                                    ×
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
