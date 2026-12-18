@@ -23,6 +23,7 @@ import {
   MoreHorizontal,
 } from 'lucide-react';
 import { ChatChannel, ChatMessage, CloudNode, PublicUser, UserRole } from '@/types';
+import { subscribeRealtimeTopics } from '@/lib/realtime-client';
 import { getInitials, isUserOnline } from '@/lib/format';
 import { DEFAULT_SYSTEM_ROLE_STYLES, getRoleBadgeStyle } from '@/lib/roles';
 import { AttachableFile, AttachFileModal } from '@/components/chat/AttachFileModal';
@@ -194,14 +195,65 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
     setChatSearchOpen(false);
     setChatSearchQuery('');
     void loadMessages(activeChannelId, false);
+
+    // Echtzeit-Empfang via SSE: neue Nachrichten sofort ohne Extra-Request einhaengen!
+    const unsubRealtime = subscribeRealtimeTopics(
+      ['chat'],
+      (ev) => {
+        if (ev.action === 'message_created' && ev.channelId === activeChannelId && ev.message) {
+          const incoming = ev.message;
+          setMessages((prev) =>
+            prev.some((m) => m._id === incoming._id) ? prev : [...prev, incoming]
+          );
+          const preview =
+            incoming.content?.trim() ||
+            (incoming.gifUrl
+              ? '🎞️ GIF'
+              : incoming.attachedNodeName
+              ? `📎 ${incoming.attachedNodeName}`
+              : '');
+          setChannels((prev) =>
+            prev.map((c) =>
+              c._id === activeChannelId
+                ? {
+                    ...c,
+                    lastMessage: preview || c.lastMessage,
+                    lastMessageAt: incoming.createdAt,
+                    unreadCount: 0,
+                  }
+                : c
+            )
+          );
+          if (incoming.senderId !== user._id && document.visibilityState === 'visible') {
+            void fetch('/api/notifications', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'mark_chat_channel', channelId: activeChannelId }),
+            }).then(() => window.dispatchEvent(new Event('hr-notifications-changed')));
+          }
+          return;
+        }
+        if (ev.channelId === activeChannelId || ev.topic === 'all' || !ev.channelId) {
+          void loadMessages(activeChannelId, true);
+        }
+        void loadChannels(false);
+      },
+      0
+    );
+
+    // Leichter Sicherheits-Fallback (25s statt 3,5s Dauerpolling)
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') {
         void loadMessages(activeChannelId, true);
         void loadChannels(false);
       }
-    }, 3500);
-    return () => clearInterval(timer);
-  }, [activeChannelId, loadChannels, loadMessages]);
+    }, 25_000);
+
+    return () => {
+      unsubRealtime();
+      clearInterval(timer);
+    };
+  }, [activeChannelId, loadChannels, loadMessages, user._id]);
 
   useEffect(() => {
     if (!chatSearchQuery && messages.length > prevMsgCountRef.current) {

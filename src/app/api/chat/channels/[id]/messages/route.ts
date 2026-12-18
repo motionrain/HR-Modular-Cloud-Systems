@@ -8,6 +8,7 @@ import { isGlobalNode } from '@/lib/global-folder';
 import { ChatMessage, ChatReplySnapshot } from '@/types';
 import { getRoleManagerSettings, resolveUserCustomRoles } from '@/lib/role-manager';
 import { markChatChannelRead } from '@/lib/notifications';
+import { publishRealtimeEvent } from '@/lib/realtime';
 
 const sendMessageSchema = z.object({
   content: z.string().max(4000).optional().default(''),
@@ -260,6 +261,24 @@ export async function POST(
 
     await messages.insertOne(msg);
     await markChatChannelRead(user._id, channel._id);
+    const recipients = channel.isDirect ? channel.members : null;
+    publishRealtimeEvent({
+      topic: 'chat',
+      action: 'message_created',
+      actorId: user._id,
+      channelId: channel._id,
+      targetUserIds: recipients,
+      message: msg,
+    });
+    publishRealtimeEvent({
+      topic: 'notifications',
+      action: 'chat_unread',
+      actorId: user._id,
+      channelId: channel._id,
+      targetUserIds: channel.isDirect
+        ? channel.members.filter((uid) => uid !== user._id)
+        : null,
+    });
     return NextResponse.json({ message: msg }, { status: 201 });
   } catch (err) {
     console.error('POST /api/chat/channels/[id]/messages error:', err);

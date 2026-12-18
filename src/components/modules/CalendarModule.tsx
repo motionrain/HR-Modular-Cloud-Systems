@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { CalendarColor, CalendarEventRecord, PublicUser } from '@/types';
 import { IconCalendar } from '@/components/icons/HRIcons';
+import { subscribeRealtimeTopics } from '@/lib/realtime-client';
 
 const WEEKDAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 const MONTHS = [
@@ -54,8 +55,8 @@ export function CalendarModule({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadEvents = useCallback(async () => {
-    setLoading(true);
+  const loadEvents = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await fetch('/api/calendar', { cache: 'no-store' });
       if (res.ok) {
@@ -63,12 +64,18 @@ export function CalendarModule({
         setEvents(json.events || []);
       }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     void loadEvents();
+    const unsubRealtime = subscribeRealtimeTopics(
+      ['calendar', 'shifts'],
+      () => void loadEvents(true),
+      180
+    );
+    return () => unsubRealtime();
   }, [loadEvents]);
 
   const openCreateForDay = (dateObj: Date) => {

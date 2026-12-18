@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { getCollections } from '@/lib/db';
+import { publishRealtimeEvent } from '@/lib/realtime';
 import { formatYmdShortDe, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
 import {
   ModuleId,
@@ -41,6 +42,11 @@ export async function createNotifications(
       readAt: null,
     }));
     await userNotifications.insertMany(docs);
+    publishRealtimeEvent({
+      topic: 'notifications',
+      action: 'created',
+      targetUserIds: Array.from(new Set(docs.map((d) => d.userId))),
+    });
   } catch (err) {
     console.error('createNotifications error:', err);
   }

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
+import { publishRealtimeEvent } from '@/lib/realtime';
 import { ChatReaction } from '@/types';
 
 const reactSchema = z.object({
@@ -54,6 +55,7 @@ export async function POST(
     const cleaned = current.filter((r) => r.userIds.length > 0);
     await messages.updateOne({ _id: msg._id }, { $set: { reactions: cleaned } });
 
+    publishRealtimeEvent({ topic: 'chat', action: 'message_reacted', actorId: user._id, channelId: msg.channelId, targetUserIds: channel.isDirect ? channel.members : null });
     return NextResponse.json({ reactions: cleaned });
   } catch (err) {
     console.error('POST /api/chat/messages/[id]/react error:', err);

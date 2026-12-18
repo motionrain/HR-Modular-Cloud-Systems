@@ -39,6 +39,12 @@ import { ParentApprovalBanner } from '@/components/pony/ParentApprovalBanner';
 import { PwaInstallGuideModal, usePwaInstall } from '@/components/PwaInstallManager';
 import { NotificationBell } from '@/components/NotificationBell';
 import {
+  ClientRealtimeEvent,
+  emitClientRealtimeEvent,
+  REALTIME_BROADCAST_CHANNEL,
+  subscribeRealtimeTopics,
+} from '@/lib/realtime-client';
+import {
   HRBrandLogo,
   IconDashboard,
   IconFiles,
@@ -223,12 +229,83 @@ export function CloudShell({
     void loadMyAbsence();
     const handler = () => void loadMyAbsence();
     window.addEventListener('hr-absences-changed', handler);
-    return () => window.removeEventListener('hr-absences-changed', handler);
+    const unsubRealtime = subscribeRealtimeTopics(['absences'], handler, 200);
+    return () => {
+      window.removeEventListener('hr-absences-changed', handler);
+      unsubRealtime();
+    };
   }, [loadMyAbsence]);
+
+  // Zentrale Echtzeit-Synchronisierung (1 SSE-Verbindung fuer alle Module + Tab-Abgleich)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof EventSource === 'undefined') return;
+    let es: EventSource | null = null;
+    let hasConnectedOnce = false;
+    let hiddenSince: number | null = null;
+    let bc: BroadcastChannel | null = null;
+
+    const connect = () => {
+      try {
+        es = new EventSource('/api/realtime/stream');
+        es.addEventListener('connected', () => {
+          if (hasConnectedOnce) {
+            // Nach Reconnect (z. B. Handy WLAN <-> 5G) einmalig alle aktiven Ansichten abgleichen
+            emitClientRealtimeEvent({ topic: 'all', isReconnect: true, ts: Date.now() }, false);
+          }
+          hasConnectedOnce = true;
+        });
+        es.addEventListener('update', (msgEvent) => {
+          try {
+            const parsed = JSON.parse((msgEvent as MessageEvent).data) as ClientRealtimeEvent;
+            if (parsed && parsed.topic) {
+              emitClientRealtimeEvent(parsed, true);
+            }
+          } catch {
+            // ignorieren
+          }
+        });
+      } catch {
+        // Fallback-Intervalle in den Modulen uebernehmen automatisch
+      }
+    };
+
+    connect();
+
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        bc = new BroadcastChannel(REALTIME_BROADCAST_CHANNEL);
+        bc.onmessage = (ev) => {
+          if (ev.data && ev.data.topic) {
+            emitClientRealtimeEvent(ev.data as ClientRealtimeEvent, false);
+          }
+        };
+      } catch {
+        bc = null;
+      }
+    }
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenSince = Date.now();
+      } else if (document.visibilityState === 'visible') {
+        if (hiddenSince !== null && Date.now() - hiddenSince > 8_000) {
+          emitClientRealtimeEvent({ topic: 'all', isReconnect: true, ts: Date.now() }, false);
+        }
+        hiddenSince = null;
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (es) es.close();
+      if (bc) bc.close();
+    };
+  }, [user._id]);
 
   const quotaPct = getQuotaPercent(user.usedBytes, user.quotaBytes);
 
-  const navigateTo = (id: ModuleId, anim?: 'left' | 'right') => {
+  const navigateTo = React.useCallback((id: ModuleId, anim?: 'left' | 'right') => {
     if (id === 'pony') setHomeTab('pony');
     if (id === 'dashboard') setHomeTab('dashboard');
     setSwipeDirAnim(anim || null);
@@ -238,7 +315,24 @@ export function CloudShell({
     if (mainRef.current) {
       mainRef.current.scrollTo({ top: 0, behavior: 'auto' });
     }
-  };
+  }, []);
+
+  const handleBellNavigate = React.useCallback(
+    ({
+      module,
+      eventId,
+      channelId,
+    }: {
+      module: ModuleId;
+      eventId?: string | null;
+      channelId?: string | null;
+    }) => {
+      if (eventId) setPendingShiftEventId(eventId);
+      if (channelId) setPendingChatChannelId(channelId);
+      navigateTo(module);
+    },
+    [navigateTo]
+  );
 
   const navItems: Array<{
     id: ModuleId;
@@ -486,11 +580,7 @@ export function CloudShell({
 
             <NotificationBell
               userId={user._id}
-              onNavigate={({ module, eventId, channelId }) => {
-                if (eventId) setPendingShiftEventId(eventId);
-                if (channelId) setPendingChatChannelId(channelId);
-                navigateTo(module);
-              }}
+              onNavigate={handleBellNavigate}
             />
 
             <div className="relative">

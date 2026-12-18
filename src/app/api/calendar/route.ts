@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
+import { publishRealtimeEvent } from '@/lib/realtime';
 import { CalendarEventRecord } from '@/types';
 
 const createEventSchema = z.object({
@@ -67,6 +68,7 @@ export async function POST(req: NextRequest) {
 
     const { calendarEvents } = await getCollections();
     await calendarEvents.insertOne(record);
+    publishRealtimeEvent({ topic: 'calendar', action: 'created', actorId: user._id, eventId: record._id });
     return NextResponse.json({ event: record }, { status: 201 });
   } catch (err) {
     console.error('POST /api/calendar error:', err);

@@ -5,6 +5,7 @@ import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { canUserManagePonyPlanEffective } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
+import { publishRealtimeEvent } from '@/lib/realtime';
 import { isFooterHorse, PONY_FOOTER_HORSE_ID } from '@/lib/pony';
 import { PonyHorseRecord } from '@/types';
 
@@ -73,6 +74,7 @@ export async function POST(req: NextRequest) {
         details: `Pferd / Zeile „${existing.name}“ -> „${d.name}“ aktualisiert.`,
       });
       const updated = await ponyHorses.findOne({ _id: d.id });
+      publishRealtimeEvent({ topic: 'pony', action: 'horse_updated', actorId: user._id });
       return NextResponse.json({ horse: updated });
     }
 
@@ -102,6 +104,7 @@ export async function POST(req: NextRequest) {
       details: `Neues Pferd / Zeile „${d.name}“ zum Einteilungsplan hinzugefuegt.`,
     });
 
+    publishRealtimeEvent({ topic: 'pony', action: 'horse_created', actorId: user._id });
     return NextResponse.json({ horse: doc }, { status: 201 });
   } catch (err) {
     console.error('POST /api/pony/horses error:', err);
@@ -144,6 +147,7 @@ export async function PATCH(req: NextRequest) {
       { $set: { order: 999999, isFooter: true, updatedAt: now } }
     );
 
+    publishRealtimeEvent({ topic: 'pony', action: 'horses_changed', actorId: user._id });
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error('PATCH /api/pony/horses error:', err);
@@ -183,6 +187,7 @@ export async function DELETE(req: NextRequest) {
       details: `Pferd / Zeile „${existing.name}“ aus dem Einteilungsplan entfernt.`,
     });
 
+    publishRealtimeEvent({ topic: 'pony', action: 'horses_changed', actorId: user._id });
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error('DELETE /api/pony/horses error:', err);

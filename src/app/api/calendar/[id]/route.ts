@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
+import { canManageShifts } from '@/lib/roles';
+import { publishRealtimeEvent } from '@/lib/realtime';
 
 const updateEventSchema = z.object({
   title: z.string().min(1).max(140).optional(),
@@ -27,6 +29,20 @@ export async function PATCH(
     const existing = await calendarEvents.findOne({ _id: id });
     if (!existing) return NextResponse.json({ error: 'Termin nicht gefunden' }, { status: 404 });
 
+    const isStaff = canManageShifts(user.role);
+    if (existing.sourceShiftEventId && !isStaff) {
+      return NextResponse.json(
+        { error: 'Verknuepfte Eventplaner-Termine duerfen nur durch Admin, Manager oder Verwaltung bearbeitet werden.' },
+        { status: 403 }
+      );
+    }
+    if (existing.createdBy !== user._id && !isStaff) {
+      return NextResponse.json(
+        { error: 'Nur der Ersteller oder Admin/Manager/Verwaltung darf diesen Termin bearbeiten.' },
+        { status: 403 }
+      );
+    }
+
     const body = await req.json();
     const parsed = updateEventSchema.safeParse(body);
     if (!parsed.success) {
@@ -46,6 +62,7 @@ export async function PATCH(
 
     await calendarEvents.updateOne({ _id: id }, { $set: updates });
     const updated = await calendarEvents.findOne({ _id: id });
+    publishRealtimeEvent({ topic: 'calendar', action: 'updated', actorId: user._id, eventId: id });
     return NextResponse.json({ event: updated });
   } catch (err) {
     console.error('PATCH /api/calendar/[id] error:', err);
@@ -66,7 +83,7 @@ export async function DELETE(
     const existing = await calendarEvents.findOne({ _id: id });
     if (!existing) return NextResponse.json({ error: 'Termin nicht gefunden' }, { status: 404 });
 
-    if (existing.createdBy !== user._id && user.role !== 'admin') {
+    if (existing.createdBy !== user._id && !canManageShifts(user.role)) {
       return NextResponse.json(
         { error: 'Nur der Ersteller oder ein Administrator darf diesen Termin loeschen.' },
         { status: 403 }
@@ -74,6 +91,7 @@ export async function DELETE(
     }
 
     await calendarEvents.deleteOne({ _id: id });
+    publishRealtimeEvent({ topic: 'calendar', action: 'deleted', actorId: user._id, eventId: id });
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error('DELETE /api/calendar/[id] error:', err);

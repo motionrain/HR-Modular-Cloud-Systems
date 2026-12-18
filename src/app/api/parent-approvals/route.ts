@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
-import { canManagePonyPlan } from '@/lib/roles';
+import { canUserManagePonyPlanEffective } from '@/lib/role-manager';
+import { publishRealtimeEvent } from '@/lib/realtime';
 import { recordActivity } from '@/lib/activity';
 import { formatYmdShortDe } from '@/lib/pony';
 import { formatDateYmd } from '@/lib/shifts';
@@ -30,7 +31,7 @@ export async function GET() {
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
 
     const { users, ponyAssignments, shifts, ponyHorses } = await getCollections();
-    const isAdminOrMgr = canManagePonyPlan(user.role);
+    const isAdminOrMgr = await canUserManagePonyPlanEffective(user);
 
     const myChildren = await users
       .find({ active: true, parentUserIds: user._id })
@@ -209,7 +210,7 @@ export async function POST(req: NextRequest) {
     }
 
     const isParent = (childUser.parentUserIds || []).includes(user._id);
-    const isAdminOrMgr = canManagePonyPlan(user.role);
+    const isAdminOrMgr = await canUserManagePonyPlanEffective(user);
     if (!isParent && !isAdminOrMgr) {
       return NextResponse.json(
         { error: 'Nur zugewiesene Eltern oder Verwaltung duerfen diesen Eintrag freigeben.' },
@@ -249,6 +250,8 @@ export async function POST(req: NextRequest) {
             targetUsername: childUser.username,
             details: `${actorName} hat ${res.modifiedCount} Pony-Termine von ${childName} (${entry.horseName}) bestaetigt.`,
           });
+          publishRealtimeEvent({ topic: 'pony', action: 'approved', actorId: user._id });
+          publishRealtimeEvent({ topic: 'approvals', action: 'resolved', actorId: user._id });
           return NextResponse.json({ ok: true, count: res.modifiedCount });
         }
 
@@ -271,6 +274,8 @@ export async function POST(req: NextRequest) {
           targetUsername: childUser.username,
           details: `${actorName} hat den Pony-Termin von ${childName} (${entry.horseName} am ${entry.date}) bestaetigt.`,
         });
+        publishRealtimeEvent({ topic: 'pony', action: 'approved', actorId: user._id });
+        publishRealtimeEvent({ topic: 'approvals', action: 'resolved', actorId: user._id });
         return NextResponse.json({ ok: true, count: 1 });
       }
 
@@ -300,7 +305,9 @@ export async function POST(req: NextRequest) {
           targetUsername: childUser.username,
           details: `${actorName} hat den Pony-Termin von ${childName} (${entry.horseName} am ${entry.date}) selbst uebernommen.`,
         });
-        return NextResponse.json({ ok: true });
+        publishRealtimeEvent({ topic: d.kind === 'pony' ? 'pony' : 'shifts', action: 'approved', actorId: user._id });
+      publishRealtimeEvent({ topic: 'approvals', action: 'resolved', actorId: user._id });
+      return NextResponse.json({ ok: true });
       }
 
       if (d.action === 'edit_pony') {
@@ -329,7 +336,9 @@ export async function POST(req: NextRequest) {
           targetUsername: childUser.username,
           details: `${actorName} hat den Pony-Termin von ${childName} geaendert und bestaetigt.`,
         });
-        return NextResponse.json({ ok: true });
+        publishRealtimeEvent({ topic: d.kind === 'pony' ? 'pony' : 'shifts', action: 'approved', actorId: user._id });
+      publishRealtimeEvent({ topic: 'approvals', action: 'resolved', actorId: user._id });
+      return NextResponse.json({ ok: true });
       }
 
       if (d.action === 'delete') {
@@ -372,6 +381,8 @@ export async function POST(req: NextRequest) {
           targetUsername: childUser.username,
           details: `${actorName} hat den Pony-Termin von ${childName} (${entry.horseName} am ${entry.date}) abgelehnt/geloescht.`,
         });
+        publishRealtimeEvent({ topic: 'pony', action: 'approved', actorId: user._id });
+        publishRealtimeEvent({ topic: 'approvals', action: 'resolved', actorId: user._id });
         return NextResponse.json({ ok: true, count: 1 });
       }
     }
@@ -398,6 +409,8 @@ export async function POST(req: NextRequest) {
         targetUsername: childUser.username,
         details: `${actorName} hat die Schichtteilnahme von ${childName} („${shift.title}“ am ${shift.date}) bestaetigt.`,
       });
+      publishRealtimeEvent({ topic: d.kind === 'pony' ? 'pony' : 'shifts', action: 'approved', actorId: user._id });
+      publishRealtimeEvent({ topic: 'approvals', action: 'resolved', actorId: user._id });
       return NextResponse.json({ ok: true });
     }
 
@@ -442,6 +455,8 @@ export async function POST(req: NextRequest) {
         targetUsername: childUser.username,
         details: `${actorName} hat die Schicht „${shift.title}“ (${shift.date}) von ${childName} selbst uebernommen.`,
       });
+      publishRealtimeEvent({ topic: d.kind === 'pony' ? 'pony' : 'shifts', action: 'approved', actorId: user._id });
+      publishRealtimeEvent({ topic: 'approvals', action: 'resolved', actorId: user._id });
       return NextResponse.json({ ok: true });
     }
 
@@ -493,6 +508,8 @@ export async function POST(req: NextRequest) {
         targetUsername: childUser.username,
         details: `${actorName} hat ${childName} von „${shift.title}“ auf „${targetShift.title}“ (${targetShift.date}) umgebucht und bestaetigt.`,
       });
+      publishRealtimeEvent({ topic: d.kind === 'pony' ? 'pony' : 'shifts', action: 'approved', actorId: user._id });
+      publishRealtimeEvent({ topic: 'approvals', action: 'resolved', actorId: user._id });
       return NextResponse.json({ ok: true });
     }
 
@@ -529,6 +546,8 @@ export async function POST(req: NextRequest) {
         targetUsername: childUser.username,
         details: `${actorName} hat die Schichtteilnahme von ${childName} („${shift.title}“ am ${shift.date}) entfernt.`,
       });
+      publishRealtimeEvent({ topic: d.kind === 'pony' ? 'pony' : 'shifts', action: 'approved', actorId: user._id });
+      publishRealtimeEvent({ topic: 'approvals', action: 'resolved', actorId: user._id });
       return NextResponse.json({ ok: true });
     }
 

@@ -6,6 +6,7 @@ import { getCollections } from '@/lib/db';
 import { canUserManageShiftsEffective } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
 import { notifyPlannersOfShiftAbsence, notifyShiftAssignments } from '@/lib/notifications';
+import { publishRealtimeEvent } from '@/lib/realtime';
 import {
   computeDurationMinutes,
   getShiftSlotStats,
@@ -222,7 +223,17 @@ export async function PATCH(
       };
       if (nextRoleSlots) setPayload.roleSlots = nextRoleSlots;
 
-      await shifts.updateOne({ _id: existing._id }, { $set: setPayload });
+      // Atomare Optimistic-Concurrency-Pruefung verhindert Doppelbelegung des letzten freien Platzes
+      const updateRes = await shifts.updateOne(
+        { _id: existing._id, updatedAt: existing.updatedAt },
+        { $set: setPayload }
+      );
+      if (updateRes.matchedCount === 0) {
+        return NextResponse.json(
+          { error: 'Die Schicht wurde gerade von jemand anderem geaendert. Bitte kurz aktualisieren und erneut versuchen.' },
+          { status: 409 }
+        );
+      }
 
       const slotSuffix = chosenSlotLabel ? ` (${chosenSlotLabel})` : '';
       await recordActivity({
@@ -245,6 +256,14 @@ export async function PATCH(
       }
 
       const updated = await shifts.findOne({ _id: existing._id });
+      publishRealtimeEvent({ topic: 'shifts', action: 'joined', actorId: user._id, eventId: existing.eventId || null, shiftId: existing._id });
+      if (isChild) {
+        publishRealtimeEvent({ topic: 'approvals', action: 'created', actorId: user._id });
+        if ((user.parentUserIds || []).length > 0) {
+          publishRealtimeEvent({ topic: 'chat', action: 'parent_notify', actorId: user._id, targetUserIds: user.parentUserIds || null });
+          publishRealtimeEvent({ topic: 'notifications', action: 'chat_unread', actorId: user._id, targetUserIds: user.parentUserIds || null });
+        }
+      }
       return NextResponse.json(
         { shift: updated, pendingParent: isChild, slotLabel: chosenSlotLabel },
         { headers: { 'Cache-Control': 'no-store' } }
@@ -312,6 +331,8 @@ export async function PATCH(
       });
 
       const updated = await shifts.findOne({ _id: existing._id });
+      publishRealtimeEvent({ topic: 'shifts', action: 'left', actorId: user._id, eventId: existing.eventId || null, shiftId: existing._id });
+      publishRealtimeEvent({ topic: 'approvals', action: 'updated', actorId: user._id });
       return NextResponse.json({ shift: updated }, { headers: { 'Cache-Control': 'no-store' } });
     }
 
@@ -385,6 +406,10 @@ export async function PATCH(
       });
 
       const updated = await shifts.findOne({ _id: existing._id });
+      publishRealtimeEvent({ topic: 'shifts', action: 'absence', actorId: user._id, eventId: existing.eventId || null, shiftId: existing._id });
+      if (d.alsoCreateGlobalAbsence) {
+        publishRealtimeEvent({ topic: 'absences', action: 'created', actorId: user._id });
+      }
       return NextResponse.json({ shift: updated }, { headers: { 'Cache-Control': 'no-store' } });
     }
 
@@ -399,6 +424,7 @@ export async function PATCH(
         { $set: { absentAssignees: nextAbsences, updatedAt: now } }
       );
       const updated = await shifts.findOne({ _id: existing._id });
+      publishRealtimeEvent({ topic: 'shifts', action: 'absence_canceled', actorId: user._id, eventId: existing.eventId || null, shiftId: existing._id });
       return NextResponse.json({ shift: updated }, { headers: { 'Cache-Control': 'no-store' } });
     }
 
@@ -574,6 +600,7 @@ export async function PATCH(
       }
     }
 
+    publishRealtimeEvent({ topic: 'shifts', action: 'updated', actorId: user._id, eventId: existing.eventId || null, shiftId: existing._id });
     return NextResponse.json({ shift: updated }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (err) {
     console.error('PATCH /api/shifts/[id] error:', err);
@@ -610,6 +637,7 @@ export async function DELETE(
         actor: user,
         details: `Schichtserie „${existing.title}“ (${res.deletedCount} Termine) geloescht.`,
       });
+      publishRealtimeEvent({ topic: 'shifts', action: 'deleted', actorId: user._id, eventId: existing.eventId || null });
       return NextResponse.json({ ok: true, deletedCount: res.deletedCount });
     }
 
@@ -619,6 +647,7 @@ export async function DELETE(
       actor: user,
       details: `Schicht „${existing.title}“ am ${existing.date} geloescht.`,
     });
+    publishRealtimeEvent({ topic: 'shifts', action: 'deleted', actorId: user._id, eventId: existing.eventId || null, shiftId: existing._id });
     return NextResponse.json({ ok: true, deletedCount: 1 });
   } catch (err) {
     console.error('DELETE /api/shifts/[id] error:', err);

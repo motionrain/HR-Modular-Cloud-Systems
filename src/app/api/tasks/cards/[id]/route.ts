@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
+import { canManageShifts } from '@/lib/roles';
+import { publishRealtimeEvent } from '@/lib/realtime';
 
 const updateCardSchema = z.object({
   columnId: z.string().min(1).optional(),
@@ -41,6 +43,7 @@ export async function PATCH(
 
     await taskCards.updateOne({ _id: id }, { $set: updates });
     const updated = await taskCards.findOne({ _id: id });
+    publishRealtimeEvent({ topic: 'tasks', action: 'card_updated', actorId: user._id });
     return NextResponse.json({ card: updated });
   } catch (err) {
     console.error('PATCH /api/tasks/cards/[id] error:', err);
@@ -58,7 +61,16 @@ export async function DELETE(
 
     const { id } = await context.params;
     const { taskCards } = await getCollections();
+    const existing = await taskCards.findOne({ _id: id });
+    if (!existing) return NextResponse.json({ error: 'Karte nicht gefunden' }, { status: 404 });
+    if (existing.createdBy !== user._id && !canManageShifts(user.role)) {
+      return NextResponse.json(
+        { error: 'Nur der Ersteller oder Admin/Manager/Verwaltung darf diese Aufgabe loeschen.' },
+        { status: 403 }
+      );
+    }
     await taskCards.deleteOne({ _id: id });
+    publishRealtimeEvent({ topic: 'tasks', action: 'card_deleted', actorId: user._id });
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error('DELETE /api/tasks/cards/[id] error:', err);

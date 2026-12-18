@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
+import { publishRealtimeEvent } from '@/lib/realtime';
 import { TaskBoardRecord } from '@/types';
 
 const createBoardSchema = z.object({
@@ -70,6 +71,7 @@ export async function POST(req: NextRequest) {
 
     const { taskBoards } = await getCollections();
     await taskBoards.insertOne(board);
+    publishRealtimeEvent({ topic: 'tasks', action: 'board_created', actorId: user._id });
     return NextResponse.json({ board }, { status: 201 });
   } catch (err) {
     console.error('POST /api/tasks/boards error:', err);

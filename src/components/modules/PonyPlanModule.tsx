@@ -17,6 +17,7 @@ import {
 } from '@/lib/pony';
 import { formatDateYmd, getMondayOfWeek, hexToRgba, parseYmd } from '@/lib/shifts';
 import { IconPony } from '@/components/icons/HRIcons';
+import { subscribeRealtimeTopics } from '@/lib/realtime-client';
 import { PonyHorsesModal } from '@/components/pony/PonyHorsesModal';
 import { UserAbsenceModal } from '@/components/pony/UserAbsenceModal';
 import { PonyCareDocModal } from '@/components/pony/PonyCareDocModal';
@@ -161,7 +162,15 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
     void loadPlan();
     const handler = () => void loadPlan(true);
     window.addEventListener('hr-absences-changed', handler);
-    return () => window.removeEventListener('hr-absences-changed', handler);
+    const unsubRealtime = subscribeRealtimeTopics(
+      ['pony', 'absences', 'approvals'],
+      handler,
+      180
+    );
+    return () => {
+      window.removeEventListener('hr-absences-changed', handler);
+      unsubRealtime();
+    };
   }, [loadPlan]);
 
   // Gruppiere Eintraege nach `${horseId}|${date}`

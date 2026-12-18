@@ -7,6 +7,7 @@ import { getRoleRank } from '@/lib/roles';
 import { canUserManageShiftsEffective, getRoleManagerSettings } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
 import { notifyShiftAssignments } from '@/lib/notifications';
+import { publishRealtimeEvent } from '@/lib/realtime';
 import {
   buildDefaultShiftCategories,
   computeDurationMinutes,
@@ -123,7 +124,13 @@ export async function GET(req: NextRequest) {
     const statsFrom = searchParams.get('statsFrom');
     const statsTo = searchParams.get('statsTo');
 
-    const { shifts, users, userAbsences } = await getCollections();
+    const { shifts, shiftEvents, users, userAbsences } = await getCollections();
+    const roleSettingsPre = await getRoleManagerSettings();
+    const canManagePre = await canUserManageShiftsEffective(user, roleSettingsPre);
+    const draftEventsPre = canManagePre
+      ? []
+      : await shiftEvents.find({ status: 'draft' }, { projection: { _id: 1 } }).toArray();
+    const draftEventIds = draftEventsPre.map((e) => e._id);
 
     const rangeFilter: Record<string, unknown> = {};
     if (from || to) {
@@ -139,6 +146,11 @@ export async function GET(req: NextRequest) {
       if (statsFrom) dateCond.$gte = statsFrom;
       if (statsTo) dateCond.$lte = statsTo;
       statsFilter.date = dateCond;
+    }
+
+    if (!canManagePre && draftEventIds.length > 0) {
+      rangeFilter.eventId = { $nin: draftEventIds };
+      statsFilter.eventId = { $nin: draftEventIds };
     }
 
     const [shiftList, statsShifts, activeUsers, categories, activeUserAbsences] = await Promise.all([
@@ -169,7 +181,7 @@ export async function GET(req: NextRequest) {
       };
     };
 
-    const roleSettings = await getRoleManagerSettings();
+    const roleSettings = roleSettingsPre;
     const todayStr = formatDateYmd(new Date());
 
     // 1. Pro-Benutzer-Statistik
@@ -691,6 +703,13 @@ export async function POST(req: NextRequest) {
         docs.length > 1
           ? `Schichtserie „${d.title.trim()}“ (${docs.length} Termine ab ${d.date}) geplant.`
           : `Schicht „${d.title.trim()}“ am ${d.date} (${d.startTime}-${d.endTime}) geplant.`,
+    });
+
+    publishRealtimeEvent({
+      topic: 'shifts',
+      action: 'created',
+      actorId: user._id,
+      eventId: resolvedEventId,
     });
 
     return NextResponse.json(

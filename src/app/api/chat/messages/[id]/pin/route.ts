@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
+import { publishRealtimeEvent } from '@/lib/realtime';
 
 export async function POST(
   _req: NextRequest,
@@ -39,6 +40,7 @@ export async function POST(
         };
 
     await messages.updateOne({ _id: msg._id }, { $set: update });
+    publishRealtimeEvent({ topic: 'chat', action: 'message_pinned', actorId: user._id, channelId: msg.channelId, targetUserIds: channel.isDirect ? channel.members : null });
     return NextResponse.json(update);
   } catch (err) {
     console.error('POST /api/chat/messages/[id]/pin error:', err);

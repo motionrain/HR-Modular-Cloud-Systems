@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { PonyHorseRecord, PublicUser } from '@/types';
 import { formatYmdShortDe } from '@/lib/pony';
+import { subscribeRealtimeTopics } from '@/lib/realtime-client';
 
 interface PendingApprovalItem {
   id: string;
@@ -68,10 +69,18 @@ export function ParentApprovalBanner({
 
   useEffect(() => {
     void loadApprovals();
-    const timer = setInterval(() => void loadApprovals(), 30_000);
     const handler = () => void loadApprovals();
+    const unsubRealtime = subscribeRealtimeTopics(
+      ['approvals', 'pony', 'shifts'],
+      handler,
+      200
+    );
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') void loadApprovals();
+    }, 60_000);
     window.addEventListener('hr-parent-approvals-changed', handler);
     return () => {
+      unsubRealtime();
       clearInterval(timer);
       window.removeEventListener('hr-parent-approvals-changed', handler);
     };

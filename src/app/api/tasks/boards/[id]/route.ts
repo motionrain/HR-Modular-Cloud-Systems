@@ -3,6 +3,8 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
+import { canManageShifts } from '@/lib/roles';
+import { publishRealtimeEvent } from '@/lib/realtime';
 
 const patchBoardSchema = z.object({
   addColumnTitle: z.string().min(1).max(60).optional(),
@@ -58,6 +60,7 @@ export async function PATCH(
       { $set: { name, columns, updatedAt: new Date().toISOString() } }
     );
     const updated = await taskBoards.findOne({ _id: id });
+    publishRealtimeEvent({ topic: 'tasks', action: 'board_updated', actorId: user._id });
     return NextResponse.json({ board: updated });
   } catch (err) {
     console.error('PATCH /api/tasks/boards/[id] error:', err);
@@ -75,12 +78,21 @@ export async function DELETE(
 
     const { id } = await context.params;
     const { taskBoards, taskCards } = await getCollections();
+    const existing = await taskBoards.findOne({ _id: id });
+    if (!existing) return NextResponse.json({ error: 'Board nicht gefunden' }, { status: 404 });
+    if (existing.createdBy !== user._id && !canManageShifts(user.role)) {
+      return NextResponse.json(
+        { error: 'Nur der Ersteller oder Admin/Manager/Verwaltung darf ein Board loeschen.' },
+        { status: 403 }
+      );
+    }
     const total = await taskBoards.countDocuments();
     if (total <= 1) {
       return NextResponse.json({ error: 'Das letzte Board kann nicht geloescht werden.' }, { status: 400 });
     }
 
     await Promise.all([taskCards.deleteMany({ boardId: id }), taskBoards.deleteOne({ _id: id })]);
+    publishRealtimeEvent({ topic: 'tasks', action: 'board_deleted', actorId: user._id });
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error('DELETE /api/tasks/boards/[id] error:', err);

@@ -5,6 +5,8 @@ import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { canManagePonyPlan } from '@/lib/roles';
 import { recordActivity } from '@/lib/activity';
+import { notifyPlannersOfShiftAbsence } from '@/lib/notifications';
+import { publishRealtimeEvent } from '@/lib/realtime';
 import { formatYmdShortDe, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
 import { formatDateYmd } from '@/lib/shifts';
 import { UserAbsenceRecord } from '@/types';
@@ -83,7 +85,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { userAbsences, ponyAssignments, users, channels, messages } = await getCollections();
+    const { userAbsences, ponyAssignments, shifts, users, channels, messages } = await getCollections();
     const targetUser = await users.findOne({ _id: targetUserId, active: true });
     if (!targetUser) {
       return NextResponse.json({ error: 'Benutzer nicht gefunden.' }, { status: 404 });
@@ -175,8 +177,36 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // Betroffene Event-Schichten im Zeitraum pruefen & Leitung benachrichtigen (Vertretungsplatz wird automatisch frei)
+    const affectedShifts = await shifts
+      .find({
+        assigneeIds: targetUser._id,
+        date: { $gte: d.startDate, $lte: d.endDate },
+      })
+      .toArray();
+    for (const s of affectedShifts) {
+      const slotLabels = (s.roleSlots || [])
+        .filter((sl) => (sl.assigneeIds || []).includes(targetUser._id))
+        .map((sl) => sl.label);
+      await notifyPlannersOfShiftAbsence({
+        shift: s,
+        absentUser: targetUser,
+        reason: d.reason,
+        slotLabel: slotLabels.length > 0 ? slotLabels.join(', ') : null,
+        note: d.note,
+      });
+    }
+
+    publishRealtimeEvent({ topic: 'absences', action: 'created', actorId: user._id });
+    publishRealtimeEvent({ topic: 'pony', action: 'absence', actorId: user._id });
+    publishRealtimeEvent({ topic: 'shifts', action: 'absence', actorId: user._id });
+    if (d.notifyChat) {
+      publishRealtimeEvent({ topic: 'chat', action: 'absence_notice', actorId: user._id });
+      publishRealtimeEvent({ topic: 'notifications', action: 'chat_unread', actorId: user._id });
+    }
+
     return NextResponse.json(
-      { absence: doc, affectedPonyCount },
+      { absence: doc, affectedPonyCount, affectedShiftCount: affectedShifts.length },
       { status: 201 }
     );
   } catch (err) {

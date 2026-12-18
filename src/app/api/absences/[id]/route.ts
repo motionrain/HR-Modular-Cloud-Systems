@@ -3,6 +3,7 @@ import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { canManagePonyPlan } from '@/lib/roles';
 import { recordActivity } from '@/lib/activity';
+import { publishRealtimeEvent } from '@/lib/realtime';
 import { formatDateYmd } from '@/lib/shifts';
 
 export const dynamic = 'force-dynamic';
@@ -63,6 +64,9 @@ export async function DELETE(
       details: `Abwesenheit von ${existing.userDisplayName} (${existing.startDate} bis ${existing.endDate}) beendet/aufgehoben.`,
     });
 
+    publishRealtimeEvent({ topic: 'absences', action: 'deleted', actorId: user._id });
+    publishRealtimeEvent({ topic: 'pony', action: 'absence_deleted', actorId: user._id });
+    publishRealtimeEvent({ topic: 'shifts', action: 'absence_deleted', actorId: user._id });
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error('DELETE /api/absences/[id] error:', err);

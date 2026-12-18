@@ -14,6 +14,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { ModuleId, UserNotificationRecord } from '@/types';
+import { subscribeRealtimeTopics } from '@/lib/realtime-client';
 
 interface UnreadChatChannelItem {
   channelId: string;
@@ -60,6 +61,8 @@ export function NotificationBell({
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
   const seenChatStampRef = useRef<Record<string, string>>({});
   const initializedRef = useRef<boolean>(false);
+  const onNavigateRef = useRef(onNavigate);
+  onNavigateRef.current = onNavigate;
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -102,7 +105,7 @@ export function NotificationBell({
         n.onclick = () => {
           window.focus();
           if (data.targetModule) {
-            onNavigate({
+            onNavigateRef.current({
               module: data.targetModule,
               eventId: data.targetEventId,
               channelId: data.targetChannelId,
@@ -114,7 +117,7 @@ export function NotificationBell({
         // Browser-Beschraenkung ignorieren
       }
     },
-    [onNavigate]
+    []
   );
 
   const updateAppBadge = useCallback((count: number) => {
@@ -200,9 +203,19 @@ export function NotificationBell({
     seenChatStampRef.current = {};
     void loadNotifications();
 
+    // Echtzeit-Updates ueber zentralen SSE-Stream (< 100 ms)
+    const unsubRealtime = subscribeRealtimeTopics(
+      ['notifications', 'chat', 'shifts', 'absences'],
+      () => void loadNotifications(),
+      150
+    );
+
+    // Sanfter Fallback alle 45s (nur wenn Tab sichtbar)
     const timer = setInterval(() => {
-      void loadNotifications();
-    }, 12_000);
+      if (document.visibilityState === 'visible') {
+        void loadNotifications();
+      }
+    }, 45_000);
 
     const onRefreshEvent = () => void loadNotifications();
     const onVisibility = () => {
@@ -211,7 +224,7 @@ export function NotificationBell({
     const onSwMessage = (ev: MessageEvent) => {
       const msg = ev.data;
       if (msg && msg.type === 'HR_NOTIFICATION_CLICK' && msg.targetModule) {
-        onNavigate({
+        onNavigateRef.current({
           module: msg.targetModule as ModuleId,
           eventId: msg.targetEventId || null,
           channelId: msg.targetChannelId || null,
@@ -226,6 +239,7 @@ export function NotificationBell({
     }
 
     return () => {
+      unsubRealtime();
       clearInterval(timer);
       window.removeEventListener('hr-notifications-changed', onRefreshEvent);
       document.removeEventListener('visibilitychange', onVisibility);
@@ -233,7 +247,7 @@ export function NotificationBell({
         navigator.serviceWorker.removeEventListener('message', onSwMessage);
       }
     };
-  }, [userId, loadNotifications, onNavigate]);
+  }, [userId, loadNotifications]);
 
   const handleRequestDevicePermission = async () => {
     if (typeof window === 'undefined' || !('Notification' in window)) return;

@@ -35,6 +35,7 @@ import {
 } from '@/lib/shifts';
 import { findAbsenceForUserOnDate, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
 import { IconShifts } from '@/components/icons/HRIcons';
+import { subscribeRealtimeTopics } from '@/lib/realtime-client';
 import { EventEditorModal, EventHorseOption } from '@/components/shifts/EventEditorModal';
 import { EventMemberItem, EventShiftModal } from '@/components/shifts/EventShiftModal';
 import { EventPrintModal } from '@/components/shifts/EventPrintModal';
@@ -113,8 +114,8 @@ export function ShiftsModule({
     return () => clearTimeout(t);
   }, [toast]);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const loadData = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await fetch('/api/shift-events', { cache: 'no-store' });
       if (!res.ok) {
@@ -134,19 +135,24 @@ export function ShiftsModule({
     } catch {
       showToast('err', 'Netzwerkfehler beim Laden des Eventplaners.');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [showToast]);
 
   useEffect(() => {
     void loadData();
-    const onApprovalsChanged = () => void loadData();
-    const onAbsencesChanged = () => void loadData();
-    window.addEventListener('hr-parent-approvals-changed', onApprovalsChanged);
-    window.addEventListener('hr-absences-changed', onAbsencesChanged);
+    const onSilentReload = () => void loadData(true);
+    window.addEventListener('hr-parent-approvals-changed', onSilentReload);
+    window.addEventListener('hr-absences-changed', onSilentReload);
+    const unsubRealtime = subscribeRealtimeTopics(
+      ['shifts', 'absences', 'approvals'],
+      onSilentReload,
+      180
+    );
     return () => {
-      window.removeEventListener('hr-parent-approvals-changed', onApprovalsChanged);
-      window.removeEventListener('hr-absences-changed', onAbsencesChanged);
+      window.removeEventListener('hr-parent-approvals-changed', onSilentReload);
+      window.removeEventListener('hr-absences-changed', onSilentReload);
+      unsubRealtime();
     };
   }, [loadData]);
 

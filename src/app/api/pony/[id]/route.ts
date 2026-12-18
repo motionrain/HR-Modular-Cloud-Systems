@@ -5,6 +5,7 @@ import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { canUserManagePonyPlanEffective } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
+import { publishRealtimeEvent } from '@/lib/realtime';
 import { ALL_PONY_CARE_ACTIVITY_KEYS, formatCareActivitiesText, formatYmdShortDe, PONY_ABSENCE_LABELS, PONY_CARE_MOOD_MAP, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
 import { notifyParentsDirectChat } from '@/lib/parent-notify';
 
@@ -124,6 +125,7 @@ export async function PATCH(
       });
 
       const updated = await ponyAssignments.findOne({ _id: id });
+      publishRealtimeEvent({ topic: 'pony', action: 'updated', actorId: user._id });
       return NextResponse.json({ assignment: updated });
     }
 
@@ -195,6 +197,7 @@ export async function PATCH(
       }
 
       const updated = await ponyAssignments.findOne({ _id: id });
+      publishRealtimeEvent({ topic: 'pony', action: 'updated', actorId: user._id });
       return NextResponse.json({ assignment: updated });
     }
 
@@ -222,6 +225,7 @@ export async function PATCH(
       );
 
       const updated = await ponyAssignments.findOne({ _id: id });
+      publishRealtimeEvent({ topic: 'pony', action: 'updated', actorId: user._id });
       return NextResponse.json({ assignment: updated });
     }
 
@@ -276,6 +280,8 @@ export async function PATCH(
       }
 
       const updated = await ponyAssignments.findOne({ _id: id });
+      publishRealtimeEvent({ topic: 'pony', action: 'takeover', actorId: user._id });
+      if (isChildTakeover) publishRealtimeEvent({ topic: 'approvals', action: 'created', actorId: user._id });
       return NextResponse.json({ assignment: updated, pendingParent: isChildTakeover });
     }
 
@@ -299,6 +305,7 @@ export async function PATCH(
       );
 
       const updated = await ponyAssignments.findOne({ _id: id });
+      publishRealtimeEvent({ topic: 'pony', action: 'updated', actorId: user._id });
       return NextResponse.json({ assignment: updated });
     }
 
@@ -331,6 +338,8 @@ export async function PATCH(
           details: `${actorName} hat ${res.modifiedCount} Pony-Termine von ${existing.userDisplayName} (${existing.horseName}) bestaetigt.`,
         });
         const updated = await ponyAssignments.findOne({ _id: id });
+        publishRealtimeEvent({ topic: 'pony', action: 'approved', actorId: user._id });
+        publishRealtimeEvent({ topic: 'approvals', action: 'resolved', actorId: user._id });
         return NextResponse.json({ assignment: updated, count: res.modifiedCount });
       }
 
@@ -354,6 +363,8 @@ export async function PATCH(
         details: `${actorName} hat den Pony-Termin von ${existing.userDisplayName} (${existing.horseName} am ${existing.date}) bestaetigt.`,
       });
       const updated = await ponyAssignments.findOne({ _id: id });
+      publishRealtimeEvent({ topic: 'pony', action: 'approved', actorId: user._id });
+      publishRealtimeEvent({ topic: 'approvals', action: 'resolved', actorId: user._id });
       return NextResponse.json({ assignment: updated, count: 1 });
     }
 
@@ -381,6 +392,7 @@ export async function PATCH(
         }
       );
       const updated = await ponyAssignments.findOne({ _id: id });
+      publishRealtimeEvent({ topic: 'pony', action: 'updated', actorId: user._id });
       return NextResponse.json({ assignment: updated });
     }
 
@@ -469,6 +481,7 @@ export async function PATCH(
       }
 
       const updated = await ponyAssignments.findOne({ _id: id });
+      publishRealtimeEvent({ topic: 'pony', action: 'updated', actorId: user._id });
       return NextResponse.json({ assignment: updated });
     }
 
@@ -518,7 +531,8 @@ export async function PATCH(
     });
 
     const updated = await ponyAssignments.findOne({ _id: id });
-    return NextResponse.json({ assignment: updated });
+    publishRealtimeEvent({ topic: 'pony', action: 'updated', actorId: user._id });
+      return NextResponse.json({ assignment: updated });
   } catch (err) {
     console.error('PATCH /api/pony/[id] error:', err);
     return NextResponse.json(
@@ -566,6 +580,8 @@ export async function DELETE(
         actor: user,
         details: `Wiederkehrende Pony-Einteilung (${res.deletedCount} Termine) von ${existing.userDisplayName} bei ${existing.horseName} entfernt.`,
       });
+      publishRealtimeEvent({ topic: 'pony', action: 'deleted', actorId: user._id });
+      publishRealtimeEvent({ topic: 'approvals', action: 'resolved', actorId: user._id });
       return NextResponse.json({ ok: true, deletedCount: res.deletedCount });
     }
 
@@ -575,6 +591,8 @@ export async function DELETE(
       actor: user,
       details: `Eintrag von ${existing.userDisplayName} bei ${existing.horseName} am ${existing.date} entfernt.`,
     });
+    publishRealtimeEvent({ topic: 'pony', action: 'deleted', actorId: user._id });
+    publishRealtimeEvent({ topic: 'approvals', action: 'resolved', actorId: user._id });
     return NextResponse.json({ ok: true, deletedCount: 1 });
   } catch (err) {
     console.error('DELETE /api/pony/[id] error:', err);

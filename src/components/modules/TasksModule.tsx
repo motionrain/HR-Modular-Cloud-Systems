@@ -9,6 +9,7 @@ import {
 } from '@/types';
 import { getInitials } from '@/lib/format';
 import { IconKanban } from '@/components/icons/HRIcons';
+import { subscribeRealtimeTopics } from '@/lib/realtime-client';
 
 interface MemberOption {
   _id: string;
@@ -51,8 +52,8 @@ export function TasksModule({ user }: { user: PublicUser }) {
   const [newCheckItem, setNewCheckItem] = useState('');
   const [savingCard, setSavingCard] = useState(false);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const loadData = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await fetch('/api/tasks/boards', { cache: 'no-store' });
       if (!res.ok) return;
@@ -65,12 +66,18 @@ export function TasksModule({ user }: { user: PublicUser }) {
         setActiveBoardId((prev) => (prev && bList.some((b) => b._id === prev) ? prev : bList[0]._id));
       }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     void loadData();
+    const unsubRealtime = subscribeRealtimeTopics(
+      ['tasks'],
+      () => void loadData(true),
+      180
+    );
+    return () => unsubRealtime();
   }, [loadData]);
 
   const activeBoard = boards.find((b) => b._id === activeBoardId) || null;

@@ -6,6 +6,7 @@ import { getCollections } from '@/lib/db';
 import { canUserManageShiftsEffective } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
 import { notifyShiftAssignments } from '@/lib/notifications';
+import { publishRealtimeEvent } from '@/lib/realtime';
 import { buildEventCalendarDates, LEGACY_COLOR_HEX, normalizeHexColor } from '@/lib/shifts';
 import { CalendarEventRecord, ShiftEventArea } from '@/types';
 
@@ -103,6 +104,7 @@ export async function PATCH(
         } umgestellt.`,
       });
       const updated = await shiftEvents.findOne({ _id: id });
+      publishRealtimeEvent({ topic: 'shifts', action: 'area_toggled', actorId: user._id, eventId: id });
       return NextResponse.json({ event: updated }, { headers: { 'Cache-Control': 'no-store' } });
     }
 
@@ -291,6 +293,8 @@ export async function PATCH(
     }
 
     const updated = await shiftEvents.findOne({ _id: id });
+    publishRealtimeEvent({ topic: 'shifts', action: justPublished ? 'event_published' : 'event_updated', actorId: user._id, eventId: id });
+    publishRealtimeEvent({ topic: 'calendar', action: 'updated', actorId: user._id, eventId: id });
     return NextResponse.json(
       { event: updated, justPublished, notifiedMembersCount },
       { headers: { 'Cache-Control': 'no-store' } }
@@ -333,6 +337,8 @@ export async function DELETE(
       details: `Event „${existing.title}“ inkl. ${shiftRes.deletedCount} Schichten geloescht.`,
     });
 
+    publishRealtimeEvent({ topic: 'shifts', action: 'event_deleted', actorId: user._id, eventId: id });
+    publishRealtimeEvent({ topic: 'calendar', action: 'deleted', actorId: user._id, eventId: id });
     return NextResponse.json({ ok: true, deletedShifts: shiftRes.deletedCount });
   } catch (err) {
     console.error('DELETE /api/shift-events/[id] error:', err);

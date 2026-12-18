@@ -441,7 +441,12 @@ export function MailSignatureManagerModal({
                       Viele Gruesse,<br />Hans
                     </div>
                     {html.trim() ? (
-                      <div dangerouslySetInnerHTML={{ __html: html }} />
+                      <iframe
+                        title="Signatur-Vorschau"
+                        sandbox=""
+                        srcDoc={`<!doctype html><html><head><meta charset="utf-8" /><style>body{margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:13px;line-height:1.45;color:${previewDarkBg ? '#E5E7EB' : '#1E293B'};background:transparent;}img{max-width:100%;height:auto;}</style></head><body>${html}</body></html>`}
+                        className="w-full min-h-[160px] border-0 bg-transparent"
+                      />
                     ) : (
                       <div className="text-xs italic opacity-50">(Noch kein Signatur-Inhalt eingetragen)</div>
                     )}

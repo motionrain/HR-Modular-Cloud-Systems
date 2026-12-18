@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
+import { publishRealtimeEvent } from '@/lib/realtime';
 import { TaskCardRecord } from '@/types';
 
 const createCardSchema = z.object({
@@ -54,6 +55,7 @@ export async function POST(req: NextRequest) {
     };
 
     await taskCards.insertOne(card);
+    publishRealtimeEvent({ topic: 'tasks', action: 'card_created', actorId: user._id });
     return NextResponse.json({ card }, { status: 201 });
   } catch (err) {
     console.error('POST /api/tasks/cards error:', err);

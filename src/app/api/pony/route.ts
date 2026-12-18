@@ -6,6 +6,7 @@ import { getCollections } from '@/lib/db';
 import { getRoleRank } from '@/lib/roles';
 import { canUserManagePonyPlanEffective } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
+import { publishRealtimeEvent } from '@/lib/realtime';
 import {
   buildDefaultPonyHorses,
   buildFooterFeedingRow,
@@ -297,6 +298,14 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    publishRealtimeEvent({ topic: 'pony', action: 'created', actorId: user._id });
+    if (requiresParentApproval) {
+      publishRealtimeEvent({ topic: 'approvals', action: 'created', actorId: user._id });
+      if ((targetUser.parentUserIds || []).length > 0) {
+        publishRealtimeEvent({ topic: 'chat', action: 'parent_notify', actorId: user._id, targetUserIds: targetUser.parentUserIds || null });
+        publishRealtimeEvent({ topic: 'notifications', action: 'chat_unread', actorId: user._id, targetUserIds: targetUser.parentUserIds || null });
+      }
+    }
     return NextResponse.json(
       { assignments: docs, count: docs.length, pendingParent: requiresParentApproval },
       { status: 201 }

@@ -5,6 +5,7 @@ import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { canUserManageShiftsEffective } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
+import { publishRealtimeEvent } from '@/lib/realtime';
 import { computeDurationMinutes, minutesToTime, timeToMinutes } from '@/lib/shifts';
 import { ShiftRecord, ShiftRoleSlot } from '@/types';
 
@@ -174,6 +175,7 @@ export async function POST(
       details: `${docs.length} Schichten fuer Event „${event.title}“ am ${d.date} (${selectedAreas.map((a) => a.name).join(', ')}) erzeugt.`,
     });
 
+    publishRealtimeEvent({ topic: 'shifts', action: 'generated', actorId: user._id, eventId: event._id });
     return NextResponse.json(
       { shifts: docs, count: docs.length },
       { status: 201, headers: { 'Cache-Control': 'no-store' } }

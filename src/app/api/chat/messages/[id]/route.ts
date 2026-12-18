@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
+import { publishRealtimeEvent } from '@/lib/realtime';
 
 export async function DELETE(
   _req: NextRequest,
@@ -20,6 +21,7 @@ export async function DELETE(
     }
 
     await messages.deleteOne({ _id: msg._id });
+    publishRealtimeEvent({ topic: 'chat', action: 'message_deleted', actorId: user._id, channelId: msg.channelId });
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error('DELETE /api/chat/messages/[id] error:', err);

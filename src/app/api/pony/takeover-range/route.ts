@@ -4,6 +4,7 @@ import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { canUserManagePonyPlanEffective } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
+import { publishRealtimeEvent } from '@/lib/realtime';
 import { formatYmdShortDe } from '@/lib/pony';
 import { formatDateYmd } from '@/lib/shifts';
 import { notifyParentsDirectChat } from '@/lib/parent-notify';
@@ -134,6 +135,8 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    publishRealtimeEvent({ topic: 'pony', action: 'takeover_range', actorId: user._id });
+    if (isChildTakeover) publishRealtimeEvent({ topic: 'approvals', action: 'created', actorId: user._id });
     return NextResponse.json({
       ok: true,
       updatedCount: eligible.length,

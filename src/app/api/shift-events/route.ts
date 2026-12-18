@@ -6,6 +6,7 @@ import { getCollections } from '@/lib/db';
 import { getRoleRank } from '@/lib/roles';
 import { canUserManageShiftsEffective, getRoleManagerSettings } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
+import { publishRealtimeEvent } from '@/lib/realtime';
 import { isFooterHorse } from '@/lib/pony';
 import {
   addDaysToYmd,
@@ -346,6 +347,10 @@ export async function POST(req: NextRequest) {
           : `Event „${record.title}“ (${record.startDate}${record.endDate !== record.startDate ? ` bis ${record.endDate}` : ''}) mit ${record.areas.length} Bereichen angelegt${record.syncToCalendar ? ' und in den Team-Kalender uebernommen' : ''}.`,
     });
 
+    publishRealtimeEvent({ topic: 'shifts', action: 'event_created', actorId: user._id, eventId: record._id });
+    if (record.calendarEventId) {
+      publishRealtimeEvent({ topic: 'calendar', action: 'created', actorId: user._id, eventId: record._id });
+    }
     return NextResponse.json(
       { event: record, createdShiftsCount },
       { status: 201, headers: { 'Cache-Control': 'no-store' } }

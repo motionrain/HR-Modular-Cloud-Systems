@@ -5,6 +5,7 @@ import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { ChatChannel } from '@/types';
 import { getUnreadChatSummary } from '@/lib/notifications';
+import { publishRealtimeEvent } from '@/lib/realtime';
 
 const createChannelSchema = z.discriminatedUnion('mode', [
   z.object({
@@ -188,6 +189,7 @@ export async function POST(req: NextRequest) {
         createdAt: now,
       };
       await channels.insertOne(dmChannel);
+      publishRealtimeEvent({ topic: 'chat', action: 'channel_created', actorId: user._id, channelId: dmChannel._id, targetUserIds: memberPair });
       return NextResponse.json({ channel: dmChannel }, { status: 201 });
     }
 
@@ -220,6 +222,7 @@ export async function POST(req: NextRequest) {
     };
 
     await channels.insertOne(newChannel);
+    publishRealtimeEvent({ topic: 'chat', action: 'channel_created', actorId: user._id, channelId: newChannel._id });
     return NextResponse.json({ channel: newChannel }, { status: 201 });
   } catch (err) {
     console.error('POST /api/chat/channels error:', err);
