@@ -190,7 +190,7 @@ export async function POST(
       const isOwnerOrAdmin = node.ownerId === user._id || user.role === 'admin';
       const canShare = user.role === 'admin' || user.permissions.canShareInternal;
       if (parsed.data.autoShareFile && !isGlobalNode(node) && isOwnerOrAdmin && canShare) {
-        const recipients = channel.isDirect
+        const recipients = !channel.isPublic
           ? await users
               .find({
                 _id: { $in: channel.members.filter((m) => m !== node.ownerId) },
@@ -262,7 +262,7 @@ export async function POST(
 
     await messages.insertOne(msg);
     await markChatChannelRead(user._id, channel._id);
-    const recipients = channel.isDirect ? channel.members : null;
+    const recipients = !channel.isPublic ? channel.members : null;
     publishRealtimeEvent({
       topic: 'chat',
       action: 'message_created',
@@ -276,7 +276,7 @@ export async function POST(
       action: 'chat_unread',
       actorId: user._id,
       channelId: channel._id,
-      targetUserIds: channel.isDirect
+      targetUserIds: !channel.isPublic
         ? channel.members.filter((uid) => uid !== user._id)
         : null,
     });
@@ -284,7 +284,7 @@ export async function POST(
     void (async () => {
       try {
         let pushRecipients: string[] = [];
-        if (channel.isDirect) {
+        if (!channel.isPublic) {
           pushRecipients = channel.members.filter((uid) => uid !== user._id);
         } else {
           const allChatUsers = await users
@@ -304,8 +304,11 @@ export async function POST(
         const preview =
           content ||
           (gifUrl ? '🎞️ Hat ein GIF gesendet' : attachedNodeName ? `📎 ${attachedNodeName}` : 'Neue Nachricht');
+        const isGroupCh = Boolean(channel.isGroup) || (!channel.isDirect && !channel.isPublic);
         const pushTitle = channel.isDirect
           ? `Chat von ${msg.senderDisplayName}`
+          : isGroupCh
+          ? `${channel.groupIcon || '👥'} ${channel.name} • ${msg.senderDisplayName}`
           : `#${channel.name} • ${msg.senderDisplayName}`;
 
         await sendWebPushToUsers(pushRecipients, {

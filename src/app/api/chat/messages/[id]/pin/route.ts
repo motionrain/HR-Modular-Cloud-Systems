@@ -40,7 +40,7 @@ export async function POST(
         };
 
     await messages.updateOne({ _id: msg._id }, { $set: update });
-    publishRealtimeEvent({ topic: 'chat', action: 'message_pinned', actorId: user._id, channelId: msg.channelId, targetUserIds: channel.isDirect ? channel.members : null });
+    publishRealtimeEvent({ topic: 'chat', action: 'message_pinned', actorId: user._id, channelId: msg.channelId, targetUserIds: !channel.isPublic ? channel.members : null });
     return NextResponse.json(update);
   } catch (err) {
     console.error('POST /api/chat/messages/[id]/pin error:', err);

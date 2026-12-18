@@ -140,6 +140,10 @@ export interface ChatChannel {
   name: string;
   description: string;
   isDirect: boolean;
+  /** Privater Gruppen-Chat unter Mitgliedern (nur fuer members sichtbar) */
+  isGroup?: boolean;
+  /** Optionales Emoji-Symbol fuer Gruppen-Chats (z. B. 🐴, ⭐, 👥) */
+  groupIcon?: string | null;
   members: string[];
   isPublic: boolean;
   createdBy: string;

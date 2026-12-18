@@ -29,6 +29,7 @@ import { getInitials, isUserOnline } from '@/lib/format';
 import { DEFAULT_SYSTEM_ROLE_STYLES, getRoleBadgeStyle } from '@/lib/roles';
 import { AttachableFile, AttachFileModal } from '@/components/chat/AttachFileModal';
 import { ChatUserItem, NewChannelModal } from '@/components/chat/NewChannelModal';
+import { GroupMemberDetail, GroupSettingsModal } from '@/components/chat/GroupSettingsModal';
 import { EmojiPickerPopover } from '@/components/chat/EmojiPickerPopover';
 import { GifPickerPopover } from '@/components/chat/GifPickerPopover';
 import { ChatMessageRichContent } from '@/components/chat/ChatMessageRichContent';
@@ -53,6 +54,8 @@ interface EnrichedChannel extends ChatChannel {
   lastMessageAt?: string;
   messageCount?: number;
   unreadCount?: number;
+  memberCount?: number;
+  memberDetails?: GroupMemberDetail[];
 }
 
 const STATUS_DOT: Record<string, string> = {
@@ -121,7 +124,8 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
   const [chatSearchQuery, setChatSearchQuery] = useState('');
   const [pickerMode, setPickerMode] = useState<'none' | 'emoji' | 'gif'>('none');
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
-  const [newModalMode, setNewModalMode] = useState<'channel' | 'direct' | null>(null);
+  const [newModalMode, setNewModalMode] = useState<'channel' | 'group' | 'direct' | null>(null);
+  const [groupSettingsOpen, setGroupSettingsOpen] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
   const [reactPickerMsgId, setReactPickerMsgId] = useState<string | null>(null);
   const [mobileActionMsg, setMobileActionMsg] = useState<ChatMessage | null>(null);
@@ -504,7 +508,12 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
   };
 
   const handleDeleteChannel = async (ch: EnrichedChannel) => {
-    const label = ch.isDirect ? `Direktnachricht mit ${ch.displayName}` : `Kanal #${ch.displayName}`;
+    const isGroupCh = Boolean(ch.isGroup) || (!ch.isDirect && !ch.isPublic);
+    const label = ch.isDirect
+      ? `Direktnachricht mit ${ch.displayName}`
+      : isGroupCh
+      ? `Gruppe „${ch.displayName}“`
+      : `Kanal #${ch.displayName}`;
     if (!window.confirm(`${label} inklusive aller Nachrichten loeschen?`)) return;
 
     const res = await fetch(`/api/chat/channels/${encodeURIComponent(ch._id)}`, {
@@ -529,9 +538,14 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
 
   const mentionSuggestions = useMemo(() => {
     if (mentionQuery === null) return [];
+    const isPrivateGroup =
+      activeChannel && (Boolean(activeChannel.isGroup) || (!activeChannel.isDirect && !activeChannel.isPublic));
+    const pool = isPrivateGroup
+      ? directoryUsers.filter((u) => (activeChannel?.members || []).includes(u._id))
+      : directoryUsers;
     const list: Array<{ handle: string; label: string }> = [
-      { handle: 'alle', label: 'Alle im Kanal' },
-      ...directoryUsers.map((u) => ({
+      { handle: 'alle', label: isPrivateGroup ? 'Alle in der Gruppe' : 'Alle im Kanal' },
+      ...pool.map((u) => ({
         handle: u.displayName.replace(/\s+/g, '') || u.username,
         label: `${u.displayName} (@${u.username})`,
       })),
@@ -544,17 +558,25 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
           item.label.toLowerCase().includes(mentionQuery)
       )
       .slice(0, 6);
-  }, [directoryUsers, mentionQuery]);
+  }, [activeChannel, directoryUsers, mentionQuery]);
 
   const applyMention = (handle: string) => {
     setDraft((prev) => prev.replace(/(^|\s)@[a-zA-Z0-9äöüÄÖÜß._-]{0,24}$/, `$1@${handle} `));
     inputRef.current?.focus();
   };
 
-  // Gefilterte Kanäle & Benutzer fuer die linke Discord-Leiste
+  // Gefilterte Kanäle, Gruppen-Chats & Benutzer fuer die linke Discord-Leiste
   const sq = sidebarSearch.trim().toLowerCase();
   const publicChannels = channels.filter(
-    (c) => !c.isDirect && (!sq || c.displayName.toLowerCase().includes(sq))
+    (c) => !c.isDirect && !c.isGroup && c.isPublic && (!sq || c.displayName.toLowerCase().includes(sq))
+  );
+  const groupChannels = channels.filter(
+    (c) =>
+      !c.isDirect &&
+      (Boolean(c.isGroup) || !c.isPublic) &&
+      (!sq ||
+        c.displayName.toLowerCase().includes(sq) ||
+        (c.memberDetails || []).some((m) => m.displayName.toLowerCase().includes(sq)))
   );
   const directChannels = channels.filter(
     (c) =>
@@ -602,9 +624,12 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
     );
   }, [activeChannelId, chatSearchQuery, messages]);
 
+  const isActiveGroup = Boolean(
+    activeChannel && (activeChannel.isGroup || (!activeChannel.isDirect && !activeChannel.isPublic))
+  );
   const canDeleteActiveChannel =
     activeChannel &&
-    !(activeChannel.name.toLowerCase() === 'allgemein' && !activeChannel.isDirect) &&
+    !(activeChannel.name.toLowerCase() === 'allgemein' && !activeChannel.isDirect && !isActiveGroup) &&
     (user.role === 'admin' ||
       activeChannel.createdBy === user._id ||
       activeChannel.isDirect);
@@ -619,19 +644,17 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
           <span>Kanäle &amp; Team</span>
         </div>
         <div className="flex items-center gap-1">
-          {canCreateChannels && (
-            <button
-              type="button"
-              onClick={() => {
-                setDrawerOpen(false);
-                setNewModalMode('channel');
-              }}
-              className="p-1.5 rounded-lg hover:bg-black/10 dark:hover:bg-white/10"
-              title="Neuen Kanal erstellen"
-            >
-              <Plus className="h-4 w-4" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              setDrawerOpen(false);
+              setNewModalMode('group');
+            }}
+            className="p-1.5 rounded-lg hover:bg-black/10 dark:hover:bg-white/10"
+            title="Neue Gruppe oder Unterhaltung starten"
+          >
+            <Plus className="h-4 w-4" />
+          </button>
           <button
             type="button"
             onClick={() => setDrawerOpen(false)}
@@ -730,7 +753,91 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
           )}
         </div>
 
-        {/* 2. AKTIVE DIREKTNACHRICHTEN */}
+        {/* 2. PRIVATE GRUPPEN-CHATS (alle Mitglieder koennen Gruppen erstellen!) */}
+        <div>
+          <div className="flex items-center justify-between px-2 mb-1.5">
+            <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#5A5A5A] dark:text-[#949BA4]">
+              Gruppen ({groupChannels.length})
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setDrawerOpen(false);
+                setNewModalMode('group');
+              }}
+              className="text-[11px] font-bold text-[#1473e6] dark:text-[#60A5FA] hover:underline"
+            >
+              + Gruppe
+            </button>
+          </div>
+
+          {groupChannels.length === 0 ? (
+            <button
+              type="button"
+              onClick={() => {
+                setDrawerOpen(false);
+                setNewModalMode('group');
+              }}
+              className="w-full px-2.5 py-2 rounded-xl border border-dashed border-[#B0B0B0] dark:border-[#424752] text-left text-xs opacity-75 hover:opacity-100 hover:border-[#1473e6] transition"
+            >
+              + Eigene Gruppe mit Freunden erstellen
+            </button>
+          ) : (
+            <div className="space-y-0.5">
+              {groupChannels.map((ch) => {
+                const active = ch._id === activeChannelId;
+                const count = ch.memberCount || ch.members?.length || 0;
+                return (
+                  <button
+                    key={ch._id}
+                    type="button"
+                    onClick={() => {
+                      setActiveChannelId(ch._id);
+                      setDrawerOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition min-h-[46px] ${
+                      active
+                        ? 'bg-[#1473e6] text-white shadow-sm'
+                        : 'text-[#242424] dark:text-[#DBDEE1] hover:bg-black/5 dark:hover:bg-white/10'
+                    }`}
+                  >
+                    <div
+                      className={`hr-emoji h-9 w-9 rounded-xl flex items-center justify-center text-lg shrink-0 ${
+                        active ? 'bg-white/20' : 'bg-[#1473e6]/15'
+                      }`}
+                    >
+                      {ch.groupIcon || '👥'}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="font-bold text-sm truncate">{ch.displayName}</span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {!active && (ch.unreadCount || 0) > 0 && (
+                            <span className="rounded-full bg-rose-600 text-white text-[10px] font-extrabold px-1.5 py-0.5">
+                              {ch.unreadCount}
+                            </span>
+                          )}
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
+                              active ? 'bg-white/20 text-white' : 'bg-black/10 dark:bg-white/10 opacity-75'
+                            }`}
+                          >
+                            {count}
+                          </span>
+                        </div>
+                      </div>
+                      <div className={`text-[11px] truncate ${active ? 'text-white/80' : 'opacity-65'}`}>
+                        {ch.lastMessage || `${count} Mitglieder`}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* 3. AKTIVE DIREKTNACHRICHTEN */}
         <div>
           <div className="flex items-center justify-between px-2 mb-1.5">
             <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#5A5A5A] dark:text-[#949BA4]">
@@ -966,6 +1073,10 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                         }`}
                       />
                     </div>
+                  ) : isActiveGroup ? (
+                    <div className="hr-emoji h-9 w-9 rounded-xl bg-[#1473e6]/15 flex items-center justify-center text-xl shrink-0">
+                      {activeChannel.groupIcon || '👥'}
+                    </div>
                   ) : (
                     <div className="h-9 w-9 rounded-xl bg-[#1473e6]/15 text-[#1473e6] dark:text-[#60A5FA] flex items-center justify-center shrink-0">
                       <Hash className="h-5 w-5" />
@@ -974,19 +1085,42 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
 
                   <div className="min-w-0">
                     <h2 className="font-extrabold text-sm sm:text-base text-[#141414] dark:text-white truncate leading-tight">
-                      {activeChannel.isDirect ? activeChannel.displayName : `#${activeChannel.displayName}`}
+                      {activeChannel.isDirect || isActiveGroup
+                        ? activeChannel.displayName
+                        : `#${activeChannel.displayName}`}
                     </h2>
                     <p className="text-[11px] text-[#555555] dark:text-[#9CA3AF] truncate leading-tight">
                       {activeChannel.isDirect
                         ? activeChannel.peerStatusMessage || `@${activeChannel.peerUsername}`
+                        : isActiveGroup
+                        ? activeChannel.description ||
+                          `${activeChannel.memberCount || activeChannel.members.length} Mitglieder${
+                            activeChannel.memberDetails && activeChannel.memberDetails.length > 0
+                              ? ` • ${activeChannel.memberDetails
+                                  .slice(0, 4)
+                                  .map((m) => m.displayName)
+                                  .join(', ')}`
+                              : ''
+                          }`
                         : activeChannel.description || 'Öffentlicher Team-Kanal'}
                     </p>
                   </div>
                 </button>
               </div>
 
-              {/* Rechte Aktionen: Suche, Angepinnt, Aktualisieren, Loeschen */}
+              {/* Rechte Aktionen: Gruppe-Mitglieder, Suche, Angepinnt, Aktualisieren, Loeschen */}
               <div className="flex items-center gap-1 shrink-0">
+                {isActiveGroup && (
+                  <button
+                    type="button"
+                    onClick={() => setGroupSettingsOpen(true)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#1473e6]/15 hover:bg-[#1473e6]/25 text-[#1473e6] dark:text-[#93C5FD] text-xs font-extrabold transition"
+                    title="Gruppen-Mitglieder & Einstellungen"
+                  >
+                    <Users className="h-4 w-4" />
+                    <span>{activeChannel.memberCount || activeChannel.members.length}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -1155,6 +1289,8 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                       ? `Keine Treffer für „${chatSearchQuery}“`
                       : activeChannel.isDirect
                       ? `Direktnachricht mit ${activeChannel.displayName}`
+                      : isActiveGroup
+                      ? `Willkommen in der Gruppe „${activeChannel.displayName}“!`
                       : `Willkommen in #${activeChannel.displayName}!`}
                   </div>
                   <p className="text-xs opacity-70 max-w-xs mx-auto">
@@ -1658,6 +1794,8 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                     placeholder={
                       activeChannel.isDirect
                         ? `Nachricht an @${activeChannel.displayName}...`
+                        : isActiveGroup
+                        ? `Nachricht an Gruppe „${activeChannel.displayName}“...`
                         : `Nachricht an #${activeChannel.displayName}...`
                     }
                     className="flex-1 min-w-0 bg-transparent text-[15.5px] text-[#1E1E1E] dark:text-[#F0F2F5] placeholder:text-[#777777] dark:placeholder:text-[#8E95A0] outline-none resize-none max-h-28 py-1 leading-snug"
@@ -1823,6 +1961,26 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
             </div>
           </div>
         </div>
+      )}
+
+      {groupSettingsOpen && activeChannel && isActiveGroup && (
+        <GroupSettingsModal
+          channel={activeChannel}
+          currentUser={user}
+          allUsers={directoryUsers}
+          onUpdated={async () => {
+            await loadChannels(false);
+            if (activeChannelId) await loadMessages(activeChannelId, true);
+          }}
+          onLeftOrDeleted={async () => {
+            setGroupSettingsOpen(false);
+            setActiveChannelId(null);
+            setMessages([]);
+            setPinnedMessages([]);
+            await loadChannels(true);
+          }}
+          onClose={() => setGroupSettingsOpen(false)}
+        />
       )}
 
       {newModalMode && (

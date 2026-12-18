@@ -266,7 +266,12 @@ export async function getUnreadChatSummary(
 
     if (!aggMap.has(ch._id)) {
       const peerId = ch.isDirect ? ch.members.find((m) => m !== user._id) || user._id : null;
-      const chName = ch.isDirect ? peerMap.get(peerId || '') || ch.name : `#${ch.name}`;
+      const isGroupCh = Boolean(ch.isGroup) || (!ch.isDirect && !ch.isPublic);
+      const chName = ch.isDirect
+        ? peerMap.get(peerId || '') || ch.name
+        : isGroupCh
+        ? `${ch.groupIcon || '👥'} ${ch.name}`
+        : `#${ch.name}`;
       const preview =
         msg.content?.trim() ||
         (msg.gifUrl ? '🎞️ GIF' : msg.attachedNodeName ? `📎 ${msg.attachedNodeName}` : 'Neue Nachricht');
