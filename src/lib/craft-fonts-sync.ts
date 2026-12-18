@@ -5,6 +5,14 @@ export interface CloudFontInfo {
   url: string;
 }
 
+export interface FontSyncResult {
+  total: number;
+  added: number;
+  fonts: CloudFontInfo[];
+}
+
+let inFlightFontSync: Promise<FontSyncResult> | null = null;
+
 function openWordCraftFontDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = window.indexedDB.open('wordcraft', 1);
@@ -27,11 +35,19 @@ function idbGetAllKeys(store: IDBObjectStore): Promise<string[]> {
   });
 }
 
-function idbPut(store: IDBObjectStore, value: Uint8Array, key: string): Promise<void> {
+function idbPutBatch(
+  db: IDBDatabase,
+  entries: Array<{ name: string; bytes: Uint8Array }>
+): Promise<number> {
+  if (entries.length === 0) return Promise.resolve(0);
   return new Promise((resolve, reject) => {
-    const req = store.put(value, key);
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
+    const tx = db.transaction('fonts', 'readwrite');
+    const store = tx.objectStore('fonts');
+    for (const entry of entries) {
+      store.put(entry.bytes, entry.name);
+    }
+    tx.oncomplete = () => resolve(entries.length);
+    tx.onerror = () => reject(tx.error || new Error('IndexedDB Schreibfehler'));
   });
 }
 
@@ -43,16 +59,7 @@ function idbDelete(store: IDBObjectStore, key: string): Promise<void> {
   });
 }
 
-/**
- * Synchronisiert alle Cloud-Schriftarten (/api/fonts) vor dem Start von WordCraft
- * direkt in WordCrafts Same-Origin-IndexedDB ("wordcraft" -> ObjectStore "fonts").
- * WordCraft laedt sie beim Hochfahren automatisch fuer den gesamten Browser!
- */
-export async function syncCloudFontsToWordCraftIdb(): Promise<{
-  total: number;
-  added: number;
-  fonts: CloudFontInfo[];
-}> {
+async function runCloudFontsSync(): Promise<FontSyncResult> {
   const res = await fetch('/api/fonts', { cache: 'no-store' });
   if (!res.ok) return { total: 0, added: 0, fonts: [] };
   const json = await res.json();
@@ -65,21 +72,54 @@ export async function syncCloudFontsToWordCraftIdb(): Promise<{
   try {
     const readTx = db.transaction('fonts', 'readonly');
     const existingKeys = new Set(await idbGetAllKeys(readTx.objectStore('fonts')));
+    const missing = fonts.filter((f) => !existingKeys.has(f.name));
 
-    let added = 0;
-    for (const font of fonts) {
-      if (existingKeys.has(font.name)) continue;
-      const fRes = await fetch(font.url, { cache: 'force-cache' });
-      if (!fRes.ok) continue;
-      const bytes = new Uint8Array(await fRes.arrayBuffer());
-      const writeTx = db.transaction('fonts', 'readwrite');
-      await idbPut(writeTx.objectStore('fonts'), bytes, font.name);
-      added += 1;
+    if (missing.length === 0) {
+      return { total: fonts.length, added: 0, fonts };
     }
+
+    // Fehlende Schriftarten parallel (max. 4 gleichzeitig) laden und gebuendelt speichern
+    const CONCURRENCY = 4;
+    let cursor = 0;
+    const downloaded: Array<{ name: string; bytes: Uint8Array }> = [];
+
+    const worker = async () => {
+      while (cursor < missing.length) {
+        const font = missing[cursor++];
+        try {
+          const fRes = await fetch(font.url, { cache: 'force-cache' });
+          if (!fRes.ok) continue;
+          const bytes = new Uint8Array(await fRes.arrayBuffer());
+          downloaded.push({ name: font.name, bytes });
+        } catch {
+          // Einzelne Schriftart ueberspringen
+        }
+      }
+    };
+
+    await Promise.all(
+      Array.from({ length: Math.min(CONCURRENCY, missing.length) }, () => worker())
+    );
+
+    const added = await idbPutBatch(db, downloaded);
     return { total: fonts.length, added, fonts };
   } finally {
     db.close();
   }
+}
+
+/**
+ * Synchronisiert alle Cloud-Schriftarten (/api/fonts) parallel vor dem Start von WordCraft
+ * direkt in WordCrafts Same-Origin-IndexedDB ("wordcraft" -> ObjectStore "fonts").
+ * Mehrfach-Aufrufe (z. B. Hintergrund-Preloader + Editor) teilen sich dasselbe Promise.
+ */
+export async function syncCloudFontsToWordCraftIdb(): Promise<FontSyncResult> {
+  if (!inFlightFontSync) {
+    inFlightFontSync = runCloudFontsSync().finally(() => {
+      inFlightFontSync = null;
+    });
+  }
+  return inFlightFontSync;
 }
 
 export async function removeFontFromWordCraftIdb(name: string): Promise<void> {

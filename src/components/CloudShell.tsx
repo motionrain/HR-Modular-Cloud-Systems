@@ -41,6 +41,7 @@ import { NotificationBell } from '@/components/NotificationBell';
 import { PushPermissionModal } from '@/components/PushPermissionModal';
 import { applyUserTypography } from '@/lib/fonts';
 import { setActiveSoundPrefs } from '@/lib/sound';
+import { scheduleCraftBackgroundPreload } from '@/lib/craft-preloader';
 import {
   ClientRealtimeEvent,
   emitClientRealtimeEvent,
@@ -158,6 +159,12 @@ export function CloudShell({
   const hasAdminPanel = canAccessAdminPanel(user.role);
   const hasFinanceAccess = canManageFinance(user.role);
   const canChat = user.permissions.canUseChat || isAdmin;
+  const canUseOffice = user.permissions.canUseOffice || isAdmin;
+
+  // Craft Office Suite (WordCraft / GridCraft / DeckCraft + Schriften) still im Leerlauf vorladen
+  useEffect(() => {
+    return scheduleCraftBackgroundPreload(canUseOffice);
+  }, [canUseOffice]);
   const isDark = (user.profile.theme || 'dark') === 'dark';
 
   // Sehhilfe ("Grosse Schrift") + PWA-Banner-Status synchronisieren

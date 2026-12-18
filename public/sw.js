@@ -1,17 +1,175 @@
-/* HR Modular Cloud Systems — Service Worker v49 (PWA + Echtes Web Push + Neues Icon-Set) */
-const SW_VERSION = 'hr-cloud-sw-v49';
+/* HR Modular Cloud Systems — Service Worker v53 (PWA + Web Push + Craft WASM/Fonts Cache) */
+const SW_VERSION = 'hr-cloud-sw-v53';
+const CRAFT_CACHE_NAME = 'hr-cloud-craft-cache-v1';
+
+const CRAFT_PREFIXES = ['/wordcraft/', '/gridcraft/', '/deckcraft/'];
+const CRAFT_STATIC_EXT_RE = /\.(wasm|js|mjs|css|png|jpg|jpeg|webp|svg|ico|woff2?|ttf|otf|ttc|json|bin|data)$/i;
 
 self.addEventListener('install', () => {
   self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    (async () => {
+      try {
+        const keys = await caches.keys();
+        await Promise.all(
+          keys
+            .filter((k) => k.startsWith('hr-cloud-craft-cache-') && k !== CRAFT_CACHE_NAME)
+            .map((k) => caches.delete(k))
+        );
+      } catch {
+        // Cache-Bereinigung optional
+      }
+      await self.clients.claim();
+    })()
+  );
 });
 
-// Netzwerk-Pass-Through (PWA-Installierbarkeit ohne veraltete API-Caches)
-self.addEventListener('fetch', () => {
-  // Standard-Fetch unveraendert durchreichen
+function isCraftHtmlPath(pathname) {
+  return CRAFT_PREFIXES.some(
+    (prefix) => pathname === `${prefix}index.html` || pathname === prefix
+  );
+}
+
+function isCraftStaticAssetPath(pathname) {
+  if (CRAFT_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
+    return CRAFT_STATIC_EXT_RE.test(pathname);
+  }
+  if (pathname.startsWith('/fonts/')) {
+    return /\.(ttf|otf|ttc|woff2?)$/i.test(pathname);
+  }
+  if (pathname.startsWith('/api/fonts/') && pathname.length > '/api/fonts/'.length) {
+    return true;
+  }
+  return false;
+}
+
+async function handleCacheFirst(request, cacheKeyUrl) {
+  const cache = await caches.open(CRAFT_CACHE_NAME);
+  const cached = await cache.match(cacheKeyUrl);
+  if (cached) {
+    return cached;
+  }
+  const response = await fetch(request);
+  if (response && response.ok && response.status === 200) {
+    void cache.put(cacheKeyUrl, response.clone()).catch(() => {});
+  }
+  return response;
+}
+
+async function handleStaleWhileRevalidate(request, cacheKeyUrl) {
+  const cache = await caches.open(CRAFT_CACHE_NAME);
+  const cached = await cache.match(cacheKeyUrl);
+
+  const networkPromise = fetch(request)
+    .then((response) => {
+      if (response && response.ok && response.status === 200) {
+        void cache.put(cacheKeyUrl, response.clone()).catch(() => {});
+      }
+      return response;
+    })
+    .catch(() => null);
+
+  if (cached) {
+    return cached;
+  }
+  const fresh = await networkPromise;
+  if (fresh) return fresh;
+  return fetch(request);
+}
+
+// Selektives Caching NUR fuer statische Craft-Office-Bundles & Schriftarten.
+// Alle dynamischen API-Routen, SSE-Streams & Next.js-Seiten laufen unveraendert direkt durch.
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (!req || req.method !== 'GET') return;
+
+  let url;
+  try {
+    url = new URL(req.url);
+  } catch {
+    return;
+  }
+  if (url.origin !== self.location.origin) return;
+
+  const pathname = url.pathname;
+
+  if (isCraftHtmlPath(pathname)) {
+    const normalizedPath = pathname.endsWith('/') ? `${pathname}index.html` : pathname;
+    const cacheKey = new URL(normalizedPath, self.location.origin).href;
+    event.respondWith(handleStaleWhileRevalidate(req, cacheKey));
+    return;
+  }
+
+  if (isCraftStaticAssetPath(pathname)) {
+    const cacheKey = new URL(pathname, self.location.origin).href;
+    event.respondWith(handleCacheFirst(req, cacheKey));
+  }
+});
+
+// Hintergrund-Vorladen (Preload) von Craft-Bundles + Bereinigung alter Hash-Dateien
+async function precacheCraftAssets(urls, appPrefixes) {
+  if (!Array.isArray(urls) || urls.length === 0) return;
+
+  const cache = await caches.open(CRAFT_CACHE_NAME);
+  const normalizedTargetSet = new Set();
+  const pendingUrls = [];
+
+  for (const raw of urls) {
+    if (typeof raw !== 'string' || !raw.startsWith('/')) continue;
+    const fullUrl = new URL(raw, self.location.origin).href;
+    normalizedTargetSet.add(fullUrl);
+    const existing = await cache.match(fullUrl);
+    if (!existing) {
+      pendingUrls.push(fullUrl);
+    }
+  }
+
+  // Sanfte Parallelitaet (max. 3 gleichzeitig), damit Cloud & Chat fluessig bleiben
+  const CONCURRENCY = 3;
+  let cursor = 0;
+  async function worker() {
+    while (cursor < pendingUrls.length) {
+      const target = pendingUrls[cursor++];
+      try {
+        const res = await fetch(target, { credentials: 'same-origin', cache: 'no-cache' });
+        if (res && res.ok && res.status === 200) {
+          await cache.put(target, res.clone());
+        }
+      } catch {
+        // Einzelne fehlgeschlagene Vorlade-Datei leise ueberspringen
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, pendingUrls.length) }, () => worker()));
+
+  // Veraltete Dateien (z. B. alte .wasm-Hashes nach einem Craft-Update) automatisch bereinigen
+  if (Array.isArray(appPrefixes) && appPrefixes.length > 0) {
+    try {
+      const existingRequests = await cache.keys();
+      for (const req of existingRequests) {
+        const u = new URL(req.url);
+        const belongsToManagedApp = appPrefixes.some(
+          (prefix) => typeof prefix === 'string' && u.pathname.startsWith(prefix)
+        );
+        if (belongsToManagedApp && !normalizedTargetSet.has(u.href)) {
+          await cache.delete(req);
+        }
+      }
+    } catch {
+      // Bereinigung optional
+    }
+  }
+}
+
+self.addEventListener('message', (event) => {
+  const msg = event.data;
+  if (!msg || typeof msg !== 'object') return;
+  if (msg.type === 'HR_PRECACHE_CRAFT_ASSETS') {
+    event.waitUntil(precacheCraftAssets(msg.urls || [], msg.appPrefixes || []));
+  }
 });
 
 function buildTargetUrl(data) {

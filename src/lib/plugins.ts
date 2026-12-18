@@ -101,6 +101,77 @@ export async function inspectMailCraftBundle() {
   return inspectStaticWasmBundle(MAILCRAFT_PUBLIC_DIR);
 }
 
+const CRAFT_PRELOAD_EXT_RE = /\.(html|wasm|js|mjs|css|png|jpg|jpeg|webp|svg|ico|woff2?|ttf|otf|json|bin|data)$/i;
+
+async function walkCraftAssetUrls(
+  baseDir: string,
+  relDir: string,
+  urlPrefix: string,
+  depth: number,
+  out: Array<{ url: string; size: number }>
+): Promise<void> {
+  if (depth > 3) return;
+  let entries: Array<{ name: string; isDirectory: () => boolean; isFile: () => boolean }> = [];
+  try {
+    entries = await fs.readdir(path.join(baseDir, relDir), { withFileTypes: true });
+  } catch {
+    return;
+  }
+
+  for (const entry of entries) {
+    if (entry.name.startsWith('.') || entry.name === 'README.txt') continue;
+    const childRel = relDir ? `${relDir}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      await walkCraftAssetUrls(baseDir, childRel, urlPrefix, depth + 1, out);
+    } else if (entry.isFile() && CRAFT_PRELOAD_EXT_RE.test(entry.name) && !entry.name.endsWith('.map')) {
+      try {
+        const st = await fs.stat(path.join(baseDir, childRel));
+        const encoded = childRel
+          .split('/')
+          .map((seg) => encodeURIComponent(seg))
+          .join('/');
+        out.push({
+          url: `${urlPrefix}/${encoded}`,
+          size: st.size,
+        });
+      } catch {
+        // ueberspringen
+      }
+    }
+  }
+}
+
+export async function listCraftAssetUrls(app: 'wordcraft' | 'gridcraft' | 'deckcraft'): Promise<{
+  app: 'wordcraft' | 'gridcraft' | 'deckcraft';
+  prefix: string;
+  installed: boolean;
+  urls: string[];
+  totalBytes: number;
+}> {
+  const dirMap = {
+    wordcraft: { dir: WORDCRAFT_PUBLIC_DIR, prefix: '/wordcraft' },
+    gridcraft: { dir: GRIDCRAFT_PUBLIC_DIR, prefix: '/gridcraft' },
+    deckcraft: { dir: DECKCRAFT_PUBLIC_DIR, prefix: '/deckcraft' },
+  };
+  const cfg = dirMap[app];
+  const bundle = await inspectStaticWasmBundle(cfg.dir);
+  if (!bundle.installed) {
+    return { app, prefix: `${cfg.prefix}/`, installed: false, urls: [], totalBytes: 0 };
+  }
+  const items: Array<{ url: string; size: number }> = [];
+  await walkCraftAssetUrls(cfg.dir, '', cfg.prefix, 0, items);
+  items.sort((a, b) => a.url.localeCompare(b.url));
+  const totalBytes = items.reduce((sum, it) => sum + it.size, 0);
+  return {
+    app,
+    prefix: `${cfg.prefix}/`,
+    installed: items.length > 0,
+    urls: items.map((it) => it.url),
+    totalBytes,
+  };
+}
+
+
 export function resolvePluginServiceUrl(manifest: PluginManifest): string | null {
   if (manifest.serviceUrlEnv && process.env[manifest.serviceUrlEnv]) {
     return process.env[manifest.serviceUrlEnv]!.replace(/\/+$/, '');

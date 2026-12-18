@@ -77,6 +77,7 @@ export function DeckCraftEditorClient({ initialNodeId }: { initialNodeId: string
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const nodeRef = useRef<CloudNode | null>(null);
+  const prefetchedDocRef = useRef<{ nodeId: string; promise: Promise<Uint8Array | null> } | null>(null);
   const canEditRef = useRef<boolean>(true);
 
   useEffect(() => { nodeRef.current = node; }, [node]);
@@ -105,14 +106,31 @@ export function DeckCraftEditorClient({ initialNodeId }: { initialNodeId: string
   const loadMeta = useCallback(async () => {
     setLoading(true);
     setError(null);
+    // Praesentation sofort parallel vorladen, waehrend Status, Metadaten & WASM starten
+    if (initialNodeId) {
+      const prefetchPromise = fetch(
+        `/api/files/${encodeURIComponent(initialNodeId)}/download?inline=1&t=${Date.now()}`,
+        { cache: 'no-store' }
+      )
+        .then((r) => (r.ok ? r.arrayBuffer().then((b) => new Uint8Array(b)) : null))
+        .catch(() => null);
+      prefetchedDocRef.current = { nodeId: initialNodeId, promise: prefetchPromise };
+    } else {
+      prefetchedDocRef.current = null;
+    }
+
     try {
-      const statusRes = await fetch('/api/deckcraft/status', { cache: 'no-store' });
+      const [statusRes, nodeRes] = await Promise.all([
+        fetch('/api/deckcraft/status', { cache: 'no-store' }),
+        initialNodeId
+          ? fetch(`/api/files/${encodeURIComponent(initialNodeId)}`, { cache: 'no-store' })
+          : Promise.resolve(null),
+      ]);
       if (!statusRes.ok) { setError('Bitte melde dich zuerst in HR Modular Cloud Systems an.'); return; }
       const statusJson: BundleStatus = await statusRes.json();
       setBundle(statusJson);
       if (!statusJson.enabled) { setError('Das DeckCraft-Plugin ist derzeit im Plugin-Hub deaktiviert.'); return; }
-      if (initialNodeId) {
-        const nodeRes = await fetch(`/api/files/${encodeURIComponent(initialNodeId)}`, { cache: 'no-store' });
+      if (nodeRes) {
         const nodeJson = await nodeRes.json();
         if (!nodeRes.ok) { setError(nodeJson.error || 'Praesentation konnte nicht geladen werden.'); return; }
         setNode(nodeJson.node);
@@ -163,15 +181,23 @@ export function DeckCraftEditorClient({ initialNodeId }: { initialNodeId: string
     const win = iframeRef.current?.contentWindow;
     if (!targetNode || !win) return;
     try {
-      showBanner('info', `Lade „${targetNode.name}“ in DeckCraft...`);
-      const cacheBuster = encodeURIComponent(targetNode.updatedAt || String(Date.now()));
-      const res = await fetch(
-        `/api/files/${encodeURIComponent(targetNode._id)}/download?inline=1&v=${targetNode.version || 1}&t=${cacheBuster}`,
-        { cache: 'no-store' }
-      );
-      if (!res.ok) { showBanner('err', 'Praesentation konnte nicht vom Cloud-Server geladen werden.'); return; }
-      const buf = await res.arrayBuffer();
-      win.postMessage({ type: 'deckcraft:open', name: targetNode.name, bytes: new Uint8Array(buf) }, window.location.origin);
+      let bytes: Uint8Array | null = null;
+      const prefetched = prefetchedDocRef.current;
+      if (prefetched && prefetched.nodeId === targetNode._id) {
+        prefetchedDocRef.current = null;
+        bytes = await prefetched.promise;
+      }
+      if (!bytes) {
+        showBanner('info', `Lade „${targetNode.name}“ in DeckCraft...`);
+        const cacheBuster = encodeURIComponent(targetNode.updatedAt || String(Date.now()));
+        const res = await fetch(
+          `/api/files/${encodeURIComponent(targetNode._id)}/download?inline=1&v=${targetNode.version || 1}&t=${cacheBuster}`,
+          { cache: 'no-store' }
+        );
+        if (!res.ok) { showBanner('err', 'Praesentation konnte nicht vom Cloud-Server geladen werden.'); return; }
+        bytes = new Uint8Array(await res.arrayBuffer());
+      }
+      win.postMessage({ type: 'deckcraft:open', name: targetNode.name, bytes }, window.location.origin);
       showBanner('ok', `„${targetNode.name}“ bereit zur Bearbeitung.`);
       iframeRef.current?.focus();
     } catch {

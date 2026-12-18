@@ -80,6 +80,7 @@ export function GridCraftEditorClient({ initialNodeId }: { initialNodeId: string
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const nodeRef = useRef<CloudNode | null>(null);
+  const prefetchedDocRef = useRef<{ nodeId: string; promise: Promise<Uint8Array | null> } | null>(null);
   const canEditRef = useRef<boolean>(true);
 
   useEffect(() => { nodeRef.current = node; }, [node]);
@@ -108,8 +109,26 @@ export function GridCraftEditorClient({ initialNodeId }: { initialNodeId: string
   const loadMeta = useCallback(async () => {
     setLoading(true);
     setError(null);
+    // Arbeitsmappe sofort parallel vorladen, waehrend Status, Metadaten & WASM starten
+    if (initialNodeId) {
+      const prefetchPromise = fetch(
+        `/api/files/${encodeURIComponent(initialNodeId)}/download?inline=1&t=${Date.now()}`,
+        { cache: 'no-store' }
+      )
+        .then((r) => (r.ok ? r.arrayBuffer().then((b) => new Uint8Array(b)) : null))
+        .catch(() => null);
+      prefetchedDocRef.current = { nodeId: initialNodeId, promise: prefetchPromise };
+    } else {
+      prefetchedDocRef.current = null;
+    }
+
     try {
-      const statusRes = await fetch('/api/gridcraft/status', { cache: 'no-store' });
+      const [statusRes, nodeRes] = await Promise.all([
+        fetch('/api/gridcraft/status', { cache: 'no-store' }),
+        initialNodeId
+          ? fetch(`/api/files/${encodeURIComponent(initialNodeId)}`, { cache: 'no-store' })
+          : Promise.resolve(null),
+      ]);
       if (!statusRes.ok) {
         setError('Bitte melde dich zuerst in HR Modular Cloud Systems an.');
         return;
@@ -120,8 +139,7 @@ export function GridCraftEditorClient({ initialNodeId }: { initialNodeId: string
         setError('Das GridCraft-Plugin ist derzeit im Plugin-Hub deaktiviert.');
         return;
       }
-      if (initialNodeId) {
-        const nodeRes = await fetch(`/api/files/${encodeURIComponent(initialNodeId)}`, { cache: 'no-store' });
+      if (nodeRes) {
         const nodeJson = await nodeRes.json();
         if (!nodeRes.ok) {
           setError(nodeJson.error || 'Arbeitsmappe konnte nicht geladen werden.');
@@ -175,18 +193,26 @@ export function GridCraftEditorClient({ initialNodeId }: { initialNodeId: string
     const win = iframeRef.current?.contentWindow;
     if (!targetNode || !win) return;
     try {
-      showBanner('info', `Lade „${targetNode.name}“ in GridCraft...`);
-      const cacheBuster = encodeURIComponent(targetNode.updatedAt || String(Date.now()));
-      const res = await fetch(
-        `/api/files/${encodeURIComponent(targetNode._id)}/download?inline=1&v=${targetNode.version || 1}&t=${cacheBuster}`,
-        { cache: 'no-store' }
-      );
-      if (!res.ok) {
-        showBanner('err', 'Arbeitsmappe konnte nicht vom Cloud-Server geladen werden.');
-        return;
+      let bytes: Uint8Array | null = null;
+      const prefetched = prefetchedDocRef.current;
+      if (prefetched && prefetched.nodeId === targetNode._id) {
+        prefetchedDocRef.current = null;
+        bytes = await prefetched.promise;
       }
-      const buf = await res.arrayBuffer();
-      win.postMessage({ type: 'gridcraft:open', name: targetNode.name, bytes: new Uint8Array(buf) }, window.location.origin);
+      if (!bytes) {
+        showBanner('info', `Lade „${targetNode.name}“ in GridCraft...`);
+        const cacheBuster = encodeURIComponent(targetNode.updatedAt || String(Date.now()));
+        const res = await fetch(
+          `/api/files/${encodeURIComponent(targetNode._id)}/download?inline=1&v=${targetNode.version || 1}&t=${cacheBuster}`,
+          { cache: 'no-store' }
+        );
+        if (!res.ok) {
+          showBanner('err', 'Arbeitsmappe konnte nicht vom Cloud-Server geladen werden.');
+          return;
+        }
+        bytes = new Uint8Array(await res.arrayBuffer());
+      }
+      win.postMessage({ type: 'gridcraft:open', name: targetNode.name, bytes }, window.location.origin);
       showBanner('ok', `„${targetNode.name}“ bereit zur Bearbeitung.`);
       iframeRef.current?.focus();
     } catch {
