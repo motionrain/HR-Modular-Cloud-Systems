@@ -30,6 +30,7 @@ export interface UserPermissions {
 }
 
 export type UserFontSize = 'normal' | 'large' | 'xlarge';
+export type NotificationSoundPreset = 'chime' | 'pop' | 'melody' | 'bell' | 'stall' | 'mute';
 
 export interface UserProfile {
   displayName: string;
@@ -47,6 +48,12 @@ export interface UserProfile {
   fontFamily?: string;
   /** Persoenliche Schriftgroesse ('normal' | 'large' | 'xlarge') */
   fontSize?: UserFontSize;
+  /** Benachrichtigungstoene aktiv (Standard: true) */
+  notificationSoundEnabled?: boolean;
+  /** Gewaehlter Benachrichtigungston */
+  notificationSoundPreset?: NotificationSoundPreset;
+  /** Lautstaerke 0.2 .. 1.0 (Standard: 0.65) */
+  notificationSoundVolume?: number;
 }
 
 export interface UserRecord {
@@ -1005,4 +1012,23 @@ export interface ChatReadStateRecord {
   channelId: string;
   lastReadAt: string;
   updatedAt: string;
+}
+
+/* ============================================================================
+   Echtes Web Push (VAPID-Geraeteabos fuer geschlossene Smartphones & Browser)
+   ============================================================================ */
+
+export interface PushSubscriptionRecord {
+  _id: string;
+  userId: string;
+  endpoint: string;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+  userAgent: string;
+  deviceLabel: string;
+  createdAt: string;
+  updatedAt: string;
+  lastSuccessAt?: string | null;
 }

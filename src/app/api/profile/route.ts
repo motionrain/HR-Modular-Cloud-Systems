@@ -18,6 +18,9 @@ const updateProfileSchema = z.object({
   language: z.enum(['de', 'en']).optional(),
   fontFamily: z.string().max(120).optional(),
   fontSize: z.enum(['normal', 'large', 'xlarge']).optional(),
+  notificationSoundEnabled: z.boolean().optional(),
+  notificationSoundPreset: z.enum(['chime', 'pop', 'melody', 'bell', 'stall', 'mute']).optional(),
+  notificationSoundVolume: z.number().min(0.1).max(1.0).optional(),
 });
 
 export async function GET() {
@@ -108,6 +111,15 @@ export async function PATCH(req: NextRequest) {
     if (d.language !== undefined) setFields['profile.language'] = d.language;
     if (d.fontFamily !== undefined) setFields['profile.fontFamily'] = d.fontFamily.trim() || 'system';
     if (d.fontSize !== undefined) setFields['profile.fontSize'] = d.fontSize;
+    if (d.notificationSoundEnabled !== undefined) {
+      setFields['profile.notificationSoundEnabled'] = d.notificationSoundEnabled;
+    }
+    if (d.notificationSoundPreset !== undefined) {
+      setFields['profile.notificationSoundPreset'] = d.notificationSoundPreset;
+    }
+    if (d.notificationSoundVolume !== undefined) {
+      setFields['profile.notificationSoundVolume'] = d.notificationSoundVolume;
+    }
 
     const { users } = await getCollections();
     await users.updateOne({ _id: user._id }, { $set: setFields });

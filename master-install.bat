@@ -4,9 +4,9 @@ setlocal enabledelayedexpansion
 cd /d "%~dp0"
 
 echo ============================================================
-echo    HR Modular Cloud Systems - MASTER INSTALLER v7 (Windows)
+echo    HR Modular Cloud Systems - MASTER INSTALLER v8 (Windows)
 echo    Security-Upgrade (Next 16, MongoDB 7, Zod 4, 0 CVEs)
-echo    + Hybrid Backup ^& Restore + Schriften + Craft Suite
+echo    + Echtzeit-SSE + Web Push (VAPID) + Backup + Craft Suite
 echo ============================================================
 echo.
 
@@ -23,7 +23,10 @@ exit /b 1
 echo [1/9] Pruefe Module ^& bereinige Altlasten...
 if exist "src\components\CloudShell.tsx" (echo   [OK] Basis ^& Studio Layout + Handy-Stall-App) else (echo   [--] Basis fehlt!)
 if exist "src\components\modules\PonyPlanModule.tsx" (echo   [OK] Pony-Planer, Fuetterung, Pflege-Doku ^& Historie) else (echo   [--] Pony-Planer fehlt!)
-if exist "src\lib\backup.ts" (echo   [OK] Hybrid Backup ^& Restore Center ^(24 Collections + Storage^)) else (echo   [--] Backup-Modul fehlt!)
+if exist "src\app\api\shift-events\route.ts" (echo   [OK] Eventplaner ^(Bereiche, Posten, Feste Zuteilung, Druckliste^)) else (echo   [--] Eventplaner fehlt!)
+if exist "src\app\api\realtime\stream\route.ts" (echo   [OK] Echtzeit-Synchronisierung ^(SSE^) ^& Benachrichtigungs-Glocke) else (echo   [--] Echtzeit-SSE fehlt!)
+if exist "src\lib\web-push.ts" (echo   [OK] Echtes Web Push ^(VAPID^) fuer geschlossene Smartphones) else (echo   [--] Web Push Modul nicht vorhanden)
+if exist "src\lib\backup.ts" (echo   [OK] Hybrid Backup ^& Restore Center ^(28 Collections + Storage^)) else (echo   [--] Backup-Modul fehlt!)
 if exist "src\lib\zip.ts" (echo   [OK] Native Node.js ZIP-Engine ^(ohne anfaelliges archiver/glob^)) else (echo   [--] Native ZIP-Engine fehlt!)
 if exist "src\app\wordcraft\[id]\page.tsx" (echo   [OK] WordCraft + GridCraft + DeckCraft WebAssembly Suite) else (echo   [--] Craft Suite fehlt!)
 
@@ -143,7 +146,7 @@ if exist "scripts\setup-mongodb.ps1" (
 )
 
 echo.
-echo [7/9] Installiere aktuelle, bereinigte NPM-Pakete ^(Next 16.5+, MongoDB 7.10+, Zod 4.6+^)...
+echo [7/9] Installiere aktuelle, bereinigte NPM-Pakete ^(Next 16.5+, MongoDB 7.10+, Zod 4.6+, Web Push^)...
 REM Falls noch eine alte package-lock.json mit archiver/glob/next15 existiert, sauber neu aufloesen!
 if exist "package-lock.json" (
     findstr /C:"\"node_modules/archiver\"" package-lock.json >nul 2>&1
@@ -164,6 +167,24 @@ if errorlevel 1 (
         pause
         exit /b 1
     )
+)
+
+REM Sicherstellen, dass web-push fuer Smartphone-Hintergrundbenachrichtigungen in package.json & node_modules vorhanden ist
+set "NEED_WEBPUSH=0"
+if not exist "node_modules\web-push\package.json" set "NEED_WEBPUSH=1"
+findstr /C:"\"web-push\"" package.json >nul 2>&1
+if errorlevel 1 set "NEED_WEBPUSH=1"
+if "!NEED_WEBPUSH!"=="1" (
+    echo   [...] Installiere fehlendes Paket 'web-push' ^(fuer Smartphone-Hintergrund-Push^)...
+    call npm install web-push --save --no-fund
+    if errorlevel 1 (
+        echo [FEHLER] Installation von web-push ist fehlgeschlagen!
+        pause
+        exit /b 1
+    )
+    echo   [OK] Paket 'web-push' installiert und in package.json eingetragen.
+) else (
+    echo   [OK] Paket 'web-push' bereits vorhanden.
 )
 
 echo.
@@ -197,7 +218,7 @@ if exist "backup-cloud.bat" (
 
 echo.
 echo ============================================================
-echo    MASTER-INSTALLATION v7 ERFOLGREICH ABGESCHLOSSEN!
+echo    MASTER-INSTALLATION v8 ERFOLGREICH ABGESCHLOSSEN!
 echo ------------------------------------------------------------
 echo    Starten ^(inkl. Python ^& Java^):  start-cloud-mit-plugins.bat
 echo    Starten ^(nur Cloud^):             start-cloud.bat

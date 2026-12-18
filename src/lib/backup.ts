@@ -18,7 +18,7 @@ import {
 } from '@/lib/zip';
 import { CloudBackupItem, CloudBackupManifest } from '@/types';
 
-/** Alle 27 MongoDB-Collections der HR Modular Cloud */
+/** Alle 28 MongoDB-Collections der HR Modular Cloud */
 export const BACKUP_COLLECTION_NAMES = [
   'users',
   'nodes',
@@ -47,6 +47,7 @@ export const BACKUP_COLLECTION_NAMES = [
   'user_absences',
   'user_notifications',
   'chat_read_states',
+  'push_subscriptions',
 ] as const;
 
 const STORAGE_SUBDIRS: Array<{ zipPrefix: string; diskDir: string }> = [

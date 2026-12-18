@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { ChatChannel, ChatMessage, CloudNode, PublicUser, UserRole } from '@/types';
 import { subscribeRealtimeTopics } from '@/lib/realtime-client';
+import { playNotificationSound } from '@/lib/sound';
 import { getInitials, isUserOnline } from '@/lib/format';
 import { DEFAULT_SYSTEM_ROLE_STYLES, getRoleBadgeStyle } from '@/lib/roles';
 import { AttachableFile, AttachFileModal } from '@/components/chat/AttachFileModal';
@@ -255,6 +256,9 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                 : c
             )
           );
+          if (incoming.senderId !== user._id) {
+            playNotificationSound('chat');
+          }
           if (incoming.senderId !== user._id && document.visibilityState === 'visible') {
             void fetch('/api/notifications', {
               method: 'POST',

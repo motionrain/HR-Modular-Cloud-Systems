@@ -15,8 +15,16 @@ import {
   ShieldCheck,
   Users,
   Ghost,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
-import { PublicUser, UserFontSize, UserStatusType } from '@/types';
+import { NotificationSoundPreset, PublicUser, UserFontSize, UserStatusType } from '@/types';
+import {
+  NOTIFICATION_SOUND_PRESETS,
+  playTestSound,
+  setActiveSoundPrefs,
+  SOUND_VOLUME_LEVELS,
+} from '@/lib/sound';
 import { applyUserTypography, USER_FONT_PRESETS, USER_FONT_SIZES } from '@/lib/fonts';
 import { formatBytesClient, getInitials, getQuotaPercent } from '@/lib/format';
 import { getRoleLabel } from '@/lib/roles';
@@ -47,6 +55,15 @@ export function ProfileModule({ user, onUserChange, onRefresh }: ProfileModulePr
   const [fontFamily, setFontFamily] = useState<string>(user.profile.fontFamily || 'system');
   const [fontSize, setFontSize] = useState<UserFontSize>(user.profile.fontSize || 'normal');
   const [cloudFonts, setCloudFonts] = useState<Array<{ name: string; url: string }>>([]);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(
+    user.profile.notificationSoundEnabled !== false
+  );
+  const [soundPreset, setSoundPreset] = useState<NotificationSoundPreset>(
+    user.profile.notificationSoundPreset || 'chime'
+  );
+  const [soundVolume, setSoundVolume] = useState<number>(
+    user.profile.notificationSoundVolume ?? 0.65
+  );
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -107,6 +124,9 @@ export function ProfileModule({ user, onUserChange, onRefresh }: ProfileModulePr
           theme,
           fontFamily,
           fontSize,
+          notificationSoundEnabled: soundEnabled,
+          notificationSoundPreset: soundPreset,
+          notificationSoundVolume: soundVolume,
         }),
       });
       const json = await res.json();
@@ -583,6 +603,124 @@ export function ProfileModule({ user, onUserChange, onRefresh }: ProfileModulePr
                   </div>
                 )}
               </div>
+            </div>
+
+            {/* Benachrichtigungstoene (dauerhaft gespeichert + Live-Vorschau) */}
+            <div className="space-y-3 pt-2 border-t border-[#CCCCCC] dark:border-[#444444]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <label className="block text-xs font-semibold text-[#4A4A4A] dark:text-[#CCCCCC]">
+                    Benachrichtigungstöne (Chat, Event-Einteilungen &amp; Glocke)
+                  </label>
+                  <p className="text-[11px] text-[#666666] dark:text-[#A3A3A3]">
+                    Tipp: Im Status „Nicht stören“ werden Töne automatisch stummgeschaltet.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !soundEnabled;
+                      setSoundEnabled(next);
+                      setActiveSoundPrefs({ enabled: next, preset: soundPreset, volume: soundVolume });
+                      if (next && soundPreset !== 'mute') {
+                        playTestSound(soundPreset, soundVolume, 'notification');
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                      soundEnabled && soundPreset !== 'mute'
+                        ? 'border-emerald-500 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
+                        : 'border-[#B0B0B0] dark:border-[#505050] text-[#555] dark:text-[#AAA]'
+                    }`}
+                  >
+                    {soundEnabled && soundPreset !== 'mute' ? (
+                      <Volume2 className="h-4 w-4" />
+                    ) : (
+                      <VolumeX className="h-4 w-4" />
+                    )}
+                    <span>{soundEnabled && soundPreset !== 'mute' ? 'Töne AN' : 'Töne AUS'}</span>
+                  </button>
+
+                  {soundEnabled && soundPreset !== 'mute' && (
+                    <button
+                      type="button"
+                      onClick={() => playTestSound(soundPreset, soundVolume, 'notification')}
+                      className="inline-flex items-center gap-1 rounded-xl bg-[#1473e6] hover:bg-[#0d66d0] text-white px-3 py-1.5 text-xs font-bold shadow-sm transition"
+                    >
+                      <Volume2 className="h-3.5 w-3.5" />
+                      <span>Testen</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {soundEnabled && (
+                <>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-semibold text-[#555] dark:text-[#AAA]">
+                      Lautstärke:
+                    </span>
+                    {SOUND_VOLUME_LEVELS.map((lvl) => {
+                      const active = Math.abs(soundVolume - lvl.value) < 0.08;
+                      return (
+                        <button
+                          key={lvl.label}
+                          type="button"
+                          onClick={() => {
+                            setSoundVolume(lvl.value);
+                            setActiveSoundPrefs({ volume: lvl.value });
+                            if (soundPreset !== 'mute') {
+                              playTestSound(soundPreset, lvl.value, 'chat');
+                            }
+                          }}
+                          className={`rounded-xl border px-3 py-1 text-xs font-bold transition ${
+                            active
+                              ? 'border-[#1473e6] bg-[#1473e6]/15 text-[#1473e6] dark:text-[#93C5FD]'
+                              : 'border-[#B0B0B0] dark:border-[#505050] hover:border-[#1473e6]/60'
+                          }`}
+                        >
+                          {lvl.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                    {NOTIFICATION_SOUND_PRESETS.map((preset) => {
+                      const active = soundPreset === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => {
+                            setSoundPreset(preset.id);
+                            setActiveSoundPrefs({
+                              enabled: preset.id !== 'mute',
+                              preset: preset.id,
+                              volume: soundVolume,
+                            });
+                            if (preset.id !== 'mute') {
+                              playTestSound(preset.id, soundVolume, 'notification');
+                            }
+                          }}
+                          className={`text-left rounded-xl border p-3 transition ${
+                            active
+                              ? 'border-[#1473e6] bg-[#1473e6]/15 shadow-sm'
+                              : 'border-[#B8B8B8] dark:border-[#4A4A4A] bg-white/70 dark:bg-[#262626] hover:border-[#1473e6]/60'
+                          }`}
+                        >
+                          <div className="text-xs font-extrabold flex items-center gap-1.5">
+                            <span className="hr-emoji text-base leading-none">{preset.emoji}</span>
+                            <span>{preset.label}</span>
+                          </div>
+                          <div className="text-[10.5px] opacity-75 mt-1">{preset.desc}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="flex justify-end pt-2">

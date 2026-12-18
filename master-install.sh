@@ -4,9 +4,9 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
 echo "============================================================"
-echo "   HR Modular Cloud Systems - MASTER INSTALLER v7 (Linux)"
+echo "   HR Modular Cloud Systems - MASTER INSTALLER v8 (Linux)"
 echo "   Security-Upgrade (Next 16, MongoDB 7, Zod 4, 0 CVEs)"
-echo "   + Hybrid Backup & Restore + Schriften + Craft Suite"
+echo "   + Echtzeit-SSE + Web Push (VAPID) + Backup + Craft Suite"
 echo "============================================================"
 echo ""
 
@@ -16,6 +16,12 @@ if [ ! -f "package.json" ] || [ ! -d "src/app" ]; then
 fi
 
 echo "[1/9] Pruefe Module & bereinige Altlasten..."
+[ -f "src/components/CloudShell.tsx" ] && echo "  [OK] Basis & Studio Layout + Handy-Stall-App" || echo "  [--] Basis fehlt!"
+[ -f "src/components/modules/PonyPlanModule.tsx" ] && echo "  [OK] Pony-Planer, Fuetterung, Pflege-Doku & Historie" || echo "  [--] Pony-Planer fehlt!"
+[ -f "src/app/api/shift-events/route.ts" ] && echo "  [OK] Eventplaner (Bereiche, Posten, Feste Zuteilung, Druckliste)" || echo "  [--] Eventplaner fehlt!"
+[ -f "src/app/api/realtime/stream/route.ts" ] && echo "  [OK] Echtzeit-Synchronisierung (SSE) & Benachrichtigungs-Glocke" || echo "  [--] Echtzeit-SSE fehlt!"
+[ -f "src/lib/web-push.ts" ] && echo "  [OK] Echtes Web Push (VAPID) fuer geschlossene Smartphones" || echo "  [--] Web Push Modul nicht vorhanden"
+[ -f "src/lib/backup.ts" ] && echo "  [OK] Hybrid Backup & Restore Center (28 Collections + Storage)" || echo "  [--] Backup-Modul fehlt!"
 rm -rf plugins/collabora-office plugins/mailcraft-web public/mailcraft src/app/api/wopi src/app/office src/components/office \
        install.bat install.sh build-wordcraft.bat build-wordcraft.sh build-gridcraft.bat build-gridcraft.sh 2>/dev/null || true
 echo "  [OK] Altlasten bereinigt."
@@ -81,7 +87,7 @@ echo ""
 echo "[3/9] Speicher- & Backup-Verzeichnisse, Rechte & .env.local einrichten..."
 mkdir -p storage/files storage/avatars storage/mail-blobs storage/backups storage/temp storage/fonts plugins public/fonts public/wordcraft public/gridcraft public/deckcraft
 chmod -R 750 storage
-chmod +x install-craft-suite.sh start-cloud.sh backup-cloud.sh scripts/backup-cloud-node.mjs scripts/patch-and-build-gridcraft.sh 2>/dev/null || true
+chmod +x install-craft-suite.sh start-cloud.sh backup-cloud.sh install-linux-systemd.sh scripts/backup-cloud-node.mjs scripts/patch-and-build-gridcraft.sh 2>/dev/null || true
 chmod +x plugins/python-file-analyzer/service.py plugins/python-file-analyzer/start.sh plugins/java-enterprise-bridge/start.sh 2>/dev/null || true
 
 if [ ! -f ".env.local" ]; then
@@ -124,13 +130,23 @@ else
 fi
 
 echo ""
-echo "[7/9] Installiere aktuelle, bereinigte NPM-Pakete (Next 16.5+, MongoDB 7.10+, Zod 4.6+)..."
+echo "[7/9] Installiere aktuelle, bereinigte NPM-Pakete (Next 16.5+, MongoDB 7.10+, Zod 4.6+, Web Push)..."
 if [ -f "package-lock.json" ] && grep -q '"node_modules/archiver"' package-lock.json 2>/dev/null; then
   echo "  [...] Altes Lockfile erkannt - bereinige fuer sauberes Security-Upgrade..."
   rm -f package-lock.json
   rm -rf node_modules/archiver
 fi
 npm install --no-fund || { rm -rf package-lock.json node_modules; npm install --no-fund; }
+
+# Sicherstellen, dass web-push fuer Smartphone-Hintergrundbenachrichtigungen in package.json & node_modules vorhanden ist
+if [ ! -f "node_modules/web-push/package.json" ] || ! grep -q '"web-push"' package.json 2>/dev/null; then
+  echo "  [...] Installiere fehlendes Paket 'web-push' (fuer Smartphone-Hintergrund-Push)..."
+  npm install web-push --save --no-fund
+  echo "  [OK] Paket 'web-push' installiert und in package.json eingetragen."
+else
+  echo "  [OK] Paket 'web-push' bereits vorhanden."
+fi
+
 echo "  [...] Sicherheitspruefung (npm audit --omit=dev):"
 npm audit --omit=dev || true
 
@@ -141,7 +157,7 @@ npm run build
 echo "  [OK] Produktions-Build abgeschlossen!"
 
 echo ""
-echo "[9/9] MASTER-INSTALLATION v7 ABGESCHLOSSEN!"
+echo "[9/9] MASTER-INSTALLATION v8 ABGESCHLOSSEN!"
 echo "   Starten:          ./start-cloud.sh"
 echo "   Sofort-Backup:    ./backup-cloud.sh"
 echo "   Cron-Tipp (3h):   0 3 * * * $(pwd)/backup-cloud.sh >/dev/null 2>&1"

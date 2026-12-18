@@ -7,6 +7,7 @@ import { canManagePonyPlan } from '@/lib/roles';
 import { recordActivity } from '@/lib/activity';
 import { notifyPlannersOfShiftAbsence } from '@/lib/notifications';
 import { publishRealtimeEvent } from '@/lib/realtime';
+import { sendWebPushToUsers } from '@/lib/web-push';
 import { formatYmdShortDe, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
 import { formatDateYmd } from '@/lib/shifts';
 import { UserAbsenceRecord } from '@/types';
@@ -203,6 +204,29 @@ export async function POST(req: NextRequest) {
     if (d.notifyChat) {
       publishRealtimeEvent({ topic: 'chat', action: 'absence_notice', actorId: user._id });
       publishRealtimeEvent({ topic: 'notifications', action: 'chat_unread', actorId: user._id });
+      void (async () => {
+        try {
+          const allOtherUsers = await users
+            .find({ _id: { $ne: user._id }, active: true }, { projection: { _id: 1 } })
+            .toArray();
+          const extraPony =
+            affectedPonyCount > 0
+              ? ` (${affectedPonyCount} Pony-Dienst${affectedPonyCount > 1 ? 'e' : ''} sucht Ersatz!)`
+              : '';
+          await sendWebPushToUsers(
+            allOtherUsers.map((u) => u._id),
+            {
+              title: `Abwesenheit (${reasonLabel}): ${targetDisplayName}`,
+              body: `${targetDisplayName} ist ${periodLabel} abwesend${extraPony}`,
+              tag: `hr-absence-${doc._id}`,
+              urgency: affectedPonyCount > 0 ? 'high' : 'normal',
+              data: { targetModule: affectedPonyCount > 0 ? 'pony' : 'chat' },
+            }
+          );
+        } catch {
+          // ignorieren
+        }
+      })();
     }
 
     return NextResponse.json(

@@ -73,9 +73,9 @@ export function FilePreviewModal({ node, canDownload, canEdit = false, onSaved, 
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-4">
-      <div className="w-full max-w-5xl max-h-[90vh] rounded-xl bg-[#EDEDED] dark:bg-[#2F2F2F] border border-[#A4A4A4] dark:border-[#4A4A4A] shadow-2xl flex flex-col overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 bg-[#DFDFDF] dark:bg-[#262626] border-b border-[#BDBDBD] dark:border-[#444444]">
+    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-0 sm:p-4">
+      <div className="w-full h-[100dvh] sm:h-auto sm:max-w-5xl sm:max-h-[90vh] rounded-none sm:rounded-xl bg-[#EDEDED] dark:bg-[#2F2F2F] sm:border border-[#A4A4A4] dark:border-[#4A4A4A] shadow-2xl flex flex-col overflow-hidden pb-safe">
+        <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 px-3.5 sm:px-5 py-3 bg-[#DFDFDF] dark:bg-[#262626] border-b border-[#BDBDBD] dark:border-[#444444]">
           <div className="min-w-0">
             <h3 className="font-semibold text-sm text-[#1E1E1E] dark:text-[#F0F0F0] truncate">{node.name} {dirty ? '• (ungespeichert)' : ''}</h3>
             <p className="text-[11px] text-[#555555] dark:text-[#A3A3A3]">{formatBytesClient(node.size)} • Version v{currentVersion} • {node.mimeType}</p>

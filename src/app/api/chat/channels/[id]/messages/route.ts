@@ -9,6 +9,7 @@ import { ChatMessage, ChatReplySnapshot } from '@/types';
 import { getRoleManagerSettings, resolveUserCustomRoles } from '@/lib/role-manager';
 import { markChatChannelRead } from '@/lib/notifications';
 import { publishRealtimeEvent } from '@/lib/realtime';
+import { sendWebPushToUsers } from '@/lib/web-push';
 
 const sendMessageSchema = z.object({
   content: z.string().max(4000).optional().default(''),
@@ -279,6 +280,49 @@ export async function POST(
         ? channel.members.filter((uid) => uid !== user._id)
         : null,
     });
+    // Echtes Web Push an geschlossene Smartphones aller Empfaenger (non-blocking)
+    void (async () => {
+      try {
+        let pushRecipients: string[] = [];
+        if (channel.isDirect) {
+          pushRecipients = channel.members.filter((uid) => uid !== user._id);
+        } else {
+          const allChatUsers = await users
+            .find(
+              {
+                _id: { $ne: user._id },
+                active: true,
+                $or: [{ role: 'admin' }, { 'permissions.canUseChat': true }],
+              },
+              { projection: { _id: 1 } }
+            )
+            .toArray();
+          pushRecipients = allChatUsers.map((u) => u._id);
+        }
+        if (pushRecipients.length === 0) return;
+
+        const preview =
+          content ||
+          (gifUrl ? '🎞️ Hat ein GIF gesendet' : attachedNodeName ? `📎 ${attachedNodeName}` : 'Neue Nachricht');
+        const pushTitle = channel.isDirect
+          ? `Chat von ${msg.senderDisplayName}`
+          : `#${channel.name} • ${msg.senderDisplayName}`;
+
+        await sendWebPushToUsers(pushRecipients, {
+          title: pushTitle,
+          body: preview.slice(0, 220),
+          tag: `hr-chat-${channel._id}`,
+          urgency: 'normal',
+          data: {
+            targetModule: 'chat',
+            targetChannelId: channel._id,
+          },
+        });
+      } catch (pushErr) {
+        console.error('Chat WebPush error:', pushErr);
+      }
+    })();
+
     return NextResponse.json({ message: msg }, { status: 201 });
   } catch (err) {
     console.error('POST /api/chat/channels/[id]/messages error:', err);

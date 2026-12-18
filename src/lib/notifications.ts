@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { getCollections } from '@/lib/db';
 import { publishRealtimeEvent } from '@/lib/realtime';
+import { sendWebPushToUsers } from '@/lib/web-push';
 import { formatYmdShortDe, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
 import {
   ModuleId,
@@ -47,6 +48,21 @@ export async function createNotifications(
       action: 'created',
       targetUserIds: Array.from(new Set(docs.map((d) => d.userId))),
     });
+
+    // Echtes Web Push an geschlossene Smartphones (non-blocking)
+    for (const doc of docs) {
+      void sendWebPushToUsers([doc.userId], {
+        title: doc.title,
+        body: doc.body,
+        tag: `hr-notif-${doc._id}`,
+        urgency: doc.type === 'shift_absence' ? 'high' : 'normal',
+        data: {
+          targetModule: doc.targetModule || 'shifts',
+          targetEventId: doc.targetEventId || null,
+          targetChannelId: doc.targetChannelId || null,
+        },
+      });
+    }
   } catch (err) {
     console.error('createNotifications error:', err);
   }

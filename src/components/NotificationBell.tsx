@@ -12,9 +12,19 @@ import {
   Smartphone,
   X,
   Trash2,
+  Volume2,
+  VolumeX,
+  Send,
 } from 'lucide-react';
-import { ModuleId, UserNotificationRecord } from '@/types';
+import { ModuleId, NotificationSoundPreset, UserNotificationRecord } from '@/types';
+import { playNotificationSound, playTestSound } from '@/lib/sound';
 import { subscribeRealtimeTopics } from '@/lib/realtime-client';
+import {
+  isPushSupportedInBrowser,
+  PUSH_STATUS_EVENT,
+  subscribeDeviceToWebPush,
+  unsubscribeDeviceFromWebPush,
+} from '@/lib/push-client';
 
 interface UnreadChatChannelItem {
   channelId: string;
@@ -39,9 +49,19 @@ function formatShortTimeDe(iso: string): string {
 
 export function NotificationBell({
   userId,
+  soundEnabled = true,
+  soundPreset = 'chime',
+  soundVolume = 0.65,
+  isDnd = false,
+  onToggleSound,
   onNavigate,
 }: {
   userId: string;
+  soundEnabled?: boolean;
+  soundPreset?: NotificationSoundPreset;
+  soundVolume?: number;
+  isDnd?: boolean;
+  onToggleSound?: () => void;
   onNavigate: (target: {
     module: ModuleId;
     eventId?: string | null;
@@ -56,22 +76,73 @@ export function NotificationBell({
   const [unreadChatTotal, setUnreadChatTotal] = useState(0);
 
   const [permState, setPermState] = useState<'default' | 'granted' | 'denied' | 'unsupported'>('default');
-  const [enablingPush, setEnablingPush] = useState(false);
+  const [pushSupported, setPushSupported] = useState(false);
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushDeviceCount, setPushDeviceCount] = useState(0);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushFeedback, setPushFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
   const seenChatStampRef = useRef<Record<string, string>>({});
   const initializedRef = useRef<boolean>(false);
+  const pushSubscribedRef = useRef<boolean>(false);
+  pushSubscribedRef.current = pushSubscribed;
   const onNavigateRef = useRef(onNavigate);
   onNavigateRef.current = onNavigate;
 
+  const ensureWebPushSubscription = useCallback(
+    async (sendTest = false): Promise<{ ok: boolean; error?: string }> => {
+      const res = await subscribeDeviceToWebPush(sendTest);
+      if (res.ok) {
+        setPushSubscribed(true);
+        if (typeof res.subscribedCount === 'number') {
+          setPushDeviceCount(res.subscribedCount);
+        }
+      }
+      return res;
+    },
+    []
+  );
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    if (!('Notification' in window)) {
+    const hasNotif = 'Notification' in window;
+    const hasPush = isPushSupportedInBrowser();
+
+    setPushSupported(hasPush);
+    if (!hasNotif) {
       setPermState('unsupported');
-    } else {
-      setPermState(Notification.permission);
+      return;
     }
-  }, []);
+
+    const syncPushState = async () => {
+      setPermState(Notification.permission);
+      if (!hasPush) return;
+      try {
+        const reg = await navigator.serviceWorker.getRegistration('/');
+        const sub = await reg?.pushManager.getSubscription();
+        setPushSubscribed(Boolean(sub && Notification.permission === 'granted'));
+      } catch {
+        setPushSubscribed(false);
+      }
+      fetch('/api/push/subscribe', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => {
+          if (j) setPushDeviceCount(Number(j.subscribedCount || 0));
+        })
+        .catch(() => {});
+    };
+
+    if (hasPush && Notification.permission === 'granted') {
+      void ensureWebPushSubscription(false);
+    } else {
+      void syncPushState();
+    }
+
+    const onStatusChanged = () => void syncPushState();
+    window.addEventListener(PUSH_STATUS_EVENT, onStatusChanged);
+    return () => window.removeEventListener(PUSH_STATUS_EVENT, onStatusChanged);
+  }, [userId, ensureWebPushSubscription]);
 
   const showDeviceNotification = useCallback(
     async (
@@ -82,6 +153,8 @@ export function NotificationBell({
     ) => {
       if (typeof window === 'undefined' || !('Notification' in window)) return;
       if (Notification.permission !== 'granted') return;
+      // Wenn echtes Web Push aktiv ist, uebernimmt der Service Worker Hintergrund-Banner (keine Duplikate!)
+      if (pushSubscribedRef.current) return;
 
       try {
         if ('serviceWorker' in navigator && window.isSecureContext) {
@@ -89,8 +162,8 @@ export function NotificationBell({
           if (reg && 'showNotification' in reg) {
             await reg.showNotification(title, {
               body,
-              icon: '/icon.svg',
-              badge: '/icon.svg',
+              icon: '/icon-192.png',
+              badge: '/icon-192.png',
               tag,
               data,
             });
@@ -99,7 +172,7 @@ export function NotificationBell({
         }
         const n = new Notification(title, {
           body,
-          icon: '/icon.svg',
+          icon: '/icon-192.png',
           tag,
         });
         n.onclick = () => {
@@ -162,10 +235,16 @@ export function NotificationBell({
         return;
       }
 
-      // Neue System- / Event-Benachrichtigungen auf Smartphone/Desktop ausspielen
+      let soundToPlay: 'urgent' | 'notification' | 'chat' | null = null;
+
       for (const n of nextNotifs) {
         if (!n.read && !seenNotifIdsRef.current.has(n._id)) {
           seenNotifIdsRef.current.add(n._id);
+          if (n.type === 'shift_absence') {
+            soundToPlay = 'urgent';
+          } else if (soundToPlay !== 'urgent') {
+            soundToPlay = 'notification';
+          }
           void showDeviceNotification(
             n.title,
             n.body,
@@ -179,11 +258,11 @@ export function NotificationBell({
         }
       }
 
-      // Neue ungelesene Chat-Nachrichten auf Smartphone/Desktop ausspielen
       for (const ch of nextChat) {
         const prevStamp = seenChatStampRef.current[ch.channelId];
         if (!prevStamp || ch.lastMessageAt > prevStamp) {
           seenChatStampRef.current[ch.channelId] = ch.lastMessageAt;
+          if (!soundToPlay) soundToPlay = 'chat';
           void showDeviceNotification(
             ch.isDirect ? `Chat von ${ch.lastSenderName}` : `${ch.channelName} • ${ch.lastSenderName}`,
             ch.lastMessagePreview,
@@ -191,6 +270,10 @@ export function NotificationBell({
             `hr-chat-${ch.channelId}`
           );
         }
+      }
+
+      if (soundToPlay) {
+        playNotificationSound(soundToPlay);
       }
     } catch {
       // ignorieren
@@ -203,14 +286,12 @@ export function NotificationBell({
     seenChatStampRef.current = {};
     void loadNotifications();
 
-    // Echtzeit-Updates ueber zentralen SSE-Stream (< 100 ms)
     const unsubRealtime = subscribeRealtimeTopics(
       ['notifications', 'chat', 'shifts', 'absences'],
       () => void loadNotifications(),
       150
     );
 
-    // Sanfter Fallback alle 45s (nur wenn Tab sichtbar)
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') {
         void loadNotifications();
@@ -249,16 +330,35 @@ export function NotificationBell({
     };
   }, [userId, loadNotifications]);
 
-  const handleRequestDevicePermission = async () => {
+  const handleEnablePush = async () => {
     if (typeof window === 'undefined' || !('Notification' in window)) return;
-    setEnablingPush(true);
+    setPushBusy(true);
+    setPushFeedback(null);
     try {
-      if ('serviceWorker' in navigator && window.isSecureContext) {
-        await navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
-      }
       const result = await Notification.requestPermission();
       setPermState(result);
-      if (result === 'granted') {
+      if (result !== 'granted') {
+        setPushFeedback({
+          type: 'err',
+          text: 'Berechtigung wurde nicht erteilt.',
+        });
+        return;
+      }
+
+      if (pushSupported) {
+        const res = await ensureWebPushSubscription(true);
+        if (res.ok) {
+          setPushFeedback({
+            type: 'ok',
+            text: 'Hintergrund-Push ist aktiv! Test-Benachrichtigung wurde gesendet.',
+          });
+        } else {
+          setPushFeedback({
+            type: 'err',
+            text: res.error || 'Hintergrund-Push konnte nicht eingerichtet werden.',
+          });
+        }
+      } else {
         await showDeviceNotification(
           'Benachrichtigungen aktiv',
           'Du erhältst ab sofort Mitteilungen bei Event-Einteilungen und neuen Chat-Nachrichten.',
@@ -267,7 +367,44 @@ export function NotificationBell({
         );
       }
     } finally {
-      setEnablingPush(false);
+      setPushBusy(false);
+    }
+  };
+
+  const handleSendTestPush = async () => {
+    setPushBusy(true);
+    setPushFeedback(null);
+    try {
+      const res = await ensureWebPushSubscription(true);
+      if (res.ok) {
+        setPushFeedback({
+          type: 'ok',
+          text: 'Test-Push wurde über den Push-Server an dieses Gerät gesendet!',
+        });
+      } else {
+        setPushFeedback({
+          type: 'err',
+          text: res.error || 'Test-Push fehlgeschlagen.',
+        });
+      }
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleDisablePushOnThisDevice = async () => {
+    setPushBusy(true);
+    setPushFeedback(null);
+    try {
+      const res = await unsubscribeDeviceFromWebPush();
+      setPushDeviceCount(res.subscribedCount);
+      setPushSubscribed(false);
+      setPushFeedback({
+        type: 'ok',
+        text: 'Hintergrund-Push für dieses Gerät deaktiviert.',
+      });
+    } finally {
+      setPushBusy(false);
     }
   };
 
@@ -334,6 +471,7 @@ export function NotificationBell({
         type="button"
         onClick={() => {
           setOpen((v) => !v);
+          setPushFeedback(null);
           void loadNotifications();
         }}
         className="relative p-2 rounded-lg text-[#2E2E2E] dark:text-[#E5E5E5] hover:bg-[#B8B8B8] dark:hover:bg-[#333333] transition"
@@ -372,6 +510,39 @@ export function NotificationBell({
                 )}
               </div>
               <div className="flex items-center gap-1">
+                {onToggleSound && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const turningOn = !soundEnabled || soundPreset === 'mute';
+                      onToggleSound();
+                      if (turningOn) {
+                        playTestSound(soundPreset === 'mute' ? 'chime' : soundPreset, soundVolume, 'notification');
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold transition ${
+                      soundEnabled && soundPreset !== 'mute' && !isDnd
+                        ? 'text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10'
+                        : 'text-[#666] dark:text-[#9CA3AF] hover:bg-black/10 dark:hover:bg-white/10'
+                    }`}
+                    title={
+                      isDnd
+                        ? 'Stumm (Status: Nicht stören)'
+                        : soundEnabled && soundPreset !== 'mute'
+                        ? 'Benachrichtigungstöne sind AN (klicken zum Stummschalten)'
+                        : 'Benachrichtigungstöne sind AUS (klicken zum Einschalten)'
+                    }
+                  >
+                    {soundEnabled && soundPreset !== 'mute' && !isDnd ? (
+                      <Volume2 className="h-3.5 w-3.5" />
+                    ) : (
+                      <VolumeX className="h-3.5 w-3.5" />
+                    )}
+                    <span className="hidden sm:inline">
+                      {isDnd ? 'Stumm' : soundEnabled && soundPreset !== 'mute' ? 'Ton AN' : 'Ton AUS'}
+                    </span>
+                  </button>
+                )}
                 {totalBadgeCount > 0 && (
                   <button
                     type="button"
@@ -393,39 +564,84 @@ export function NotificationBell({
               </div>
             </div>
 
-            {/* Smartphone- / Browser-Berechtigungsleiste */}
-            {permState !== 'granted' && (
-              <div className="px-3.5 py-2.5 bg-sky-500/10 border-b border-sky-500/25 flex items-center justify-between gap-2 shrink-0">
-                <div className="flex items-start gap-2 text-[11px] min-w-0">
-                  <Smartphone className="h-4 w-4 text-[#1473e6] shrink-0 mt-0.5" />
-                  <div className="min-w-0">
-                    {permState === 'denied' ? (
-                      <span className="text-amber-800 dark:text-amber-300 font-semibold">
-                        Benachrichtigungen im Browser blockiert – bitte in den Website-Einstellungen erlauben.
-                      </span>
-                    ) : permState === 'unsupported' ? (
-                      <span className="text-[#555] dark:text-[#BBB]">
-                        Für Smartphone-Mitteilungen auf iPhone bitte zuerst über „Teilen → Zum Home-Bildschirm“ als App speichern.
-                      </span>
-                    ) : (
-                      <span className="font-semibold text-[#1E1E1E] dark:text-[#EAEAEA]">
-                        Smartphone- &amp; Browser-Benachrichtigungen aktivieren (Chat &amp; Einteilungen)
-                      </span>
-                    )}
+            {/* Hintergrund-Push Status & Steuerung (auch wenn App geschlossen ist!) */}
+            <div className="px-3.5 py-2.5 bg-sky-500/10 border-b border-sky-500/25 space-y-1.5 shrink-0">
+              {permState === 'granted' && pushSubscribed ? (
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <div className="flex items-center gap-1.5 min-w-0 font-bold text-emerald-800 dark:text-emerald-300">
+                    <Smartphone className="h-4 w-4 shrink-0" />
+                    <span className="truncate">
+                      Hintergrund-Push aktiv ({pushDeviceCount || 1}{' '}
+                      {(pushDeviceCount || 1) === 1 ? 'Gerät' : 'Geräte'})
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      disabled={pushBusy}
+                      onClick={() => void handleSendTestPush()}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#1473e6] hover:bg-[#0d66d0] disabled:opacity-50 text-white px-2 py-1 text-[10px] font-bold"
+                      title="Echte Push-Testnachricht an dieses Gerät senden"
+                    >
+                      <Send className="h-3 w-3" />
+                      <span>{pushBusy ? '...' : 'Test'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={pushBusy}
+                      onClick={() => void handleDisablePushOnThisDevice()}
+                      className="rounded-lg border border-[#B0B0B0] dark:border-[#525660] px-2 py-1 text-[10px] font-bold hover:bg-black/10 dark:hover:bg-white/10"
+                      title="Hintergrund-Push auf diesem Gerät ausschalten"
+                    >
+                      Aus
+                    </button>
                   </div>
                 </div>
-                {permState === 'default' && (
-                  <button
-                    type="button"
-                    disabled={enablingPush}
-                    onClick={() => void handleRequestDevicePermission()}
-                    className="rounded-lg bg-[#1473e6] hover:bg-[#0d66d0] text-white px-2.5 py-1.5 text-[11px] font-bold shrink-0"
-                  >
-                    {enablingPush ? '...' : 'Erlauben'}
-                  </button>
-                )}
-              </div>
-            )}
+              ) : (
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-start gap-2 text-[11px] min-w-0">
+                    <Smartphone className="h-4 w-4 text-[#1473e6] shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      {permState === 'denied' ? (
+                        <span className="text-amber-800 dark:text-amber-300 font-semibold">
+                          Benachrichtigungen im Browser blockiert – bitte in den Website-Einstellungen erlauben.
+                        </span>
+                      ) : permState === 'unsupported' ? (
+                        <span className="text-[#555] dark:text-[#BBB]">
+                          Für Push bei geschlossener App auf iPhone bitte zuerst über „Teilen → Zum Home-Bildschirm“ installieren.
+                        </span>
+                      ) : (
+                        <span className="font-semibold text-[#1E1E1E] dark:text-[#EAEAEA]">
+                          Push auch bei geschlossener App aktivieren (Chat &amp; Einteilungen)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  {(permState === 'default' || (permState === 'granted' && !pushSubscribed)) && (
+                    <button
+                      type="button"
+                      disabled={pushBusy}
+                      onClick={() => void handleEnablePush()}
+                      className="rounded-lg bg-[#1473e6] hover:bg-[#0d66d0] disabled:opacity-50 text-white px-2.5 py-1.5 text-[11px] font-bold shrink-0"
+                    >
+                      {pushBusy ? '...' : permState === 'granted' ? 'Aktivieren' : 'Erlauben'}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {pushFeedback && (
+                <div
+                  className={`text-[10.5px] font-bold ${
+                    pushFeedback.type === 'ok'
+                      ? 'text-emerald-700 dark:text-emerald-300'
+                      : 'text-rose-700 dark:text-rose-300'
+                  }`}
+                >
+                  {pushFeedback.text}
+                </div>
+              )}
+            </div>
 
             {/* Inhalt */}
             <div className="flex-1 overflow-y-auto divide-y divide-[#D6D6D6] dark:divide-[#3A3E46]">

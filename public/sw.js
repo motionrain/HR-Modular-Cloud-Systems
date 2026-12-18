@@ -1,5 +1,5 @@
-/* HR Modular Cloud Systems — Service Worker (PWA + Smartphone-Benachrichtigungen) */
-const SW_VERSION = 'hr-cloud-sw-v42';
+/* HR Modular Cloud Systems — Service Worker v48 (PWA + Echtes Web Push) */
+const SW_VERSION = 'hr-cloud-sw-v48';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -9,19 +9,93 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
+// Netzwerk-Pass-Through (PWA-Installierbarkeit ohne veraltete API-Caches)
 self.addEventListener('fetch', () => {
-  // Standard-Browser-Fetch beibehalten
+  // Standard-Fetch unveraendert durchreichen
 });
 
+function buildTargetUrl(data) {
+  const params = new URLSearchParams();
+  if (data && data.targetModule) params.set('module', String(data.targetModule));
+  if (data && data.targetEventId) params.set('eventId', String(data.targetEventId));
+  if (data && data.targetChannelId) params.set('channelId', String(data.targetChannelId));
+  const qs = params.toString();
+  return qs ? `/?${qs}` : '/';
+}
+
+// Echter Web-Push-Empfang (auch wenn App/Browser komplett geschlossen ist!)
+self.addEventListener('push', (event) => {
+  let payload = {};
+  if (event.data) {
+    try {
+      payload = event.data.json();
+    } catch {
+      payload = { title: 'HR Modular Cloud', body: event.data.text() };
+    }
+  }
+
+  const title = payload.title || 'HR Modular Cloud';
+  const body = payload.body || 'Neue Benachrichtigung';
+  const data = payload.data || {};
+  const forceShow = Boolean(payload.forceShow);
+  const tag = payload.tag || 'hr-cloud-push';
+
+  event.waitUntil(
+    (async () => {
+      const clientsList = await self.clients.matchAll({
+        type: 'window',
+        includeUncontrolled: true,
+      });
+
+      // Wenn der Benutzer die App gerade aktiv im Vordergrund sieht,
+      // kein doppeltes System-Banner einblenden (SSE + In-App-Ton uebernehmen bereits).
+      const hasFocusedVisibleClient = clientsList.some(
+        (c) => c.visibilityState === 'visible' && c.focused
+      );
+      if (hasFocusedVisibleClient && !forceShow) {
+        return;
+      }
+
+      if (typeof self.navigator !== 'undefined' && typeof self.navigator.setAppBadge === 'function') {
+        try {
+          if (typeof payload.badgeCount === 'number' && payload.badgeCount > 0) {
+            await self.navigator.setAppBadge(payload.badgeCount);
+          } else {
+            await self.navigator.setAppBadge();
+          }
+        } catch {
+          // App-Badge ggf. nicht unterstuetzt
+        }
+      }
+
+      await self.registration.showNotification(title, {
+        body,
+        icon: '/icon-192.png',
+        badge: '/icon-192.png',
+        vibrate: [180, 80, 180],
+        tag,
+        renotify: true,
+        data,
+      });
+    })()
+  );
+});
+
+// Tipp auf Benachrichtigung am Sperrbildschirm oder in der Statusleiste
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = (event.notification && event.notification.data) || {};
 
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+    (async () => {
+      const clientList = await self.clients.matchAll({
+        type: 'window',
+        includeUncontrolled: true,
+      });
+
       for (const client of clientList) {
         if ('focus' in client) {
-          client.focus();
+          await client.focus();
           client.postMessage({
             type: 'HR_NOTIFICATION_CLICK',
             targetModule: data.targetModule || null,
@@ -31,29 +105,12 @@ self.addEventListener('notificationclick', (event) => {
           return;
         }
       }
-      if (self.clients.openWindow) {
-        return self.clients.openWindow('/');
-      }
-    })
-  );
-});
 
-self.addEventListener('push', (event) => {
-  if (!event.data) return;
-  try {
-    const payload = event.data.json();
-    const title = payload.title || 'HR Modular Cloud';
-    const options = {
-      body: payload.body || '',
-      icon: '/icon.svg',
-      badge: '/icon.svg',
-      vibrate: [180, 80, 180],
-      data: payload.data || {},
-      tag: payload.tag || 'hr-cloud-push',
-      renotify: true,
-    };
-    event.waitUntil(self.registration.showNotification(title, options));
-  } catch {
-    // ignorieren
-  }
+      // App war komplett geschlossen -> direkt mit Ziel-Modul/Chat/Event oeffnen
+      if (self.clients.openWindow) {
+        const targetUrl = buildTargetUrl(data);
+        return self.clients.openWindow(targetUrl);
+      }
+    })()
+  );
 });

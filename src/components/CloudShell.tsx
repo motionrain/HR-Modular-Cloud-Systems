@@ -38,7 +38,9 @@ import { UserAbsenceModal } from '@/components/pony/UserAbsenceModal';
 import { ParentApprovalBanner } from '@/components/pony/ParentApprovalBanner';
 import { PwaInstallGuideModal, usePwaInstall } from '@/components/PwaInstallManager';
 import { NotificationBell } from '@/components/NotificationBell';
+import { PushPermissionModal } from '@/components/PushPermissionModal';
 import { applyUserTypography } from '@/lib/fonts';
+import { setActiveSoundPrefs } from '@/lib/sound';
 import {
   ClientRealtimeEvent,
   emitClientRealtimeEvent,
@@ -349,6 +351,31 @@ export function CloudShell({
     [navigateTo]
   );
 
+  // Deep-Link-Auswertung beim Kaltstart ueber eine Push-Benachrichtigung (/?module=chat&channelId=...)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const targetMod = params.get('module') as ModuleId | null;
+    const targetEv = params.get('eventId');
+    const targetCh = params.get('channelId');
+    if (!targetMod && !targetEv && !targetCh) return;
+
+    const validModules: ModuleId[] = [
+      'dashboard', 'pony', 'files', 'team', 'calendar', 'shifts',
+      'finance', 'tasks', 'chat', 'mail', 'profile', 'admin', 'manual', 'plugins',
+    ];
+    if (targetEv) setPendingShiftEventId(targetEv);
+    if (targetCh) setPendingChatChannelId(targetCh);
+    if (targetMod && validModules.includes(targetMod)) {
+      navigateTo(targetMod);
+    }
+    try {
+      window.history.replaceState({}, '', window.location.pathname);
+    } catch {
+      // ignorieren
+    }
+  }, [navigateTo]);
+
   const navItems: Array<{
     id: ModuleId;
     label: string;
@@ -595,6 +622,37 @@ export function CloudShell({
 
             <NotificationBell
               userId={user._id}
+              soundEnabled={user.profile.notificationSoundEnabled !== false}
+              soundPreset={user.profile.notificationSoundPreset || 'chime'}
+              soundVolume={user.profile.notificationSoundVolume ?? 0.65}
+              isDnd={user.profile.status === 'dnd'}
+              onToggleSound={() => {
+                const currentlyActive =
+                  user.profile.notificationSoundEnabled !== false &&
+                  user.profile.notificationSoundPreset !== 'mute';
+                const nextEnabled = !currentlyActive;
+                const nextPreset =
+                  nextEnabled && user.profile.notificationSoundPreset === 'mute'
+                    ? 'chime'
+                    : user.profile.notificationSoundPreset || 'chime';
+                setActiveSoundPrefs({ enabled: nextEnabled, preset: nextPreset });
+                onUserChange({
+                  ...user,
+                  profile: {
+                    ...user.profile,
+                    notificationSoundEnabled: nextEnabled,
+                    notificationSoundPreset: nextPreset,
+                  },
+                });
+                void fetch('/api/profile', {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    notificationSoundEnabled: nextEnabled,
+                    notificationSoundPreset: nextPreset,
+                  }),
+                });
+              }}
               onNavigate={handleBellNavigate}
             />
 
@@ -1175,6 +1233,11 @@ export function CloudShell({
           onClose={() => pwa.setGuideOpen(false)}
         />
       )}
+
+      <PushPermissionModal
+        userId={user._id}
+        displayName={user.profile.displayName || user.username}
+      />
     </div>
   );
 }

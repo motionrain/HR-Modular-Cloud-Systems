@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { getCollections } from '@/lib/db';
+import { sendWebPushToUsers } from '@/lib/web-push';
 import { UserRecord } from '@/types';
 
 export async function notifyParentsDirectChat(params: {
@@ -50,6 +51,17 @@ export async function notifyParentsDirectChat(params: {
         senderAvatarUrl: params.child.profile.avatarUrl || null,
         content: params.text,
         createdAt: now,
+      });
+
+      void sendWebPushToUsers([parent._id], {
+        title: `Eltern-Bestätigung für ${childDisplay}`,
+        body: params.text.replace(/\*\*/g, '').slice(0, 220),
+        tag: `hr-parent-${dm._id}`,
+        urgency: 'high',
+        data: {
+          targetModule: 'chat',
+          targetChannelId: dm._id,
+        },
       });
     }
   } catch (err) {
