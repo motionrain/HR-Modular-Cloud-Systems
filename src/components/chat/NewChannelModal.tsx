@@ -20,6 +20,7 @@ export const GROUP_ICON_PRESETS = ['👥', '🐴', '⭐', '🔥', '🎉', '💬'
 
 interface NewChannelModalProps {
   initialMode: 'channel' | 'group' | 'direct';
+  initialSelectedMemberIds?: string[];
   canCreateChannels: boolean;
   users: ChatUserItem[];
   onCreated: (channelId: string) => Promise<void>;
@@ -35,6 +36,7 @@ const STATUS_DOT: Record<string, string> = {
 
 export function NewChannelModal({
   initialMode,
+  initialSelectedMemberIds,
   canCreateChannels,
   users,
   onCreated,
@@ -46,7 +48,9 @@ export function NewChannelModal({
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [groupIcon, setGroupIcon] = useState<string>('🐴');
-  const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
+  const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>(() =>
+    Array.from(new Set((initialSelectedMemberIds || []).filter(Boolean)))
+  );
   const [memberSearch, setMemberSearch] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);

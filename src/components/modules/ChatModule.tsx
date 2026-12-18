@@ -21,6 +21,7 @@ import {
   Image as ImageIcon,
   FolderOpen,
   MoreHorizontal,
+  Info,
 } from 'lucide-react';
 import { ChatChannel, ChatMessage, CloudNode, PublicUser, UserRole } from '@/types';
 import { subscribeRealtimeTopics } from '@/lib/realtime-client';
@@ -30,6 +31,7 @@ import { DEFAULT_SYSTEM_ROLE_STYLES, getRoleBadgeStyle } from '@/lib/roles';
 import { AttachableFile, AttachFileModal } from '@/components/chat/AttachFileModal';
 import { ChatUserItem, NewChannelModal } from '@/components/chat/NewChannelModal';
 import { GroupMemberDetail, GroupSettingsModal } from '@/components/chat/GroupSettingsModal';
+import { ChatProfileSeed, ChatUserProfileModal } from '@/components/chat/ChatUserProfileModal';
 import { EmojiPickerPopover } from '@/components/chat/EmojiPickerPopover';
 import { GifPickerPopover } from '@/components/chat/GifPickerPopover';
 import { ChatMessageRichContent } from '@/components/chat/ChatMessageRichContent';
@@ -125,7 +127,9 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
   const [pickerMode, setPickerMode] = useState<'none' | 'emoji' | 'gif'>('none');
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [newModalMode, setNewModalMode] = useState<'channel' | 'group' | 'direct' | null>(null);
+  const [preselectedGroupMemberIds, setPreselectedGroupMemberIds] = useState<string[]>([]);
   const [groupSettingsOpen, setGroupSettingsOpen] = useState(false);
+  const [profileCard, setProfileCard] = useState<{ userId: string; seed?: ChatProfileSeed } | null>(null);
   const [attachOpen, setAttachOpen] = useState(false);
   const [reactPickerMsgId, setReactPickerMsgId] = useState<string | null>(null);
   const [mobileActionMsg, setMobileActionMsg] = useState<ChatMessage | null>(null);
@@ -309,6 +313,44 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       setHighlightedMsgId(messageId);
       setTimeout(() => setHighlightedMsgId((cur) => (cur === messageId ? null : cur)), 2200);
+    }
+  };
+
+  const openUserProfile = (userId: string, seed?: ChatProfileSeed) => {
+    setDrawerOpen(false);
+    setProfileCard({ userId, seed });
+  };
+
+  const startPrivateChatById = async (targetUserId: string) => {
+    const existing = channels.find(
+      (c) => c.isDirect && c.members.includes(targetUserId) && c.members.includes(user._id)
+    );
+    if (existing) {
+      setActiveChannelId(existing._id);
+      setDrawerOpen(false);
+      return;
+    }
+
+    setStartingDmUserId(targetUserId);
+    setError(null);
+    try {
+      const res = await fetch('/api/chat/channels', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'direct', targetUserId }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error || 'Direktnachricht konnte nicht gestartet werden.');
+        return;
+      }
+      await loadChannels(false);
+      if (json.channel?._id) {
+        setActiveChannelId(json.channel._id);
+      }
+      setDrawerOpen(false);
+    } finally {
+      setStartingDmUserId(null);
     }
   };
 
@@ -648,7 +690,7 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
             type="button"
             onClick={() => {
               setDrawerOpen(false);
-              setNewModalMode('group');
+              setPreselectedGroupMemberIds([]); setNewModalMode('group');
             }}
             className="p-1.5 rounded-lg hover:bg-black/10 dark:hover:bg-white/10"
             title="Neue Gruppe oder Unterhaltung starten"
@@ -763,7 +805,7 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
               type="button"
               onClick={() => {
                 setDrawerOpen(false);
-                setNewModalMode('group');
+                setPreselectedGroupMemberIds([]); setNewModalMode('group');
               }}
               className="text-[11px] font-bold text-[#1473e6] dark:text-[#60A5FA] hover:underline"
             >
@@ -776,7 +818,7 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
               type="button"
               onClick={() => {
                 setDrawerOpen(false);
-                setNewModalMode('group');
+                setPreselectedGroupMemberIds([]); setNewModalMode('group');
               }}
               className="w-full px-2.5 py-2 rounded-xl border border-dashed border-[#B0B0B0] dark:border-[#424752] text-left text-xs opacity-75 hover:opacity-100 hover:border-[#1473e6] transition"
             >
@@ -940,9 +982,20 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                   key={member._id}
                   type="button"
                   disabled={busy}
-                  onClick={() => void handleQuickStartDm(member)}
+                  onClick={() =>
+                    openUserProfile(member._id, {
+                      _id: member._id,
+                      username: member.username,
+                      displayName: member.displayName,
+                      avatarUrl: member.avatarUrl,
+                      status: member.status,
+                      statusMessage: member.statusMessage,
+                      lastSeenAt: member.lastSeenAt,
+                      isLoggedIn: member.isLoggedIn,
+                    })
+                  }
                   className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left hover:bg-black/5 dark:hover:bg-white/10 transition min-h-[44px]"
-                  title={`Direktnachricht mit ${member.displayName} oeffnen`}
+                  title={`Profil von ${member.displayName} anzeigen`}
                 >
                   <div className="relative shrink-0">
                     {member.avatarUrl ? (
@@ -1110,6 +1163,32 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
 
               {/* Rechte Aktionen: Gruppe-Mitglieder, Suche, Angepinnt, Aktualisieren, Loeschen */}
               <div className="flex items-center gap-1 shrink-0">
+                {activeChannel.isDirect && (() => {
+                  const peerId = activeChannel.members.find((mid) => mid !== user._id);
+                  if (!peerId) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openUserProfile(peerId, {
+                          _id: peerId,
+                          username: activeChannel.peerUsername,
+                          displayName: activeChannel.displayName,
+                          avatarUrl: activeChannel.peerAvatarUrl,
+                          status: activeChannel.peerStatus,
+                          statusMessage: activeChannel.peerStatusMessage,
+                          lastSeenAt: activeChannel.peerLastSeenAt,
+                          isLoggedIn: activeChannel.peerIsLoggedIn,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#1473e6]/15 hover:bg-[#1473e6]/25 text-[#1473e6] dark:text-[#93C5FD] text-xs font-extrabold transition"
+                      title={`Profil von ${activeChannel.displayName} anzeigen`}
+                    >
+                      <Info className="h-4 w-4" />
+                      <span className="hidden sm:inline">Profil</span>
+                    </button>
+                  );
+                })()}
                 {isActiveGroup && (
                   <button
                     type="button"
@@ -1468,7 +1547,23 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                               })}
                             </div>
                           ) : (
-                            <div className="shrink-0 mt-0.5">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openUserProfile(msg.senderId, {
+                                  _id: msg.senderId,
+                                  username: msg.senderUsername,
+                                  displayName: msg.senderDisplayName,
+                                  avatarUrl: msg.senderAvatarUrl,
+                                  role: msg.senderRole,
+                                  roleLabel: msg.senderRoleLabel,
+                                  roleColor: msg.senderRoleColor,
+                                });
+                              }}
+                              className="shrink-0 mt-0.5 rounded-full hover:ring-2 hover:ring-[#1473e6] active:scale-95 transition cursor-pointer"
+                              title={`Profil von ${msg.senderDisplayName} anzeigen`}
+                            >
                               {msg.senderAvatarUrl ? (
                                 // eslint-disable-next-line @next/next/no-img-element
                                 <img
@@ -1481,22 +1576,36 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                                   {getInitials(msg.senderDisplayName)}
                                 </div>
                               )}
-                            </div>
+                            </button>
                           )}
 
                           {/* Rechte Inhalts-Spalte (volle Breite!) */}
                           <div className="min-w-0 flex-1 space-y-1">
                             {!isCompactGroup && (
                               <div className="flex items-center flex-wrap gap-1.5 leading-tight">
-                                <span
-                                  className={`font-extrabold text-[16px] sm:text-[15.5px] ${
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openUserProfile(msg.senderId, {
+                                      _id: msg.senderId,
+                                      username: msg.senderUsername,
+                                      displayName: msg.senderDisplayName,
+                                      avatarUrl: msg.senderAvatarUrl,
+                                      role: msg.senderRole,
+                                      roleLabel: msg.senderRoleLabel,
+                                      roleColor: msg.senderRoleColor,
+                                    });
+                                  }}
+                                  className={`font-extrabold text-[16px] sm:text-[15.5px] hover:underline cursor-pointer text-left ${
                                     isMine
                                       ? 'text-[#1473e6] dark:text-[#7CC4FA]'
                                       : 'text-[#141414] dark:text-white'
                                   }`}
+                                  title={`Profil von ${msg.senderDisplayName} anzeigen`}
                                 >
                                   {msg.senderDisplayName}
-                                </span>
+                                </button>
                                 {roleTag && (
                                   <span
                                     style={getRoleBadgeStyle(roleTag.colorHex)}
@@ -1963,11 +2072,44 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
         </div>
       )}
 
+      {profileCard && (
+        <ChatUserProfileModal
+          userId={profileCard.userId}
+          seed={profileCard.seed}
+          currentUserId={user._id}
+          onStartPrivateChat={startPrivateChatById}
+          onCreateGroupWithUser={(targetId) => {
+            setPreselectedGroupMemberIds([targetId]);
+            setNewModalMode('group');
+          }}
+          onMentionUser={(handle) => {
+            setDraft((prev) => `${prev ? `${prev.trimEnd()} ` : ''}@${handle} `);
+            inputRef.current?.focus();
+          }}
+          onOpenSharedGroup={(channelId) => {
+            setActiveChannelId(channelId);
+            setDrawerOpen(false);
+          }}
+          onClose={() => setProfileCard(null)}
+        />
+      )}
+
       {groupSettingsOpen && activeChannel && isActiveGroup && (
         <GroupSettingsModal
           channel={activeChannel}
           currentUser={user}
           allUsers={directoryUsers}
+          onOpenUserProfile={(m) =>
+            openUserProfile(m._id, {
+              _id: m._id,
+              username: m.username,
+              displayName: m.displayName,
+              avatarUrl: m.avatarUrl,
+              status: m.status,
+              lastSeenAt: m.lastSeenAt,
+              isLoggedIn: m.isLoggedIn,
+            })
+          }
           onUpdated={async () => {
             await loadChannels(false);
             if (activeChannelId) await loadMessages(activeChannelId, true);
@@ -1986,14 +2128,19 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
       {newModalMode && (
         <NewChannelModal
           initialMode={newModalMode}
+          initialSelectedMemberIds={preselectedGroupMemberIds}
           canCreateChannels={canCreateChannels}
           users={directoryUsers}
           onCreated={async (channelId) => {
             setNewModalMode(null);
+            setPreselectedGroupMemberIds([]);
             await loadChannels(false);
             setActiveChannelId(channelId);
           }}
-          onClose={() => setNewModalMode(null)}
+          onClose={() => {
+            setNewModalMode(null);
+            setPreselectedGroupMemberIds([]);
+          }}
         />
       )}
 

@@ -33,6 +33,7 @@ interface GroupSettingsModalProps {
   };
   currentUser: PublicUser;
   allUsers: ChatUserItem[];
+  onOpenUserProfile?: (member: GroupMemberDetail) => void;
   onUpdated: () => Promise<void>;
   onLeftOrDeleted: () => Promise<void>;
   onClose: () => void;
@@ -42,6 +43,7 @@ export function GroupSettingsModal({
   channel,
   currentUser,
   allUsers,
+  onOpenUserProfile,
   onUpdated,
   onLeftOrDeleted,
   onClose,
@@ -344,7 +346,16 @@ export function GroupSettingsModal({
                     key={m._id}
                     className="flex items-center justify-between gap-2.5 px-3.5 py-2.5"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onOpenUserProfile) {
+                          onClose();
+                          onOpenUserProfile(m);
+                        }
+                      }}
+                      className="flex items-center gap-2.5 min-w-0 text-left hover:opacity-85 transition flex-1"
+                    >
                       <div className="relative shrink-0">
                         {m.avatarUrl ? (
                           // eslint-disable-next-line @next/next/no-img-element
@@ -382,7 +393,7 @@ export function GroupSettingsModal({
                           @{m.username}
                         </div>
                       </div>
-                    </div>
+                    </button>
 
                     {canKick && (
                       <button
