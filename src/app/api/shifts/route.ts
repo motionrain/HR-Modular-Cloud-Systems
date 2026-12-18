@@ -501,16 +501,19 @@ export async function GET(req: NextRequest) {
           customRoleIds: u.customRoleIds || [],
           avatarUrl: u.profile.avatarUrl || null,
         })),
-        stats: {
-          totalShifts: statsShifts.length,
-          totalAssignments,
-          totalMinutes: totalMinutesAll,
-          perUser,
-          byCategorySummary,
-          weekdayStats,
-          topDates,
-          topTeamPairs: topTeamPairs.slice(0, 12),
-        },
+        stats:
+          user.role === 'admin'
+            ? {
+                totalShifts: statsShifts.length,
+                totalAssignments,
+                totalMinutes: totalMinutesAll,
+                perUser,
+                byCategorySummary,
+                weekdayStats,
+                topDates,
+                topTeamPairs: topTeamPairs.slice(0, 12),
+              }
+            : null,
       },
       { headers: { 'Cache-Control': 'no-store, must-revalidate' } }
     );

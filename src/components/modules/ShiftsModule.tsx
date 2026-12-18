@@ -76,8 +76,16 @@ export function ShiftsModule({
   const [detailFilter, setDetailFilter] = useState<DetailFilter>('all');
   const [detailLayout, setDetailLayout] = useState<DetailLayout>('areas');
 
-  // Statistik-Filter
+  // Statistik-Filter & Admin-Bereinigung
   const [statsEventId, setStatsEventId] = useState<string>('all');
+  const [selectedStatsEventIds, setSelectedStatsEventIds] = useState<string[]>([]);
+  const [cleaningStats, setCleaningStats] = useState(false);
+
+  useEffect(() => {
+    if (!isAdmin && mainTab === 'stats') {
+      setMainTab('events');
+    }
+  }, [isAdmin, mainTab]);
 
   // Modals
   const [eventModal, setEventModal] = useState<{
@@ -552,6 +560,8 @@ export function ShiftsModule({
       });
       if (res.ok) {
         if (selectedEventId === ev._id) setSelectedEventId(null);
+        if (statsEventId === ev._id) setStatsEventId('all');
+        setSelectedStatsEventIds((prev) => prev.filter((id) => id !== ev._id));
         showToast('ok', `Event „${ev.title}“ wurde gelöscht.`);
         await loadData();
       } else {
@@ -560,6 +570,106 @@ export function ShiftsModule({
       }
     } catch {
       showToast('err', 'Netzwerkfehler beim Löschen.');
+    }
+  };
+
+  const handleCleanupLegacyShifts = async () => {
+    if (!isAdmin || legacyStandaloneShifts.length === 0) return;
+    if (
+      !window.confirm(
+        `Alle ${legacyStandaloneShifts.length} alten/verwaisten Test-Schichten ohne Event-Zuordnung endgültig aus der Datenbank löschen?`
+      )
+    ) {
+      return;
+    }
+    setCleaningStats(true);
+    try {
+      const res = await fetch('/api/shift-events/cleanup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'legacy_shifts' }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast('err', json.error || 'Altlasten konnten nicht gelöscht werden.');
+        return;
+      }
+      showToast('ok', `${json.deletedShifts || 0} alte Test-Schichten dauerhaft gelöscht.`);
+      await loadData();
+    } catch {
+      showToast('err', 'Netzwerkfehler beim Bereinigen.');
+    } finally {
+      setCleaningStats(false);
+    }
+  };
+
+  const handleCleanupPastEvents = async () => {
+    if (!isAdmin || pastEvents.length === 0) return;
+    if (
+      !window.confirm(
+        `Alle ${pastEvents.length} vergangenen / abgeschlossenen Events inkl. aller zugehörigen Schichten endgültig löschen?`
+      )
+    ) {
+      return;
+    }
+    setCleaningStats(true);
+    try {
+      const res = await fetch('/api/shift-events/cleanup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'past_events' }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast('err', json.error || 'Vergangene Events konnten nicht gelöscht werden.');
+        return;
+      }
+      setSelectedStatsEventIds([]);
+      setStatsEventId('all');
+      showToast(
+        'ok',
+        `${json.deletedEvents || 0} ältere Event(s) inkl. ${json.deletedShifts || 0} Schichten gelöscht.`
+      );
+      await loadData();
+    } catch {
+      showToast('err', 'Netzwerkfehler beim Löschen.');
+    } finally {
+      setCleaningStats(false);
+    }
+  };
+
+  const handleDeleteSelectedStatsEvents = async () => {
+    if (!isAdmin || selectedStatsEventIds.length === 0) return;
+    if (
+      !window.confirm(
+        `${selectedStatsEventIds.length} ausgewählte(s) Event(s) inkl. aller Schichten und Kalendereinträge endgültig löschen?`
+      )
+    ) {
+      return;
+    }
+    setCleaningStats(true);
+    try {
+      const res = await fetch('/api/shift-events/cleanup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'event_ids', eventIds: selectedStatsEventIds }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast('err', json.error || 'Ausgewählte Events konnten nicht gelöscht werden.');
+        return;
+      }
+      if (selectedStatsEventIds.includes(statsEventId)) setStatsEventId('all');
+      setSelectedStatsEventIds([]);
+      showToast(
+        'ok',
+        `${json.deletedEvents || 0} Event(s) inkl. ${json.deletedShifts || 0} Schichten gelöscht.`
+      );
+      await loadData();
+    } catch {
+      showToast('err', 'Netzwerkfehler beim Löschen.');
+    } finally {
+      setCleaningStats(false);
     }
   };
 
@@ -583,7 +693,11 @@ export function ShiftsModule({
   const statsData = useMemo(() => {
     const scopeShifts =
       statsEventId === 'all'
-        ? shifts
+        ? shifts.filter((s) => {
+            if (!s.eventId) return false;
+            const ev = eventMap.get(s.eventId);
+            return Boolean(ev && ev.status !== 'draft');
+          })
         : shifts.filter((s) => s.eventId === statsEventId);
 
     const perMemberMap = new Map<
@@ -672,7 +786,7 @@ export function ShiftsModule({
       ranking,
       areaSummary,
     };
-  }, [shifts, statsEventId, memberMap, userAbsences]);
+  }, [shifts, statsEventId, eventMap, memberMap, userAbsences]);
 
   const renderShiftRow = (s: ShiftRecord, eventObj: ShiftEventRecord, showAreaChip = false) => {
     const assignees = s.assigneeIds || [];
@@ -1442,21 +1556,23 @@ export function ShiftsModule({
             >
               Meine ({myUpcomingShifts.length})
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMainTab('stats');
-                setSelectedEventId(null);
-              }}
-              className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition inline-flex items-center justify-center gap-1 ${
-                mainTab === 'stats'
-                  ? 'bg-[#1473e6] text-white shadow-sm'
-                  : 'text-[#333] dark:text-[#CCC] hover:bg-black/5'
-              }`}
-            >
-              <BarChart3 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Statistik</span>
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMainTab('stats');
+                  setSelectedEventId(null);
+                }}
+                className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition inline-flex items-center justify-center gap-1 ${
+                  mainTab === 'stats'
+                    ? 'bg-[#1473e6] text-white shadow-sm'
+                    : 'text-[#333] dark:text-[#CCC] hover:bg-black/5'
+                }`}
+              >
+                <BarChart3 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Statistik</span>
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -2146,8 +2262,8 @@ export function ShiftsModule({
             </div>
           )}
 
-          {/* Altbestand an Einzelschichten */}
-          {legacyStandaloneShifts.length > 0 && (
+          {/* Altbestand an Einzelschichten (nur Admin) */}
+          {isAdmin && legacyStandaloneShifts.length > 0 && (
             <div className="rounded-2xl bg-[#E6E6E6] dark:bg-[#2A2D33] border border-[#C0C0C0] dark:border-[#444850] p-3.5 space-y-2.5">
               <button
                 type="button"
@@ -2351,9 +2467,9 @@ export function ShiftsModule({
       )}
 
       {/* ====================================================================
-          ANSICHT 3: STATISTIK
+          ANSICHT 3: STATISTIK (NUR ADMIN)
          ==================================================================== */}
-      {mainTab === 'stats' && (
+      {mainTab === 'stats' && isAdmin && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-extrabold flex items-center gap-1.5">
@@ -2365,10 +2481,10 @@ export function ShiftsModule({
               onChange={(e) => setStatsEventId(e.target.value)}
               className="rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#23262B] px-3 py-1.5 text-xs font-bold"
             >
-              <option value="all">Alle Events zusammen</option>
+              <option value="all">Alle veröffentlichten Events zusammen</option>
               {events.map((ev) => (
                 <option key={ev._id} value={ev._id}>
-                  {ev.title} ({formatYmdWeekdayDe(ev.startDate)})
+                  {ev.title} ({formatYmdWeekdayDe(ev.startDate)}){ev.status === 'draft' ? ' [Entwurf]' : ''}
                 </option>
               ))}
             </select>
@@ -2462,6 +2578,144 @@ export function ShiftsModule({
                 </div>
               )}
             </div>
+          </div>
+
+          {/* ALTLASTEN / ALTE TEST-SCHICHTEN OHNE EVENT BEREINIGEN */}
+          {legacyStandaloneShifts.length > 0 && (
+            <div className="rounded-2xl bg-amber-500/12 border border-amber-500/45 p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5 min-w-0">
+                <div className="text-xs font-extrabold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>
+                    {legacyStandaloneShifts.length} alte / verwaiste Test-Schichten ohne Event gefunden
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#4A4A4A] dark:text-[#C4C4C4]">
+                  Diese Alt-Einträge werden in der Statistik oben bereits ignoriert und können hier dauerhaft aus der Datenbank entfernt werden.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={cleaningStats}
+                onClick={() => void handleCleanupLegacyShifts()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white px-3.5 py-2 text-xs font-extrabold shrink-0 shadow-sm"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>
+                  {cleaningStats
+                    ? 'Löscht...'
+                    : `Alle ${legacyStandaloneShifts.length} Test-Schichten löschen`}
+                </span>
+              </button>
+            </div>
+          )}
+
+          {/* EVENTS IN DER STATISTIK VERWALTEN & ÄLTERE EVENTS LÖSCHEN */}
+          <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#2F3238] border border-[#BDBDBD] dark:border-[#484C54] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#555] dark:text-[#A3A3A3]">
+                Events verwalten &amp; ältere Events löschen ({events.length})
+              </h3>
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedStatsEventIds.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={cleaningStats}
+                    onClick={() => void handleDeleteSelectedStatsEvents()}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white px-3 py-1.5 text-xs font-bold"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Ausgewählte löschen ({selectedStatsEventIds.length})</span>
+                  </button>
+                )}
+                {pastEvents.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={cleaningStats}
+                    onClick={() => void handleCleanupPastEvents()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/50 bg-rose-500/10 hover:bg-rose-600 hover:text-white text-rose-700 dark:text-rose-300 px-3 py-1.5 text-xs font-bold transition"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Alle {pastEvents.length} vergangenen Events löschen</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {events.length === 0 ? (
+              <p className="text-xs text-[#666] dark:text-[#A3A3A3]">Keine Events vorhanden.</p>
+            ) : (
+              <div className="space-y-2">
+                {[...pastEvents, ...draftEvents, ...upcomingEvents].map((ev) => {
+                  const evShifts = shiftsByEventId.get(ev._id) || [];
+                  const isPast = ev.status === 'completed' || (ev.endDate || ev.startDate) < todayStr;
+                  const isDraft = ev.status === 'draft';
+                  const checked = selectedStatsEventIds.includes(ev._id);
+                  return (
+                    <div
+                      key={ev._id}
+                      className="rounded-xl bg-white dark:bg-[#23262B] border border-[#D4D4D4] dark:border-[#3E424A] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    >
+                      <label className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setSelectedStatsEventIds((prev) =>
+                              prev.includes(ev._id)
+                                ? prev.filter((id) => id !== ev._id)
+                                : [...prev, ev._id]
+                            )
+                          }
+                          className="h-4 w-4 accent-[#1473e6] shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-extrabold truncate">{ev.title}</span>
+                            {isDraft ? (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300">
+                                Entwurf / Test (nicht in Gesamtstatistik)
+                              </span>
+                            ) : isPast ? (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-500/15 text-slate-700 dark:text-slate-300">
+                                Vergangen
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                                Aktiv
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-[#666] dark:text-[#A3A3A3]">
+                            {formatEventDateRangeDe(ev.startDate, ev.endDate)} • {evShifts.length} Schicht(en)
+                          </div>
+                        </div>
+                      </label>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setStatsEventId(ev._id)}
+                          className="rounded-lg border border-[#BDBDBD] dark:border-[#4A4E57] px-2.5 py-1.5 text-[11px] font-bold hover:border-[#1473e6]"
+                        >
+                          Auswerten
+                        </button>
+                        <button
+                          type="button"
+                          disabled={cleaningStats}
+                          onClick={() => void handleDeleteEvent(ev)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-rose-500/15 hover:bg-rose-600 text-rose-700 hover:text-white dark:text-rose-300 px-2.5 py-1.5 text-[11px] font-bold transition"
+                          title="Event inkl. aller Schichten löschen"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Löschen</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}

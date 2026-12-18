@@ -90,16 +90,23 @@ export async function GET() {
       ponyHorses.find({ active: true }).sort({ order: 1, createdAt: 1 }).toArray(),
     ]);
 
-    // Entwuerfe (status === 'draft') sind STRIKT nur fuer Admin, Verwaltung & Manager sichtbar!
+    // Entwuerfe (status === 'draft') nur fuer Admin/Verwaltung/Manager; alte/verwaiste Test-Schichten ohne Event nur fuer Admins!
+    const isAdmin = user.role === 'admin';
+    const validEventIds = new Set(allEventsList.map((ev) => ev._id));
     const draftEventIds = new Set(
       allEventsList.filter((ev) => ev.status === 'draft').map((ev) => ev._id)
     );
     const visibleEvents = canManage
       ? allEventsList
       : allEventsList.filter((ev) => ev.status !== 'draft');
-    const visibleShifts = canManage
+    const visibleShifts = isAdmin
       ? allShiftsList
-      : allShiftsList.filter((s) => !s.eventId || !draftEventIds.has(s.eventId));
+      : allShiftsList.filter(
+          (s) =>
+            Boolean(s.eventId) &&
+            validEventIds.has(s.eventId!) &&
+            (canManage || !draftEventIds.has(s.eventId!))
+        );
 
     activeUsers.sort((a, b) => {
       const r = getRoleRank(a.role) - getRoleRank(b.role);

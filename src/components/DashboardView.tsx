@@ -54,7 +54,7 @@ export function DashboardView({ user, summary, onNavigate, onRefresh }: Dashboar
     },
     {
       id: 'shifts',
-      title: 'Eventplaner & Statistik',
+      title: user.role === 'admin' ? 'Eventplaner & Statistik' : 'Eventplaner',
       desc: 'Events vorplanen & veröffentlichen, Bereiche (frei oder gesperrt), Posten-Wahl, Kalender-Sync & Druckliste.',
       icon: IconShifts,
     },
