@@ -16,7 +16,8 @@ import {
   Users,
   Ghost,
 } from 'lucide-react';
-import { PublicUser, UserStatusType } from '@/types';
+import { PublicUser, UserFontSize, UserStatusType } from '@/types';
+import { applyUserTypography, USER_FONT_PRESETS, USER_FONT_SIZES } from '@/lib/fonts';
 import { formatBytesClient, getInitials, getQuotaPercent } from '@/lib/format';
 import { getRoleLabel } from '@/lib/roles';
 
@@ -43,6 +44,9 @@ export function ProfileModule({ user, onUserChange, onRefresh }: ProfileModulePr
   const [status, setStatus] = useState<UserStatusType>(user.profile.status || 'online');
   const [statusMessage, setStatusMessage] = useState(user.profile.statusMessage || '');
   const [theme, setTheme] = useState<'light' | 'dark'>(user.profile.theme || 'dark');
+  const [fontFamily, setFontFamily] = useState<string>(user.profile.fontFamily || 'system');
+  const [fontSize, setFontSize] = useState<UserFontSize>(user.profile.fontSize || 'normal');
+  const [cloudFonts, setCloudFonts] = useState<Array<{ name: string; url: string }>>([]);
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -73,6 +77,10 @@ export function ProfileModule({ user, onUserChange, onRefresh }: ProfileModulePr
 
   useEffect(() => {
     void loadFamily();
+    fetch('/api/fonts', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : { fonts: [] }))
+      .then((j) => setCloudFonts(Array.isArray(j.fonts) ? j.fonts : []))
+      .catch(() => {});
   }, [loadFamily]);
 
   const showToast = (type: 'ok' | 'err', text: string) => {
@@ -97,6 +105,8 @@ export function ProfileModule({ user, onUserChange, onRefresh }: ProfileModulePr
           status,
           statusMessage,
           theme,
+          fontFamily,
+          fontSize,
         }),
       });
       const json = await res.json();
@@ -485,6 +495,93 @@ export function ProfileModule({ user, onUserChange, onRefresh }: ProfileModulePr
                 >
                   <Moon className="h-4 w-4" /> Dunkles Design
                 </button>
+              </div>
+            </div>
+
+            {/* Schriftart & Schriftgroesse (persoenlich & dauerhaft gespeichert) */}
+            <div className="space-y-3 pt-2 border-t border-[#CCCCCC] dark:border-[#444444]">
+              <div>
+                <label className="block text-xs font-semibold text-[#4A4A4A] dark:text-[#CCCCCC] mb-2">
+                  Schriftgröße (für die gesamte Cloud &amp; Chat)
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {USER_FONT_SIZES.map((sz) => (
+                    <button
+                      key={sz.id}
+                      type="button"
+                      onClick={() => {
+                        setFontSize(sz.id);
+                        applyUserTypography(fontFamily, sz.id);
+                      }}
+                      className={`rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+                        fontSize === sz.id
+                          ? 'border-[#1473e6] bg-[#1473e6]/15 text-[#1473e6] dark:text-[#93C5FD]'
+                          : 'border-[#B0B0B0] dark:border-[#505050] hover:border-[#1473e6]/60'
+                      }`}
+                    >
+                      {sz.label} <span className="opacity-70 font-normal">({sz.pxHint})</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#4A4A4A] dark:text-[#CCCCCC] mb-2">
+                  Schriftart auswählen (Live-Vorschau)
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {USER_FONT_PRESETS.map((preset) => {
+                    const active = fontFamily === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => {
+                          setFontFamily(preset.id);
+                          applyUserTypography(preset.id, fontSize);
+                        }}
+                        className={`text-left rounded-xl border p-3 transition ${
+                          active
+                            ? 'border-[#1473e6] bg-[#1473e6]/15 shadow-sm'
+                            : 'border-[#B8B8B8] dark:border-[#4A4A4A] bg-white/70 dark:bg-[#262626] hover:border-[#1473e6]/60'
+                        }`}
+                      >
+                        <div className="text-xs font-extrabold">{preset.label}</div>
+                        <div
+                          className="text-sm mt-1 truncate"
+                          style={{ fontFamily: preset.cssFamily }}
+                        >
+                          {preset.sample}
+                        </div>
+                        <div className="text-[10px] opacity-70 mt-0.5 truncate">{preset.desc}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {cloudFonts.length > 0 && (
+                  <div className="mt-2.5">
+                    <label className="block text-[11px] font-semibold text-[#555] dark:text-[#AAA] mb-1">
+                      Oder eigene Cloud-Schrift verwenden ({cloudFonts.length} verfügbar):
+                    </label>
+                    <select
+                      value={fontFamily.startsWith('cloud:') ? fontFamily : ''}
+                      onChange={(e) => {
+                        const val = e.target.value || 'system';
+                        setFontFamily(val);
+                        applyUserTypography(val, fontSize);
+                      }}
+                      className="w-full sm:w-72 rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#23262B] text-[#1E1E1E] dark:text-[#F2F2F2] px-3 py-2 text-xs font-semibold"
+                    >
+                      <option value="">— Standard-Schriftart oben nutzen —</option>
+                      {cloudFonts.map((cf) => (
+                        <option key={cf.name} value={`cloud:${cf.name}`}>
+                          {cf.name.replace(/\.(ttf|otf|ttc)$/i, '')}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
             </div>
 

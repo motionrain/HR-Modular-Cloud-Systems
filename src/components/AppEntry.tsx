@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { PublicUser, SystemSummary } from '@/types';
 import { LoginScreen } from '@/components/LoginScreen';
 import { CloudShell } from '@/components/CloudShell';
+import { applyUserTypography } from '@/lib/fonts';
 
 interface AppEntryProps {
   initialUser: PublicUser | null;
@@ -19,6 +20,10 @@ export function AppEntry({ initialUser, initialSummary, dbError }: AppEntryProps
     const theme = user?.profile?.theme || 'dark';
     document.documentElement.classList.toggle('dark', theme === 'dark');
   }, [user?.profile?.theme]);
+
+  useEffect(() => {
+    applyUserTypography(user?.profile?.fontFamily, user?.profile?.fontSize);
+  }, [user?.profile?.fontFamily, user?.profile?.fontSize]);
 
   const refreshMe = async () => {
     const res = await fetch('/api/auth/me', { cache: 'no-store' });

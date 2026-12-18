@@ -23,13 +23,23 @@
     background-color: #23262B;
     color: #F2F2F2;
   }
+  html.hr-font-large {
+    font-size: 17.5px;
+  }
+  html.hr-font-xlarge,
   html.hr-large-text {
-    font-size: 18.5px;
+    font-size: 19.5px;
   }
   body {
-    @apply bg-[#D6D6D6] text-[#242424] antialiased dark:bg-[#262626] dark:text-[#E5E5E5] text-[15px] leading-relaxed;
+    @apply bg-[#D6D6D6] text-[#242424] antialiased dark:bg-[#262626] dark:text-[#E5E5E5] text-[15.5px] leading-relaxed;
+    font-family: var(--hr-user-font, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif);
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-tap-highlight-color: transparent;
+  }
+  .hr-emoji {
+    font-family: "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji", sans-serif;
+    font-style: normal;
+    font-weight: 400;
   }
   html.hr-large-text body {
     @apply text-[#111111] dark:text-[#F7F9FC] leading-relaxed;

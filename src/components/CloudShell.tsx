@@ -38,6 +38,7 @@ import { UserAbsenceModal } from '@/components/pony/UserAbsenceModal';
 import { ParentApprovalBanner } from '@/components/pony/ParentApprovalBanner';
 import { PwaInstallGuideModal, usePwaInstall } from '@/components/PwaInstallManager';
 import { NotificationBell } from '@/components/NotificationBell';
+import { applyUserTypography } from '@/lib/fonts';
 import {
   ClientRealtimeEvent,
   emitClientRealtimeEvent,
@@ -157,29 +158,43 @@ export function CloudShell({
   const canChat = user.permissions.canUseChat || isAdmin;
   const isDark = (user.profile.theme || 'dark') === 'dark';
 
-  // Sehhilfe ("Grosse Schrift") + PWA-Banner-Status aus localStorage laden
+  // Sehhilfe ("Grosse Schrift") + PWA-Banner-Status synchronisieren
   useEffect(() => {
     try {
-      const savedLarge = window.localStorage.getItem(TEXT_SCALE_KEY) === '1';
+      const profileSize = user.profile.fontSize;
+      const savedLarge =
+        profileSize === 'xlarge' ||
+        (!profileSize && window.localStorage.getItem(TEXT_SCALE_KEY) === '1');
       setLargeTextMode(savedLarge);
-      document.documentElement.classList.toggle('hr-large-text', savedLarge);
+      applyUserTypography(
+        user.profile.fontFamily,
+        profileSize || (savedLarge ? 'xlarge' : 'normal')
+      );
       const dismissed = window.localStorage.getItem(INSTALL_DISMISSED_KEY) === '1';
       setInstallBannerDismissed(dismissed);
     } catch {
       setInstallBannerDismissed(false);
     }
-  }, []);
+  }, [user.profile.fontFamily, user.profile.fontSize]);
 
   const toggleLargeText = () => {
-    setLargeTextMode((prev) => {
-      const next = !prev;
-      document.documentElement.classList.toggle('hr-large-text', next);
-      try {
-        window.localStorage.setItem(TEXT_SCALE_KEY, next ? '1' : '0');
-      } catch {
-        // ignore
-      }
-      return next;
+    const next = !largeTextMode;
+    const nextSize = next ? 'xlarge' : 'normal';
+    setLargeTextMode(next);
+    applyUserTypography(user.profile.fontFamily, nextSize);
+    onUserChange({
+      ...user,
+      profile: { ...user.profile, fontSize: nextSize },
+    });
+    try {
+      window.localStorage.setItem(TEXT_SCALE_KEY, next ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    void fetch('/api/profile', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fontSize: nextSize }),
     });
   };
 
@@ -692,7 +707,7 @@ export function CloudShell({
                       className="w-full px-4 py-2.5 text-left text-xs font-semibold hover:bg-[#DCDCDC] dark:hover:bg-[#3C3C3C] flex items-center gap-2.5"
                     >
                       <IconProfile className="h-4 w-4 text-[#555555] dark:text-[#AAAAAA]" />
-                      Profil &amp; Passwort
+                      Profil, Schriftart &amp; Passwort
                     </button>
 
                     {hasAdminPanel && (

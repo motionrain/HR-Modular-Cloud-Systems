@@ -16,6 +16,8 @@ const updateProfileSchema = z.object({
   statusMessage: z.string().max(120).optional(),
   theme: z.enum(['light', 'dark']).optional(),
   language: z.enum(['de', 'en']).optional(),
+  fontFamily: z.string().max(120).optional(),
+  fontSize: z.enum(['normal', 'large', 'xlarge']).optional(),
 });
 
 export async function GET() {
@@ -104,6 +106,8 @@ export async function PATCH(req: NextRequest) {
     if (d.statusMessage !== undefined) setFields['profile.statusMessage'] = d.statusMessage.trim();
     if (d.theme !== undefined) setFields['profile.theme'] = d.theme;
     if (d.language !== undefined) setFields['profile.language'] = d.language;
+    if (d.fontFamily !== undefined) setFields['profile.fontFamily'] = d.fontFamily.trim() || 'system';
+    if (d.fontSize !== undefined) setFields['profile.fontSize'] = d.fontSize;
 
     const { users } = await getCollections();
     await users.updateOne({ _id: user._id }, { $set: setFields });

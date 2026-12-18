@@ -134,6 +134,10 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
   const prevMsgCountRef = useRef<number>(0);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const quickPhotoInputRef = useRef<HTMLInputElement | null>(null);
+  const activeChannelIdRef = useRef<string | null>(null);
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const sendingRef = useRef<boolean>(false);
+  activeChannelIdRef.current = activeChannelId;
 
   const canCreateChannels = user.role === 'admin' || user.permissions.canCreateChannels;
   const activeChannel = channels.find((c) => c._id === activeChannelId) || null;
@@ -157,21 +161,40 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
   }, []);
 
   const loadMessages = useCallback(async (channelId: string, silent = false) => {
-    if (!silent) setLoadingMessages(true);
+    if (!silent) {
+      setLoadingMessages(true);
+      if (loadAbortRef.current) loadAbortRef.current.abort();
+      loadAbortRef.current = new AbortController();
+    }
+    const signal = !silent ? loadAbortRef.current?.signal : undefined;
     try {
       const res = await fetch(`/api/chat/channels/${encodeURIComponent(channelId)}/messages`, {
         cache: 'no-store',
+        signal,
       });
       if (!res.ok) return;
       const json = await res.json();
-      setMessages(json.messages || []);
-      setPinnedMessages(json.pinnedMessages || []);
+      // Veraltete Antwort verwerfen, falls inzwischen ein anderer Kanal gewaehlt wurde!
+      if (activeChannelIdRef.current !== channelId) return;
+      const rawList: ChatMessage[] = Array.isArray(json.messages) ? json.messages : [];
+      const seen = new Set<string>();
+      const cleanList = rawList.filter((m) => {
+        if (!m || m.channelId !== channelId || seen.has(m._id)) return false;
+        seen.add(m._id);
+        return true;
+      });
+      setMessages(cleanList);
+      setPinnedMessages(Array.isArray(json.pinnedMessages) ? json.pinnedMessages : []);
       setChannels((prev) =>
         prev.map((c) => (c._id === channelId ? { ...c, unreadCount: 0 } : c))
       );
       window.dispatchEvent(new Event('hr-notifications-changed'));
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') return;
     } finally {
-      if (!silent) setLoadingMessages(false);
+      if (!silent && activeChannelIdRef.current === channelId) {
+        setLoadingMessages(false);
+      }
     }
   }, []);
 
@@ -190,6 +213,8 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
   useEffect(() => {
     if (!activeChannelId) return;
     prevMsgCountRef.current = 0;
+    setMessages([]);
+    setPinnedMessages([]);
     setPinsOpen(false);
     setReplyTarget(null);
     setChatSearchOpen(false);
@@ -200,11 +225,17 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
     const unsubRealtime = subscribeRealtimeTopics(
       ['chat'],
       (ev) => {
-        if (ev.action === 'message_created' && ev.channelId === activeChannelId && ev.message) {
+        if (
+          ev.action === 'message_created' &&
+          ev.channelId === activeChannelId &&
+          ev.message &&
+          ev.message.channelId === activeChannelId
+        ) {
           const incoming = ev.message;
-          setMessages((prev) =>
-            prev.some((m) => m._id === incoming._id) ? prev : [...prev, incoming]
-          );
+          setMessages((prev) => {
+            if (prev.some((m) => m._id === incoming._id)) return prev;
+            return [...prev, incoming];
+          });
           const preview =
             incoming.content?.trim() ||
             (incoming.gifUrl
@@ -315,11 +346,13 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
     autoShareFile?: boolean;
     replyToMessageId?: string | null;
   }) => {
-    if (!activeChannelId) return;
+    const targetChannelId = activeChannelIdRef.current;
+    if (!targetChannelId || sendingRef.current) return;
+    sendingRef.current = true;
     setSending(true);
     setError(null);
     try {
-      const res = await fetch(`/api/chat/channels/${encodeURIComponent(activeChannelId)}/messages`, {
+      const res = await fetch(`/api/chat/channels/${encodeURIComponent(targetChannelId)}/messages`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -329,13 +362,19 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
         setError(json.error || 'Senden fehlgeschlagen');
         return;
       }
-      setMessages((prev) => [...prev, json.message]);
+      const createdMsg: ChatMessage | undefined = json.message;
+      if (createdMsg && activeChannelIdRef.current === targetChannelId && createdMsg.channelId === targetChannelId) {
+        setMessages((prev) =>
+          prev.some((m) => m._id === createdMsg._id) ? prev : [...prev, createdMsg]
+        );
+      }
       setDraft('');
       setAttachedFile(null);
       setReplyTarget(null);
       setPickerMode('none');
       void loadChannels(false);
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   };
@@ -538,18 +577,26 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
     isUserOnline(u.lastSeenAt, u.status, u.isLoggedIn)
   ).length;
 
-  // In-Chat Suche
+  // In-Chat Suche + strikte Kanal-Isolierung & Duplikat-Schutz
   const visibleMessages = useMemo(() => {
+    const seen = new Set<string>();
+    const scoped = messages.filter((m) => {
+      if (!m || !m._id) return false;
+      if (activeChannelId && m.channelId !== activeChannelId) return false;
+      if (seen.has(m._id)) return false;
+      seen.add(m._id);
+      return true;
+    });
     const q = chatSearchQuery.trim().toLowerCase();
-    if (!q) return messages;
-    return messages.filter(
+    if (!q) return scoped;
+    return scoped.filter(
       (m) =>
         (m.content || '').toLowerCase().includes(q) ||
         (m.senderDisplayName || '').toLowerCase().includes(q) ||
         (m.attachedNodeName || '').toLowerCase().includes(q) ||
         (m.gifTitle || '').toLowerCase().includes(q)
     );
-  }, [chatSearchQuery, messages]);
+  }, [activeChannelId, chatSearchQuery, messages]);
 
   const canDeleteActiveChannel =
     activeChannel &&
@@ -1091,7 +1138,7 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
             )}
 
             {/* DISCORD NACHRICHTEN-FEED (linksbuendig, volle Breite, Gruppierung & Reply-Linie!) */}
-            <div className="flex-1 overflow-y-auto px-2.5 sm:px-5 py-3 space-y-0.5">
+            <div key={activeChannel._id} className="flex-1 overflow-y-auto px-2.5 sm:px-5 py-3 space-y-0.5">
               {loadingMessages && visibleMessages.length === 0 ? (
                 <div className="py-12 text-center text-xs opacity-65">Lade Nachrichten...</div>
               ) : visibleMessages.length === 0 ? (
@@ -1189,7 +1236,7 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                                 e.stopPropagation();
                                 void handleToggleReaction(msg._id, em);
                               }}
-                              className="h-7 w-7 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 text-sm flex items-center justify-center"
+                              className="hr-emoji h-8 w-8 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 text-lg flex items-center justify-center"
                               title={`Mit ${em} reagieren`}
                             >
                               {em}
@@ -1302,7 +1349,7 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                             {!isCompactGroup && (
                               <div className="flex items-center flex-wrap gap-1.5 leading-tight">
                                 <span
-                                  className={`font-extrabold text-[15px] sm:text-sm ${
+                                  className={`font-extrabold text-[16px] sm:text-[15.5px] ${
                                     isMine
                                       ? 'text-[#1473e6] dark:text-[#7CC4FA]'
                                       : 'text-[#141414] dark:text-white'
@@ -1401,7 +1448,7 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                                           : 'bg-black/5 dark:bg-[#22252B] border-black/10 dark:border-white/10 hover:border-[#1473e6]/60'
                                       }`}
                                     >
-                                      <span className="text-sm leading-none">{r.emoji}</span>
+                                      <span className="hr-emoji text-lg leading-none">{r.emoji}</span>
                                       <span>{r.userIds.length}</span>
                                     </button>
                                   );
@@ -1609,7 +1656,7 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                         ? `Nachricht an @${activeChannel.displayName}...`
                         : `Nachricht an #${activeChannel.displayName}...`
                     }
-                    className="flex-1 min-w-0 bg-transparent text-sm text-[#1E1E1E] dark:text-[#F0F2F5] placeholder:text-[#777777] dark:placeholder:text-[#8E95A0] outline-none resize-none max-h-28 py-1 leading-snug"
+                    className="flex-1 min-w-0 bg-transparent text-[15.5px] text-[#1E1E1E] dark:text-[#F0F2F5] placeholder:text-[#777777] dark:placeholder:text-[#8E95A0] outline-none resize-none max-h-28 py-1 leading-snug"
                   />
 
                   {/* GIF Button (wie bei Discord!) */}
@@ -1698,7 +1745,7 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                   key={em}
                   type="button"
                   onClick={() => void handleToggleReaction(mobileActionMsg._id, em)}
-                  className="h-11 flex-1 rounded-xl bg-white dark:bg-[#2E323B] text-xl flex items-center justify-center active:scale-90 transition shadow-sm"
+                  className="hr-emoji h-11 flex-1 rounded-xl bg-white dark:bg-[#2E323B] text-2xl flex items-center justify-center active:scale-90 transition shadow-sm"
                 >
                   {em}
                 </button>

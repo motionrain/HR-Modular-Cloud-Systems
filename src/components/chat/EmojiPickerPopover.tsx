@@ -499,7 +499,7 @@ export function EmojiPickerPopover({
                       type="button"
                       onClick={() => handlePick(item.e)}
                       title={item.k}
-                      className="h-10 sm:h-9 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center text-2xl sm:text-xl transition"
+                      className="hr-emoji h-11 sm:h-10 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center text-[1.75rem] sm:text-2xl transition"
                     >
                       {item.e}
                     </button>
@@ -525,7 +525,7 @@ export function EmojiPickerPopover({
                           key={emoji}
                           type="button"
                           onClick={() => handlePick(emoji)}
-                          className="h-10 sm:h-9 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center text-2xl sm:text-xl transition"
+                          className="hr-emoji h-11 sm:h-10 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center text-[1.75rem] sm:text-2xl transition"
                         >
                           {emoji}
                         </button>
@@ -546,7 +546,7 @@ export function EmojiPickerPopover({
                             key={`rec_${emoji}`}
                             type="button"
                             onClick={() => handlePick(emoji)}
-                            className="h-10 sm:h-9 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center text-2xl sm:text-xl transition"
+                            className="hr-emoji h-11 sm:h-10 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center text-[1.75rem] sm:text-2xl transition"
                           >
                             {emoji}
                           </button>
@@ -564,7 +564,7 @@ export function EmojiPickerPopover({
                         type="button"
                         onClick={() => handlePick(item.e)}
                         title={item.k}
-                        className="h-10 sm:h-9 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center text-2xl sm:text-xl transition"
+                        className="hr-emoji h-11 sm:h-10 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center text-[1.75rem] sm:text-2xl transition"
                       >
                         {item.e}
                       </button>
@@ -597,7 +597,7 @@ export function EmojiPickerPopover({
                 type="button"
                 onClick={() => setGroupId(g.id)}
                 title={g.label}
-                className={`h-9 min-w-[36px] px-1.5 rounded-lg text-lg flex items-center justify-center transition ${
+                className={`hr-emoji h-9 min-w-[36px] px-1.5 rounded-lg text-xl flex items-center justify-center transition ${
                   g.id === groupId
                     ? 'bg-[#1473e6] text-white shadow-sm'
                     : 'hover:bg-black/10 dark:hover:bg-white/10'

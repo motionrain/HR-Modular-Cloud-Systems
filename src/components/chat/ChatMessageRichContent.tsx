@@ -7,6 +7,38 @@ const URL_REGEX = /(https?:\/\/[^\s<>"']+)/gi;
 const IMAGE_URL_REGEX = /\.(png|jpe?g|webp|gif)(\?.*)?$/i;
 const INLINE_MD_REGEX = /(\*\*[^*\n]+\*\*|~~[^~\n]+~~|`[^`\n]+`|\*[^*\n]+\*|@[a-zA-Z0-9äöüÄÖÜß._-]{2,32})/g;
 
+// Erkennt vollstaendige Emoji-Sequenzen (inkl. Hauttoenen, Flaggen, ZWJ-Kombis & Variationsselektoren)
+const EMOJI_SEQ_REGEX =
+  /((?:\p{Regional_Indicator}{2})|(?:\p{Extended_Pictographic}(?:\uFE0F|\uFE0E)?(?:\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\uFE0E)?(?:\p{Emoji_Modifier})?)*))/gu;
+
+function isEmojiOnlyMessage(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  const matches = trimmed.match(EMOJI_SEQ_REGEX);
+  if (!matches || matches.length === 0 || matches.length > 6) return false;
+  const remainder = trimmed.replace(EMOJI_SEQ_REGEX, '').replace(/\s+/g, '');
+  return remainder.length === 0;
+}
+
+function renderWithLargerEmojis(text: string, keyPrefix: string): React.ReactNode[] {
+  const pieces = text.split(EMOJI_SEQ_REGEX);
+  if (pieces.length <= 1) return [text];
+  return pieces.map((part, idx) => {
+    if (!part) return null;
+    if (idx % 2 === 1) {
+      return (
+        <span
+          key={`${keyPrefix}_em_${idx}`}
+          className="hr-emoji inline-block text-[1.42em] leading-none align-[-0.14em] mx-[0.04em]"
+        >
+          {part}
+        </span>
+      );
+    }
+    return <React.Fragment key={`${keyPrefix}_tx_${idx}`}>{part}</React.Fragment>;
+  });
+}
+
 function extractYouTubeId(rawUrl: string): string | null {
   try {
     const u = new URL(rawUrl);
@@ -42,14 +74,14 @@ function renderFormattedTextSegment(segment: string, keyPrefix: string): React.R
     if (tok.startsWith('**') && tok.endsWith('**') && tok.length > 4) {
       return (
         <strong key={k} className="font-extrabold text-[#111111] dark:text-white">
-          {tok.slice(2, -2)}
+          {renderWithLargerEmojis(tok.slice(2, -2), k)}
         </strong>
       );
     }
     if (tok.startsWith('~~') && tok.endsWith('~~') && tok.length > 4) {
       return (
         <del key={k} className="opacity-70">
-          {tok.slice(2, -2)}
+          {renderWithLargerEmojis(tok.slice(2, -2), k)}
         </del>
       );
     }
@@ -64,7 +96,7 @@ function renderFormattedTextSegment(segment: string, keyPrefix: string): React.R
       );
     }
     if (tok.startsWith('*') && tok.endsWith('*') && tok.length > 2) {
-      return <em key={k}>{tok.slice(1, -1)}</em>;
+      return <em key={k}>{renderWithLargerEmojis(tok.slice(1, -1), k)}</em>;
     }
     if (tok.startsWith('@') && tok.length >= 3) {
       return (
@@ -76,7 +108,7 @@ function renderFormattedTextSegment(segment: string, keyPrefix: string): React.R
         </span>
       );
     }
-    return <React.Fragment key={k}>{tok}</React.Fragment>;
+    return <React.Fragment key={k}>{renderWithLargerEmojis(tok, k)}</React.Fragment>;
   });
 }
 
@@ -163,7 +195,7 @@ function YouTubeEmbedCard({ videoId, url }: { videoId: string; url: string }) {
           rel="noopener noreferrer"
           className="inline-flex items-center gap-1 opacity-80 hover:opacity-100 underline truncate max-w-[220px]"
         >
-          <span>Auf YouTube oeffnen</span>
+          <span>Auf YouTube öffnen</span>
           <ExternalLink className="h-3 w-3 shrink-0" />
         </a>
       </div>
@@ -208,6 +240,18 @@ export function ChatMessageRichContent({
   isMine?: boolean;
 }) {
   void _isMine;
+
+  // Jumbo-Emojis (wie bei Discord/WhatsApp), wenn eine Nachricht nur aus 1–6 Emojis besteht!
+  if (isEmojiOnlyMessage(content)) {
+    return (
+      <div className="py-1">
+        <span className="hr-emoji text-[2.5rem] sm:text-[2.75rem] leading-tight tracking-wider select-text">
+          {content.trim()}
+        </span>
+      </div>
+    );
+  }
+
   const parts = content.split(URL_REGEX);
   const uniqueUrls: string[] = [];
   const seen = new Set<string>();
@@ -224,7 +268,7 @@ export function ChatMessageRichContent({
 
   return (
     <div className="space-y-1.5">
-      <p className="whitespace-pre-wrap break-words text-[14.5px] sm:text-sm leading-relaxed text-[#1E1E1E] dark:text-[#ECEFF4]">
+      <p className="whitespace-pre-wrap break-words text-[16px] sm:text-[15.5px] leading-relaxed text-[#1E1E1E] dark:text-[#ECEFF4]">
         {parts.map((part, idx) => {
           if (/^https?:\/\//i.test(part)) {
             const cleaned = cleanTrailingPunctuation(part);

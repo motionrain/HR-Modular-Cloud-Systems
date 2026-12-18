@@ -29,6 +29,8 @@ export interface UserPermissions {
   canEditGlobalFolder?: boolean;
 }
 
+export type UserFontSize = 'normal' | 'large' | 'xlarge';
+
 export interface UserProfile {
   displayName: string;
   email: string;
@@ -41,6 +43,10 @@ export interface UserProfile {
   statusMessage: string;
   theme: 'light' | 'dark';
   language: 'de' | 'en';
+  /** Persoenliche Schriftart ('system' | 'readable' | 'friendly' | 'comic' | 'classic' | 'mono' | 'cloud:<datei>') */
+  fontFamily?: string;
+  /** Persoenliche Schriftgroesse ('normal' | 'large' | 'xlarge') */
+  fontSize?: UserFontSize;
 }
 
 export interface UserRecord {
