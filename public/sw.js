@@ -1,5 +1,5 @@
-/* HR Modular Cloud Systems — Service Worker v48 (PWA + Echtes Web Push) */
-const SW_VERSION = 'hr-cloud-sw-v48';
+/* HR Modular Cloud Systems — Service Worker v49 (PWA + Echtes Web Push + Neues Icon-Set) */
+const SW_VERSION = 'hr-cloud-sw-v49';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -70,8 +70,8 @@ self.addEventListener('push', (event) => {
 
       await self.registration.showNotification(title, {
         body,
-        icon: '/icon-192.png',
-        badge: '/icon-192.png',
+        icon: '/icon-192.png?v=49',
+        badge: '/icon-192.png?v=49',
         vibrate: [180, 80, 180],
         tag,
         renotify: true,

@@ -226,7 +226,7 @@ export function BackupCenterPanel({ onToast, onRestored }: Props) {
       </div>
 
       {/* 4 Kennzahlen */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-2.5 sm:gap-3">
         <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] p-4 shadow-sm">
           <div className="flex items-center justify-between text-xs text-[#5A5A5A] dark:text-[#A3A3A3] mb-1">
             <span>Datenbank-Umfang</span>
@@ -378,8 +378,85 @@ export function BackupCenterPanel({ onToast, onRestored }: Props) {
             Noch keine Backup-Archive im Ordner vorhanden.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
+          <>
+            {/* MOBILE BACKUP-KARTEN (< md) */}
+            <div className="md:hidden divide-y divide-[#D4D4D4] dark:divide-[#40444D]">
+              {data.backups.map((b) => {
+                const m = b.manifest;
+                const reasonLabel =
+                  m?.reason === 'scheduled'
+                    ? 'Automatik'
+                    : m?.reason === 'pre_restore'
+                    ? 'Vorab-Schutz'
+                    : 'Manuell';
+                return (
+                  <div key={`mob_${b.filename}`} className="p-3.5 space-y-2.5 bg-[#F4F4F4] dark:bg-[#2B2E35]">
+                    <div className="font-bold font-mono text-xs break-all text-[#181818] dark:text-[#F2F2F2]">
+                      {b.filename}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-lg bg-[#1473e6]/15 text-[#1473e6] dark:text-[#60A5FA]">
+                        {reasonLabel}
+                      </span>
+                      {m && (
+                        <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-lg bg-black/10 dark:bg-white/10">
+                          {m.includeStorage ? 'DB + Dateien' : 'Nur DB'}
+                        </span>
+                      )}
+                      <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                        {formatBytesClient(b.sizeBytes)}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[#5A5A5A] dark:text-[#A8AEB8] flex flex-wrap gap-x-2 gap-y-0.5">
+                      <span>
+                        {new Date(b.createdAt).toLocaleString('de-DE', {
+                          dateStyle: 'short',
+                          timeStyle: 'short',
+                        })}
+                      </span>
+                      {m && (
+                        <span>
+                          • {m.totalDocuments} DB-Einträge
+                          {m.includeStorage ? ` · ${m.storageFileCount} Dateien` : ''}
+                        </span>
+                      )}
+                    </div>
+                    {m?.note && (
+                      <div className="text-[11px] italic opacity-80">„{m.note}“</div>
+                    )}
+                    <div className="flex items-center gap-1.5 pt-1">
+                      <a
+                        href={`/api/admin/backups/${encodeURIComponent(b.filename)}`}
+                        className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#2E3238] hover:bg-[#1E2228] text-white px-3 py-2 text-xs font-bold"
+                      >
+                        <Download className="h-3.5 w-3.5" /> Laden
+                      </a>
+                      <button
+                        type="button"
+                        disabled={restoring}
+                        onClick={() => void handleRestoreServerBackup(b)}
+                        className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-500/60 bg-amber-500/10 text-amber-800 dark:text-amber-300 px-3 py-2 text-xs font-bold"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" /> Restore
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteBackup(b.filename)}
+                        className="min-h-[40px] w-[42px] inline-flex items-center justify-center rounded-xl bg-rose-500/12 border border-rose-500/40 text-rose-600 dark:text-rose-400 shrink-0"
+                        title="Backup löschen"
+                        aria-label="Backup löschen"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* DESKTOP BACKUP-TABELLE (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
               <thead className="bg-[#E6E6E6] dark:bg-[#2A2A2A] border-b border-[#CCCCCC] dark:border-[#444444] text-[10px] font-bold uppercase tracking-wider text-[#555555] dark:text-[#A3A3A3]">
                 <tr>
                   <th className="py-2.5 px-4">Archiv / Typ</th>
@@ -474,8 +551,9 @@ export function BackupCenterPanel({ onToast, onRestored }: Props) {
                   );
                 })}
               </tbody>
-            </table>
-          </div>
+              </table>
+            </div>
+          </>
         )}
       </div>
 

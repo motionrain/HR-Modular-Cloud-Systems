@@ -7,11 +7,11 @@ export const metadata: Metadata = {
   manifest: '/manifest.webmanifest',
   icons: {
     icon: [
-      { url: '/icon-192.png', sizes: '192x192', type: 'image/png' },
-      { url: '/icon-512.png', sizes: '512x512', type: 'image/png' },
-      { url: '/icon.svg', type: 'image/svg+xml' },
+      { url: '/icon-192.png?v=49', sizes: '192x192', type: 'image/png' },
+      { url: '/icon-512.png?v=49', sizes: '512x512', type: 'image/png' },
+      { url: '/icon.svg?v=49', type: 'image/svg+xml' },
     ],
-    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+    apple: [{ url: '/apple-touch-icon.png?v=49', sizes: '180x180', type: 'image/png' }],
   },
   appleWebApp: {
     capable: true,

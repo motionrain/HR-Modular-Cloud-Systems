@@ -162,10 +162,13 @@ export function UserEditorModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4">
-      <div className="w-full max-w-2xl max-h-[92vh] rounded-3xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] shadow-2xl flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="w-full max-w-2xl max-h-[94dvh] sm:max-h-[92vh] rounded-t-3xl sm:rounded-3xl bg-[#EDEDED] dark:bg-[#2F3239] border-t sm:border border-[#B8B8B8] dark:border-[#4A4E57] shadow-2xl flex flex-col overflow-hidden pb-safe">
+        <div className="sm:hidden flex justify-center pt-2 pb-0.5">
+          <span className="h-1 w-10 rounded-full bg-[#A8A8A8] dark:bg-[#525763]" />
+        </div>
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#BDBDBD] dark:border-[#464646]">
+        <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-[#BDBDBD] dark:border-[#464646] shrink-0">
           <div className="flex items-center gap-3">
             <div className="h-10 w-10 rounded-xl bg-brand-50 dark:bg-brand-900/30 text-brand-600 flex items-center justify-center">
               {mode === 'create' ? <UserPlus className="h-5 w-5" /> : <UserCog className="h-5 w-5" />}
@@ -190,7 +193,7 @@ export function UserEditorModal({
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-6">
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
           {error && (
             <div className="rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs p-3.5">
               {error}

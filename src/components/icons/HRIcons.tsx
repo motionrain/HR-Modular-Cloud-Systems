@@ -14,25 +14,42 @@ interface IconProps {
 export function HRBrandLogo({ className = 'h-8 w-8' }: IconProps) {
   return (
     <svg
-      viewBox="0 0 40 40"
+      viewBox="0 0 64 64"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       className={className}
       aria-label="HR Modular Cloud Systems Logo"
     >
-      {/* Rahmen-Kachel im Photoshop-App-Stil */}
-      <rect x="2" y="2" width="36" height="36" rx="8" fill="#2E3238" stroke="#5A616B" strokeWidth="1.5" />
-      {/* Obere linke Modul-Kachel */}
-      <rect x="8" y="8" width="10" height="10" rx="2.5" fill="#E5E7EB" />
-      {/* Obere rechte Akzent-Kachel */}
-      <rect x="22" y="8" width="10" height="10" rx="2.5" fill="#2680EB" />
-      {/* Untere breite Basis-Kachel */}
-      <rect x="8" y="22" width="24" height="10" rx="2.5" fill="#9CA3AF" />
-      {/* Modulare Verbindungslinien */}
-      <path d="M18 13H22M13 18V22M27 18V22" stroke="#60A5FA" strokeWidth="1.75" strokeLinecap="round" />
-      {/* Kleines HR-Indikator-Quadrat */}
-      <rect x="11.5" y="25.5" width="7" height="3" rx="1" fill="#1F242B" />
-      <circle cx="27" cy="27" r="2" fill="#2680EB" />
+      <defs>
+        <linearGradient id="hrBrandBg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#2294FF" />
+          <stop offset="52%" stopColor="#0E58E8" />
+          <stop offset="100%" stopColor="#082688" />
+        </linearGradient>
+        <radialGradient id="hrBrandGlow" cx="22%" cy="16%" r="55%">
+          <stop offset="0%" stopColor="#7DD3FC" stopOpacity="0.38" />
+          <stop offset="100%" stopColor="#0E58E8" stopOpacity="0" />
+        </radialGradient>
+        <linearGradient id="hrBrandCyan" x1="35" y1="9" x2="55" y2="29" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#80F4FF" />
+          <stop offset="100%" stopColor="#22D3EE" />
+        </linearGradient>
+      </defs>
+      {/* Randlose, kraeftige Vollflaechen-Kachel */}
+      <rect x="0" y="0" width="64" height="64" rx="14" fill="url(#hrBrandBg)" />
+      <rect x="0" y="0" width="64" height="64" rx="14" fill="url(#hrBrandGlow)" />
+      {/* Leuchtende Verbindungen */}
+      <rect x="27" y="16.8" width="10" height="4.8" rx="2.2" fill="#7DE0FF" />
+      <rect x="16.8" y="27" width="4.8" height="10.5" rx="2.2" fill="#7DE0FF" />
+      <rect x="42.4" y="27" width="4.8" height="10.5" rx="2.2" fill="#7DE0FF" />
+      {/* Modul-Bloecke (gross & kontraststark) */}
+      <rect x="9.3" y="9.3" width="19.8" height="19.8" rx="5.4" fill="#FFFFFF" />
+      <rect x="34.9" y="9.3" width="19.8" height="19.8" rx="5.4" fill="url(#hrBrandCyan)" />
+      <rect x="9.3" y="35.5" width="45.4" height="19.2" rx="6" fill="#F4F8FF" />
+      {/* Core-Indikator */}
+      <rect x="15" y="41.9" width="17.9" height="6.4" rx="3.2" fill="#0D38B2" />
+      <circle cx="45.8" cy="45.1" r="4.3" fill="#1070F5" />
+      <circle cx="45.8" cy="45.1" r="2" fill="#7DE8FF" />
     </svg>
   );
 }

@@ -502,16 +502,18 @@ export function CloudShell({
 
   return (
     <div className="h-[100dvh] overflow-hidden flex flex-col bg-[#D6D6D6] dark:bg-[#262626] text-[#242424] dark:text-[#E5E5E5]">
-      {/* TOP APPLICATION BAR — Maximal schlank auf dem Handy, Studio-Bar am Desktop */}
+      {/* TOP APPLICATION BAR — Ueberlappungsfrei auf Smartphone, iPad/Tablet & Desktop */}
       <header className="pt-safe sticky top-0 z-30 bg-[#C8C8C8] dark:bg-[#1C1E22] border-b border-[#A8A8A8] dark:border-[#3A3E46] shadow-sm shrink-0">
-        <div className="h-12 sm:h-13 flex items-center justify-between px-2.5 sm:px-3 lg:px-4 gap-2">
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-            {/* Desktop Sidebar-Schalter */}
+        <div className="h-12 sm:h-14 flex items-center justify-between px-2.5 sm:px-3 lg:px-4 gap-2">
+          {/* LINKE SEITE: Sidebar-Schalter + Logo + Titel (shrink-0, niemals gequetscht) */}
+          <div className="flex items-center gap-2 min-w-0 shrink-0">
+            {/* Desktop Sidebar-Schalter (>= lg) */}
             <button
               type="button"
               onClick={() => setDesktopSidebarOpen((v) => !v)}
-              className="hidden lg:inline-flex p-1.5 rounded-md hover:bg-[#B8B8B8] dark:hover:bg-[#333333] text-[#2B2B2B] dark:text-[#DCDCDC] transition"
+              className="hidden lg:inline-flex p-1.5 rounded-lg hover:bg-[#B8B8B8] dark:hover:bg-[#333333] text-[#2B2B2B] dark:text-[#DCDCDC] transition shrink-0"
               title="Werkzeugleiste umschalten"
+              aria-label="Werkzeugleiste umschalten"
             >
               {desktopSidebarOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
             </button>
@@ -519,63 +521,72 @@ export function CloudShell({
             <button
               type="button"
               onClick={() => navigateTo('pony')}
-              className="flex items-center gap-2 pr-1 min-w-0"
+              className="flex items-center gap-2 pr-0.5 min-w-0"
             >
-              <HRBrandLogo className="h-7 w-7 sm:h-8 sm:w-8 shrink-0" />
+              <HRBrandLogo className="h-8 w-8 sm:h-8 sm:w-8 shrink-0 rounded-lg shadow-sm" />
               <div className="flex flex-col text-left leading-tight min-w-0">
-                <span className="text-base lg:text-sm font-extrabold tracking-tight text-[#141414] dark:text-white truncate">
-                  <span className="lg:hidden">{MOBILE_MODULE_TITLES[activeModule]}</span>
-                  <span className="hidden lg:inline">HR Modular Cloud</span>
+                <span className="text-[15px] sm:text-sm font-extrabold tracking-tight text-[#141414] dark:text-white truncate max-w-[140px] sm:max-w-[175px]">
+                  <span className="md:hidden">{MOBILE_MODULE_TITLES[activeModule]}</span>
+                  <span className="hidden md:inline xl:hidden">HR Cloud</span>
+                  <span className="hidden xl:inline">HR Modular Cloud</span>
                 </span>
-                <span className="text-[10px] font-medium text-[#525252] dark:text-[#999999] hidden lg:inline">
+                <span className="text-[10px] font-medium text-[#525252] dark:text-[#999999] hidden lg:inline truncate">
                   Studio Edition
                 </span>
               </div>
             </button>
-
-            {/* Horizontale Desktop Modul-Tabs */}
-            <nav className="hidden xl:flex items-center gap-1 ml-2">
-              {navItems
-                .filter((item) => item.visible && item.id !== 'profile')
-                .map((item) => {
-                  const Icon = item.icon;
-                  const active = activeModule === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      onClick={() => navigateTo(item.id)}
-                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[13px] font-semibold transition ${
-                        active
-                          ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
-                          : 'text-[#333333] dark:text-[#CCCCCC] hover:bg-[#B8B8B8] dark:hover:bg-[#333333]'
-                      }`}
-                    >
-                      <Icon className="h-3.5 w-3.5" />
-                      <span>{item.label}</span>
-                    </button>
-                  );
-                })}
-            </nav>
           </div>
 
-          {/* Rechte Seite: Schlank & gut erkennbar (Sehhilfe A+, Abwesend, Profil) */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <div className="relative hidden md:block w-52 lg:w-64">
-              <Search className="h-3.5 w-3.5 text-[#555555] dark:text-[#999999] absolute left-2.5 top-1/2 -translate-y-1/2" />
+          {/* MITTLERE HORIZONTALE DESKTOP-NAVIGATION (>= xl):
+              flex-1 + min-w-0 + overflow-x-auto verhindert mathematisch JEDE Ueberlappung! */}
+          <nav
+            data-no-page-swipe="true"
+            aria-label="Hauptnavigation"
+            className="hidden xl:flex flex-1 min-w-0 items-center gap-1 overflow-x-auto no-scrollbar px-1"
+          >
+            {navItems
+              .filter((item) => item.visible && item.id !== 'profile')
+              .map((item) => {
+                const Icon = item.icon;
+                const active = activeModule === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => navigateTo(item.id)}
+                    title={item.label}
+                    className={`inline-flex items-center gap-1.5 px-2.5 2xl:px-3 py-1.5 rounded-lg text-xs 2xl:text-[13px] font-semibold whitespace-nowrap shrink-0 transition ${
+                      active
+                        ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
+                        : 'text-[#333333] dark:text-[#CCCCCC] hover:bg-[#B8B8B8] dark:hover:bg-[#333333]'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    <span className="2xl:hidden">{item.shortLabel}</span>
+                    <span className="hidden 2xl:inline">{item.label}</span>
+                  </button>
+                );
+              })}
+          </nav>
+
+          {/* RECHTE SEITE: Schlank, sauber ausgerichtet, niemals abgeschnitten */}
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <div className="relative hidden md:block w-36 lg:w-44 xl:w-44 2xl:w-56">
+              <Search className="h-3.5 w-3.5 text-[#555555] dark:text-[#999999] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={globalSearch}
                 onChange={(e) => setGlobalSearch(e.target.value)}
                 placeholder="Suchen..."
-                className="w-full rounded-md bg-[#E6E6E6] dark:bg-[#2E2E2E] placeholder:text-[#666666] dark:placeholder:text-[#8E8E8E] text-[#1E1E1E] dark:text-[#F0F0F0] text-xs pl-8 pr-3 py-1.5 border border-[#A8A8A8] dark:border-[#464646] focus:border-[#1473e6] focus:bg-white dark:focus:bg-[#242424] focus:outline-none transition"
+                className="w-full rounded-lg bg-[#E6E6E6] dark:bg-[#2E2E2E] placeholder:text-[#666666] dark:placeholder:text-[#8E8E8E] text-[#1E1E1E] dark:text-[#F0F0F0] text-xs pl-8 pr-2.5 py-1.5 border border-[#A8A8A8] dark:border-[#464646] focus:border-[#1473e6] focus:bg-white dark:focus:bg-[#242424] focus:outline-none transition"
               />
             </div>
 
-            {/* Sehhilfe: Schriftgroesse & Kontrast 1-Tipp-Schalter (A / A+) */}
+            {/* Sehhilfe: Schriftgroesse & Kontrast 1-Tipp-Schalter (A+ / A−) */}
             <button
               type="button"
               onClick={toggleLargeText}
-              className={`inline-flex items-center justify-center gap-1 px-2.5 h-9 rounded-lg text-xs font-extrabold border transition ${
+              className={`inline-flex items-center justify-center px-2 sm:px-2.5 h-9 rounded-lg text-xs font-extrabold border shrink-0 transition ${
                 largeTextMode
                   ? 'bg-[#1473e6] text-white border-[#1473e6] shadow-sm'
                   : 'border-[#A8A8A8] dark:border-[#4A4E58] bg-[#DCDCDC] dark:bg-[#2B2E36] text-[#1E1E1E] dark:text-[#F0F0F0]'
@@ -586,10 +597,11 @@ export function CloudShell({
               <span className="text-sm leading-none">A{largeTextMode ? '−' : '+'}</span>
             </button>
 
+            {/* Abwesend melden — kompakt auf Handy/iPad/Laptop, voller Text auf grossen Monitoren */}
             <button
               type="button"
               onClick={() => setAbsenceModalOpen(true)}
-              className={`inline-flex items-center justify-center gap-1.5 px-2.5 h-9 rounded-lg text-xs font-bold border transition ${
+              className={`inline-flex items-center justify-center gap-1.5 px-2 sm:px-2.5 h-9 rounded-lg text-xs font-bold border shrink-0 transition ${
                 myActiveAbsence
                   ? 'bg-rose-600 text-white border-rose-500 shadow-sm'
                   : 'border-[#A8A8A8] dark:border-[#4A4E58] bg-[#DCDCDC] dark:bg-[#2B2E36] hover:border-rose-500 text-[#2B2B2B] dark:text-[#E5E5E5]'
@@ -600,22 +612,23 @@ export function CloudShell({
               {myActiveAbsence ? (
                 <>
                   <XCircle className="h-4 w-4 shrink-0" />
-                  <span className="hidden sm:inline">Abwesend</span>
+                  <span className="hidden md:inline">Abwesend</span>
                 </>
               ) : (
                 <>
                   <UserMinus className="h-4 w-4 text-rose-500 shrink-0" />
-                  <span className="hidden sm:inline">Abwesend melden</span>
+                  <span className="hidden 2xl:inline">Abwesend melden</span>
                 </>
               )}
             </button>
 
-            {/* Hell/Dunkel-Button am Desktop direkt sichtbar (mobil im Benutzer-Menue, damit die Leiste schlank bleibt) */}
+            {/* Hell/Dunkel-Button ab Tablet/Desktop */}
             <button
               type="button"
               onClick={toggleTheme}
-              className="hidden sm:flex p-1.5 h-9 w-9 rounded-lg border border-[#A8A8A8] dark:border-[#444444] bg-[#DCDCDC] dark:bg-[#2D2D2D] hover:bg-[#EAEAEA] dark:hover:bg-[#3A3A3A] text-[#333333] dark:text-[#DCDCDC] transition items-center justify-center"
+              className="hidden sm:flex p-1.5 h-9 w-9 rounded-lg border border-[#A8A8A8] dark:border-[#444444] bg-[#DCDCDC] dark:bg-[#2D2D2D] hover:bg-[#EAEAEA] dark:hover:bg-[#3A3A3A] text-[#333333] dark:text-[#DCDCDC] transition items-center justify-center shrink-0"
               title={isDark ? 'Helles Design' : 'Dunkles Design'}
+              aria-label="Design umschalten"
             >
               {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
@@ -660,10 +673,10 @@ export function CloudShell({
               <button
                 type="button"
                 onClick={() => setUserMenuOpen((v) => !v)}
-                className="flex items-center gap-1.5 pl-1 pr-1 sm:pr-2 py-1 rounded-lg hover:bg-[#B8B8B8] dark:hover:bg-[#333333] transition"
+                className="flex items-center gap-1.5 pl-1 pr-1 md:pr-2 py-1 rounded-lg hover:bg-[#B8B8B8] dark:hover:bg-[#333333] transition shrink-0"
                 aria-label="Benutzer-Menue oeffnen"
               >
-                <div className="relative">
+                <div className="relative shrink-0">
                   {user.profile.avatarUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
@@ -684,10 +697,10 @@ export function CloudShell({
                     }`}
                   />
                 </div>
-                <span className="hidden sm:inline text-xs font-semibold max-w-[120px] truncate text-[#1E1E1E] dark:text-[#EEEEEE]">
+                <span className="hidden md:inline text-xs font-semibold max-w-[92px] 2xl:max-w-[130px] truncate text-[#1E1E1E] dark:text-[#EEEEEE]">
                   {user.profile.displayName || user.username}
                 </span>
-                <ChevronDown className="h-3.5 w-3.5 text-[#555555] dark:text-[#AAAAAA] hidden sm:inline" />
+                <ChevronDown className="h-3.5 w-3.5 text-[#555555] dark:text-[#AAAAAA] hidden md:inline shrink-0" />
               </button>
 
               {userMenuOpen && (
@@ -795,9 +808,39 @@ export function CloudShell({
           </div>
         </div>
 
-        {/* Dezente Wisch-Seiten-Punkte direkt unter der schlanken Handy-Leiste */}
+        {/* IPAD / TABLET NAVIGATION-LEISTE (768px - 1023px):
+            Saubere horizontale Browser-Menueleiste ohne Ueberlappung */}
+        <nav
+          data-no-page-swipe="true"
+          aria-label="Tablet-Navigation"
+          className="hidden md:flex lg:hidden items-center gap-1 overflow-x-auto no-scrollbar px-3 py-1.5 border-t border-[#B2B2B2] dark:border-[#32363E] bg-[#D2D2D2]/85 dark:bg-[#22252B]"
+        >
+          {navItems
+            .filter((item) => item.visible && item.id !== 'profile')
+            .map((item) => {
+              const Icon = item.icon;
+              const active = activeModule === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => navigateTo(item.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 transition ${
+                    active
+                      ? 'bg-[#1473e6] text-white shadow-sm'
+                      : 'text-[#2B2B2B] dark:text-[#D5D9E0] hover:bg-black/10 dark:hover:bg-white/10'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+        </nav>
+
+        {/* Dezente Wisch-Seiten-Punkte nur am Smartphone (< md) */}
         {currentPrimaryIdx !== -1 && (
-          <div className="lg:hidden flex items-center justify-center gap-1.5 pb-1.5 -mt-0.5">
+          <div className="md:hidden flex items-center justify-center gap-1.5 pb-1.5 -mt-0.5">
             {mobileBottomPrimaryIds.map((id, idx) => (
               <button
                 key={id}
@@ -876,7 +919,7 @@ export function CloudShell({
         {/* Visuelle Wisch-Vorschau-Pille waehrend des Seitwaerts-Wischens */}
         {swipePreview && (
           <div
-            className={`lg:hidden pointer-events-none fixed top-1/2 -translate-y-1/2 z-40 rounded-2xl bg-[#1473e6] text-white px-3.5 py-2.5 text-sm font-extrabold shadow-2xl flex items-center gap-1.5 ${
+            className={`md:hidden pointer-events-none fixed top-1/2 -translate-y-1/2 z-40 rounded-2xl bg-[#1473e6] text-white px-3.5 py-2.5 text-sm font-extrabold shadow-2xl flex items-center gap-1.5 ${
               swipePreview.direction === 'prev' ? 'left-3' : 'right-3'
             }`}
           >
@@ -1032,7 +1075,7 @@ export function CloudShell({
       {/* ====================================================================
           MOBILE UNTERE APP-NAVIGATIONSLEISTE (groessere, kontrastreiche Buttons)
          ==================================================================== */}
-      <nav className="lg:hidden shrink-0 bg-[#C8C8C8] dark:bg-[#1A1C20] border-t border-[#A8A8A8] dark:border-[#3A3E46] px-1.5 pt-1.5 pb-safe z-30 shadow-[0_-4px_16px_rgba(0,0,0,0.18)]">
+      <nav className="md:hidden shrink-0 bg-[#C8C8C8] dark:bg-[#1A1C20] border-t border-[#A8A8A8] dark:border-[#3A3E46] px-1.5 pt-1.5 pb-safe z-30 shadow-[0_-4px_16px_rgba(0,0,0,0.18)]">
         <div className="grid grid-cols-5 gap-1">
           {mobileBottomItems.map((item, idx) => {
             const Icon = item.icon;
@@ -1084,7 +1127,7 @@ export function CloudShell({
           MOBILE "MEHR"-APP-STARTER SHEET (Grosse Kacheln + Sehhilfe-Schalter)
          ==================================================================== */}
       {mobileMenuOpen && (
-        <div className="lg:hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex flex-col justify-end">
+        <div className="md:hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex flex-col justify-end">
           <div className="flex-1" onClick={() => setMobileMenuOpen(false)} />
           <div className="rounded-t-3xl bg-[#EDEDED] dark:bg-[#24272D] border-t-2 border-[#B0B0B0] dark:border-[#444A54] shadow-2xl max-h-[84dvh] flex flex-col overflow-hidden pb-safe">
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#CCCCCC] dark:border-[#3A3F48]">
