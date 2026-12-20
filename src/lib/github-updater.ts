@@ -42,6 +42,9 @@ export const DEFAULT_PROTECTED_PATHS: string[] = [
   LOCAL_STATE_FILE,
   RESTART_MARKER_FILE,
   ROLLBACK_DIR_NAME,
+  'auto-deploy.sh',
+  'cloud-monitor.sh',
+  '.hr-deploy-failed-sha',
 ];
 
 interface StoredUpdaterDoc {
@@ -654,20 +657,72 @@ function hashFileIfExists(filePath: string): string {
   }
 }
 
+interface ShellCommandOptions {
+  env?: Record<string, string>;
+  unsetEnv?: string[];
+}
+
+function getMissingBuildDevDeps(projectRoot: string): string[] {
+  try {
+    const pkgPath = path.join(projectRoot, 'package.json');
+    if (!fs.existsSync(pkgPath)) return [];
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as {
+      devDependencies?: Record<string, string>;
+    };
+    const devDeps = pkg.devDependencies || {};
+    const requiredForBuild = [
+      'typescript',
+      'tailwindcss',
+      'postcss',
+      'autoprefixer',
+      '@types/node',
+      '@types/react',
+    ].filter((dep) => Boolean(devDeps[dep]));
+
+    const missing: string[] = [];
+    for (const dep of requiredForBuild) {
+      const depDir = path.join(projectRoot, 'node_modules', ...dep.split('/'));
+      if (!fs.existsSync(depDir)) {
+        missing.push(dep);
+      }
+    }
+    return missing;
+  } catch {
+    return [];
+  }
+}
+
 function runShellCommand(
   command: string,
   args: string[],
   cwd: string,
-  onOutputLine: (line: string) => void
+  onOutputLine: (line: string) => void,
+  options?: ShellCommandOptions
 ): Promise<{ code: number }> {
   return new Promise((resolve, reject) => {
     const isWin = process.platform === 'win32';
     const bin = isWin ? 'cmd.exe' : command;
     const finalArgs = isWin ? ['/d', '/s', '/c', [command, ...args].join(' ')] : args;
 
+    const childEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      CI: 'true',
+      NEXT_TELEMETRY_DISABLED: '1',
+      ...(options?.env || {}),
+    };
+
+    if (options?.unsetEnv && options.unsetEnv.length > 0) {
+      const unsetLower = new Set(options.unsetEnv.map((k) => k.toLowerCase()));
+      for (const key of Object.keys(childEnv)) {
+        if (unsetLower.has(key.toLowerCase())) {
+          delete childEnv[key];
+        }
+      }
+    }
+
     const child = spawn(bin, finalArgs, {
       cwd,
-      env: { ...process.env, CI: 'true', NEXT_TELEMETRY_DISABLED: '1' },
+      env: childEnv,
       windowsHide: true,
     });
 
@@ -696,9 +751,10 @@ function runShellCommand(
 
 async function restoreFromRollback(
   projectRoot: string,
-  rollbackDir: string,
+  rollbackFilesDir: string,
   overwrittenFiles: string[],
-  newlyCreatedFiles: string[]
+  newlyCreatedFiles: string[],
+  nextBackupDir?: string | null
 ) {
   for (const rel of newlyCreatedFiles) {
     try {
@@ -709,7 +765,7 @@ async function restoreFromRollback(
   }
   for (const rel of overwrittenFiles) {
     try {
-      const backupFile = path.join(rollbackDir, rel);
+      const backupFile = path.join(rollbackFilesDir, rel);
       const targetFile = path.join(projectRoot, rel);
       if (fs.existsSync(backupFile)) {
         await fsp.mkdir(path.dirname(targetFile), { recursive: true });
@@ -718,6 +774,11 @@ async function restoreFromRollback(
     } catch {
       // ignorieren
     }
+  }
+  if (nextBackupDir && fs.existsSync(nextBackupDir)) {
+    const nextDir = path.join(projectRoot, '.next');
+    await fsp.rm(nextDir, { recursive: true, force: true }).catch(() => {});
+    await fsp.cp(nextBackupDir, nextDir, { recursive: true, force: true });
   }
 }
 
@@ -795,9 +856,13 @@ async function executeSystemUpdatePipeline(ctx: {
 }) {
   const projectRoot = process.cwd();
   const rollbackDir = path.join(projectRoot, ROLLBACK_DIR_NAME);
+  const rollbackFilesDir = path.join(rollbackDir, 'files');
+  const nextBackupDir = path.join(rollbackDir, 'next-backup');
   const overwrittenFiles: string[] = [];
   const newlyCreatedFiles: string[] = [];
   let extractionStarted = false;
+  let buildStarted = false;
+  let nextBackupCreated = false;
 
   const setStage = (stage: string, progress: number) => {
     if (global._hrUpdateRunState) {
@@ -936,7 +1001,7 @@ async function executeSystemUpdatePipeline(ctx: {
     const lockHashBefore = hashFileIfExists(path.join(projectRoot, 'package-lock.json'));
 
     await fsp.rm(rollbackDir, { recursive: true, force: true });
-    await fsp.mkdir(rollbackDir, { recursive: true });
+    await fsp.mkdir(rollbackFilesDir, { recursive: true });
     extractionStarted = true;
 
     let filesUpdated = 0;
@@ -961,7 +1026,7 @@ async function executeSystemUpdatePipeline(ctx: {
 
       // Vorhandene Datei fuer automatisches Rollback sichern
       if (fs.existsSync(destPath)) {
-        const rbPath = path.join(rollbackDir, relPath);
+        const rbPath = path.join(rollbackFilesDir, relPath);
         await fsp.mkdir(path.dirname(rbPath), { recursive: true });
         await fsp.copyFile(destPath, rbPath);
         overwrittenFiles.push(relPath);
@@ -981,36 +1046,68 @@ async function executeSystemUpdatePipeline(ctx: {
       `${filesUpdated} Dateien aktualisiert (${filesSkipped} geschuetzte Konfigurations-/Speicherdateien uebersprungen).`
     );
 
-    // 6. Pruefen ob npm install noetig ist
+    // 6. Pruefen ob npm install noetig ist (auch wenn devDependencies z. B. durch NODE_ENV=production fehlen)
     const pkgHashAfter = hashFileIfExists(path.join(projectRoot, 'package.json'));
     const lockHashAfter = hashFileIfExists(path.join(projectRoot, 'package-lock.json'));
     const depsChanged = pkgHashBefore !== pkgHashAfter || lockHashBefore !== lockHashAfter;
+    const missingDevDeps = getMissingBuildDevDeps(projectRoot);
 
-    if (depsChanged) {
-      setStage('Installiere neue Abhaengigkeiten (npm install)...', 65);
-      pushJobLog('package.json / package-lock.json geaendert -> fuehre npm install aus...');
+    if (depsChanged || missingDevDeps.length > 0) {
+      setStage('Installiere Abhaengigkeiten inkl. Build-Tools (npm install)...', 65);
+      pushJobLog(
+        depsChanged
+          ? 'package.json / package-lock.json geaendert -> fuehre npm install --include=dev aus...'
+          : `Fehlende Build-Pakete erkannt (${missingDevDeps.join(', ')}) -> stelle sie mit npm install --include=dev wieder her...`
+      );
       const installRes = await runShellCommand(
         'npm',
-        ['install', '--no-audit', '--no-fund'],
+        ['install', '--include=dev', '--no-audit', '--no-fund'],
         projectRoot,
-        (line) => pushJobLog(line)
+        (line) => pushJobLog(line),
+        {
+          // Verhindert, dass ein produktiver systemd-Dienst (NODE_ENV=production) devDependencies wie typescript/tailwindcss loescht
+          unsetEnv: [
+            'NODE_ENV',
+            'NPM_CONFIG_PRODUCTION',
+            'npm_config_production',
+            'NPM_CONFIG_OMIT',
+            'npm_config_omit',
+          ],
+        }
       );
       if (installRes.code !== 0) {
         throw new Error(`npm install fehlgeschlagen (Exit-Code ${installRes.code}).`);
       }
-      pushJobLog('npm install erfolgreich abgeschlossen.');
+      pushJobLog('npm install (--include=dev) erfolgreich abgeschlossen.');
     } else {
-      pushJobLog('Keine Paket-Aenderungen -> npm install uebersprungen.');
+      pushJobLog('Keine Paket-Aenderungen und alle Build-Pakete vorhanden -> npm install uebersprungen.');
     }
 
-    // 7. Produktions-Build (npm run build)
+    // 7. Bestehendes .next fuer Rollback sichern & Produktions-Build (npm run build) ausfuehren
+    const nextDir = path.join(projectRoot, '.next');
+    if (fs.existsSync(path.join(nextDir, 'BUILD_ID'))) {
+      setStage('Sichere aktives .next-Build fuer Rollback...', 75);
+      pushJobLog('Sichere aktuelles .next-Verzeichnis fuer den Fehlerfall...');
+      await fsp.rm(nextBackupDir, { recursive: true, force: true });
+      await fsp.cp(nextDir, nextBackupDir, { recursive: true, force: true });
+      nextBackupCreated = true;
+    }
+
     setStage('Erstelle Next.js Produktions-Build (npm run build)...', 80);
     pushJobLog('Starte npm run build...');
-    const buildRes = await runShellCommand('npm', ['run', 'build'], projectRoot, (line) =>
-      pushJobLog(line)
+    buildStarted = true;
+    const buildRes = await runShellCommand(
+      'npm',
+      ['run', 'build'],
+      projectRoot,
+      (line) => pushJobLog(line),
+      { env: { NODE_ENV: 'production' } }
     );
     if (buildRes.code !== 0) {
       throw new Error(`npm run build fehlgeschlagen (Exit-Code ${buildRes.code}).`);
+    }
+    if (!fs.existsSync(path.join(nextDir, 'BUILD_ID'))) {
+      throw new Error('npm run build abgeschlossen, aber .next/BUILD_ID fehlt.');
     }
     pushJobLog('Produktions-Build erfolgreich erstellt!');
 
@@ -1099,13 +1196,26 @@ async function executeSystemUpdatePipeline(ctx: {
     pushJobLog(`FEHLER: ${errMsg}`);
 
     let rolledBack = false;
-    if (extractionStarted && (overwrittenFiles.length > 0 || newlyCreatedFiles.length > 0)) {
+    if (
+      extractionStarted &&
+      (overwrittenFiles.length > 0 || newlyCreatedFiles.length > 0 || (buildStarted && nextBackupCreated))
+    ) {
       pushJobLog('Starte automatisches Rollback auf den vorherigen funktionierenden Stand...');
       try {
-        await restoreFromRollback(projectRoot, rollbackDir, overwrittenFiles, newlyCreatedFiles);
+        await restoreFromRollback(
+          projectRoot,
+          rollbackFilesDir,
+          overwrittenFiles,
+          newlyCreatedFiles,
+          buildStarted && nextBackupCreated ? nextBackupDir : null
+        );
         await fsp.rm(rollbackDir, { recursive: true, force: true });
         rolledBack = true;
-        pushJobLog('Rollback erfolgreich: Vorherige Dateien wurden vollstaendig wiederhergestellt.');
+        pushJobLog(
+          buildStarted && nextBackupCreated
+            ? 'Rollback erfolgreich: Vorherige Dateien inkl. .next-Build wurden vollstaendig wiederhergestellt.'
+            : 'Rollback erfolgreich: Vorherige Dateien wurden vollstaendig wiederhergestellt.'
+        );
       } catch (rbErr) {
         pushJobLog(
           `Rollback-Hinweis: ${rbErr instanceof Error ? rbErr.message : 'Teilweise fehlgeschlagen'}`
