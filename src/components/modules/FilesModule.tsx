@@ -4,12 +4,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Folder,
   FileText,
-  Film,
-  Music,
-  Archive,
-  FileCode,
-  FileSpreadsheet,
-  Presentation,
   Download,
   Share2,
   Trash2,
@@ -18,6 +12,7 @@ import {
   ExternalLink,
   PenTool,
   Table2,
+  Presentation,
   ChevronRight,
   ChevronLeft,
   Home,
@@ -27,9 +22,11 @@ import {
   Link2,
   LayoutGrid,
   List,
+  Images,
   AlertCircle,
   CheckCircle2,
   FolderArchive,
+  FolderInput,
   Globe,
   Lock,
   ShieldCheck,
@@ -39,6 +36,11 @@ import {
   Search,
   X,
   Copy,
+  Check,
+  CheckSquare,
+  ArrowUpDown,
+  CornerLeftUp,
+  GripVertical,
 } from 'lucide-react';
 import { CloudNode, PublicUser, ShareRecord } from '@/types';
 import { formatBytesClient } from '@/lib/format';
@@ -46,6 +48,27 @@ import { canWriteGlobalFolder } from '@/lib/roles';
 import { ShareModal } from '@/components/files/ShareModal';
 import { FilePreviewModal } from '@/components/files/FilePreviewModal';
 import { NewOfficeDocModal } from '@/components/files/NewOfficeDocModal';
+import { BulkActionBar } from '@/components/files/BulkActionBar';
+import { UploadQueueItem, UploadQueuePanel } from '@/components/files/UploadQueuePanel';
+import { MoveNodesModal } from '@/components/files/MoveNodesModal';
+import { ImageGalleryView } from '@/components/files/ImageGalleryView';
+import { ImageGalleryLightbox } from '@/components/files/ImageGalleryLightbox';
+import {
+  DECKCRAFT_EXT_REGEX,
+  FileQuickFilter,
+  FileSortDir,
+  FileSortField,
+  FileViewMode,
+  getFileDownloadUrl,
+  getFileInlineUrl,
+  GRIDCRAFT_EXT_REGEX,
+  HR_CLOUD_DRAG_MIME,
+  isDocumentNode,
+  isMediaNode,
+  isPreviewableImage,
+  NodeIcon,
+  WORDCRAFT_EXT_REGEX,
+} from '@/components/files/file-utils';
 import { ReceiptScannerModal } from '@/components/finance/ReceiptScannerModal';
 import { IconDocumentNew, IconFolderNew, IconUpload } from '@/components/icons/HRIcons';
 
@@ -62,17 +85,7 @@ interface BreadcrumbItem {
   name: string;
 }
 
-const WORDCRAFT_EXT_REGEX = /\.(docx|doc|odt|rtf|md|txt|html|htm|tex)$/i;
-const GRIDCRAFT_EXT_REGEX = /\.(xlsx|xlsm|xls|xlsb|ods|csv|tsv|slk|scjson)$/i;
-const DECKCRAFT_EXT_REGEX = /\.(pptx|deckcraft)$/i;
-const IMAGE_EXT_REGEX = /\.(png|jpe?g|webp|gif|bmp|svg|avif)$/i;
-
-function isPreviewableImage(node: CloudNode): boolean {
-  return (
-    node.type === 'file' &&
-    (node.mimeType.startsWith('image/') || IMAGE_EXT_REGEX.test(node.name))
-  );
-}
+const MAX_CONCURRENT_UPLOADS = 3;
 
 export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModuleProps) {
   const [activeTab, setActiveTab] = useState<FileTab>('my');
@@ -88,7 +101,43 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
     rootId: string;
     canWrite: boolean;
   } | null>(null);
-  const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
+
+  // Modulare Ansicht, Filter & Sortierung
+  const [viewMode, setViewMode] = useState<FileViewMode>('list');
+  const [quickFilter, setQuickFilter] = useState<FileQuickFilter>('all');
+  const [sortField, setSortField] = useState<FileSortField>('name');
+  const [sortDir, setSortDir] = useState<FileSortDir>('asc');
+
+  // Mehrfachauswahl (Multi-Select)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [mobileSelectMode, setMobileSelectMode] = useState(false);
+  const lastClickedIdRef = useRef<string | null>(null);
+
+  // Batch-Status & Verschieben-Modal
+  const [zipBusy, setZipBusy] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [moveBusy, setMoveBusy] = useState(false);
+  const [moveModalNodes, setMoveModalNodes] = useState<CloudNode[] | null>(null);
+
+  // Drag & Drop (Externer OS-Upload vs. Internes Cloud-Verschieben)
+  const [externalDragging, setExternalDragging] = useState(false);
+  const [draggingNodeIds, setDraggingNodeIds] = useState<string[]>([]);
+  const draggingNodeIdsRef = useRef<string[]>([]);
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+  const [dropTargetKind, setDropTargetKind] = useState<'move' | 'upload' | null>(null);
+
+  // Parallele Multi-Upload-Warteschlange
+  const [uploadQueue, setUploadQueue] = useState<UploadQueueItem[]>([]);
+  const activeUploadIdsRef = useRef<Set<string>>(new Set());
+  const uploadQueueRef = useRef<UploadQueueItem[]>([]);
+  const refreshAfterUploadTimerRef = useRef<number | null>(null);
+
+  // Bildergalerie Lightbox
+  const [lightboxState, setLightboxState] = useState<{
+    open: boolean;
+    index: number;
+    slideshow: boolean;
+  } | null>(null);
 
   // Mobile-Komfort: Lokale Schnellsuche + Bottom-Sheets
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
@@ -97,8 +146,6 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
   const [mobileActionNode, setMobileActionNode] = useState<CloudNode | null>(null);
 
   const [loading, setLoading] = useState(true);
-  const [uploading, setUploading] = useState(false);
-  const [dragging, setDragging] = useState(false);
   const [toast, setToast] = useState<{
     type: 'ok' | 'err';
     text: string;
@@ -116,16 +163,16 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
   const [scannerOpen, setScannerOpen] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
-  const showToast = (
-    type: 'ok' | 'err',
-    text: string,
-    actionHref?: string,
-    actionLabel?: string
-  ) => {
-    setToast({ type, text, actionHref, actionLabel });
-    setTimeout(() => setToast(null), 6000);
-  };
+  const showToast = useCallback(
+    (type: 'ok' | 'err', text: string, actionHref?: string, actionLabel?: string) => {
+      setToast({ type, text, actionHref, actionLabel });
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = window.setTimeout(() => setToast(null), 6000);
+    },
+    []
+  );
 
   const loadContent = useCallback(async () => {
     setLoading(true);
@@ -170,7 +217,7 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
     } finally {
       setLoading(false);
     }
-  }, [activeTab, parentId, searchQuery]);
+  }, [activeTab, parentId, searchQuery, showToast]);
 
   useEffect(() => {
     fetch('/api/admin/global-folder', { cache: 'no-store' })
@@ -193,15 +240,27 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
     void loadContent();
   }, [loadContent]);
 
-  const visibleNodes = useMemo(() => {
-    const q = localSearch.trim().toLowerCase();
-    if (!q) return nodes;
-    return nodes.filter(
-      (n) =>
-        n.name.toLowerCase().includes(q) ||
-        (n.ownerName || '').toLowerCase().includes(q)
-    );
-  }, [nodes, localSearch]);
+  // Auswahl beim Ordner-/Tab-Wechsel zuruecksetzen
+  useEffect(() => {
+    setSelectedIds(new Set());
+    setMobileSelectMode(false);
+    lastClickedIdRef.current = null;
+  }, [activeTab, parentId]);
+
+  // Auswahl bereinigen, falls Elemente geloescht/verschoben wurden
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      const validIds = new Set(nodes.map((n) => n._id));
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (validIds.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [nodes]);
 
   const isAdmin = user.role === 'admin';
   const userCanWriteGlobal = canWriteGlobalFolder(user.role, user.permissions);
@@ -225,45 +284,612 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
 
   const canUseOffice = user.role === 'admin' || user.permissions.canUseOffice;
 
-  const handleUploadFiles = async (fileList: FileList | File[]) => {
-    const arr = Array.from(fileList);
-    if (arr.length === 0) return;
-    if (!canWriteHere) {
-      showToast('err', 'Hier sind keine Schreibrechte zum Hochladen vorhanden.');
+  const canEditNode = useCallback(
+    (node: CloudNode) =>
+      node.ownerId === user._id || user.role === 'admin' || node.sharedRole === 'edit',
+    [user._id, user.role]
+  );
+
+  const canDownloadNode = useCallback(
+    (node: CloudNode) =>
+      node.ownerId === user._id || user.role === 'admin' || node.sharedRole !== 'view',
+    [user._id, user.role]
+  );
+
+  const canShareNode = useCallback(
+    (node: CloudNode) =>
+      (node.ownerId === user._id || user.role === 'admin') &&
+      !node.isAdminVault &&
+      activeTab !== 'admin-vault',
+    [user._id, user.role, activeTab]
+  );
+
+  const visibleNodes = useMemo(() => {
+    const q = localSearch.trim().toLowerCase();
+    let list = nodes;
+    if (q) {
+      list = list.filter(
+        (n) =>
+          n.name.toLowerCase().includes(q) ||
+          (n.ownerName || '').toLowerCase().includes(q)
+      );
+    }
+
+    if (quickFilter === 'folders') {
+      list = list.filter((n) => n.type === 'folder');
+    } else if (quickFilter === 'images') {
+      list = list.filter((n) => isPreviewableImage(n));
+    } else if (quickFilter === 'documents') {
+      list = list.filter((n) => isDocumentNode(n));
+    } else if (quickFilter === 'media') {
+      list = list.filter((n) => isMediaNode(n));
+    }
+
+    const mult = sortDir === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      if (a.type !== b.type) return a.type === 'folder' ? -1 : 1;
+      if (sortField === 'size') {
+        const diff = (a.size || 0) - (b.size || 0);
+        return diff !== 0 ? diff * mult : a.name.localeCompare(b.name, 'de');
+      }
+      if (sortField === 'updatedAt') {
+        const diff = new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime();
+        return diff !== 0 ? diff * mult : a.name.localeCompare(b.name, 'de');
+      }
+      if (sortField === 'type') {
+        const diff = (a.mimeType || '').localeCompare(b.mimeType || '', 'de');
+        return diff !== 0 ? diff * mult : a.name.localeCompare(b.name, 'de');
+      }
+      return a.name.localeCompare(b.name, 'de') * mult;
+    });
+  }, [nodes, localSearch, quickFilter, sortField, sortDir]);
+
+  const visibleImages = useMemo(
+    () => visibleNodes.filter((n) => isPreviewableImage(n)),
+    [visibleNodes]
+  );
+
+  const visibleFolders = useMemo(
+    () => visibleNodes.filter((n) => n.type === 'folder'),
+    [visibleNodes]
+  );
+
+  const imageCountAll = useMemo(
+    () => nodes.filter((n) => isPreviewableImage(n)).length,
+    [nodes]
+  );
+
+  const selectedNodes = useMemo(
+    () => visibleNodes.filter((n) => selectedIds.has(n._id)),
+    [visibleNodes, selectedIds]
+  );
+
+  const allVisibleSelected =
+    visibleNodes.length > 0 && selectedNodes.length === visibleNodes.length;
+
+  const isUploadingAny = useMemo(
+    () => uploadQueue.some((item) => item.status === 'uploading' || item.status === 'queued'),
+    [uploadQueue]
+  );
+
+  const rootTabLabel =
+    activeTab === 'my'
+      ? 'Meine Dateien'
+      : activeTab === 'admin-vault'
+      ? 'Admin-Tresor'
+      : activeTab === 'global'
+      ? globalInfo?.folderName || 'Globaler Ordner'
+      : 'Mit mir geteilt';
+
+  const currentFolderName =
+    breadcrumbs.length > 0 ? breadcrumbs[breadcrumbs.length - 1].name : rootTabLabel;
+
+  // ====================================================================
+  // MEHRFACHAUSWAHL (Klick, Shift-Bereich, Strg+A, Esc)
+  // ====================================================================
+  const toggleSelectNode = useCallback(
+    (nodeId: string, shiftKey = false) => {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        if (shiftKey && lastClickedIdRef.current) {
+          const orderedIds = visibleNodes.map((n) => n._id);
+          const a = orderedIds.indexOf(lastClickedIdRef.current);
+          const b = orderedIds.indexOf(nodeId);
+          if (a !== -1 && b !== -1) {
+            const [start, end] = a < b ? [a, b] : [b, a];
+            for (let i = start; i <= end; i++) {
+              next.add(orderedIds[i]);
+            }
+            return next;
+          }
+        }
+        if (next.has(nodeId)) next.delete(nodeId);
+        else next.add(nodeId);
+        return next;
+      });
+      lastClickedIdRef.current = nodeId;
+    },
+    [visibleNodes]
+  );
+
+  const toggleSelectAllVisible = useCallback(() => {
+    if (allVisibleSelected) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(visibleNodes.map((n) => n._id)));
+    }
+  }, [allVisibleSelected, visibleNodes]);
+
+  const selectAllImages = useCallback(() => {
+    setSelectedIds(new Set(visibleImages.map((n) => n._id)));
+  }, [visibleImages]);
+
+  const clearSelection = useCallback(() => {
+    setSelectedIds(new Set());
+    setMobileSelectMode(false);
+    lastClickedIdRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (lightboxState?.open || previewNode || moveModalNodes || shareNode || renamingNode || newDocOpen) {
+        return;
+      }
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && activeTab !== 'my-shares') {
+        if (visibleNodes.length > 0) {
+          e.preventDefault();
+          setSelectedIds(new Set(visibleNodes.map((n) => n._id)));
+        }
+      } else if (e.key === 'Escape' && selectedIds.size > 0) {
+        clearSelection();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeTab,
+    clearSelection,
+    lightboxState?.open,
+    moveModalNodes,
+    newDocOpen,
+    previewNode,
+    renamingNode,
+    selectedIds.size,
+    shareNode,
+    visibleNodes,
+  ]);
+
+  // ====================================================================
+  // PARALLELE MULTI-FILE UPLOAD WARTESCHLANGE (XHR mit Einzel-Fortschritt)
+  // ====================================================================
+  useEffect(() => {
+    uploadQueueRef.current = uploadQueue;
+  }, [uploadQueue]);
+
+  const scheduleRefreshAfterUpload = useCallback(() => {
+    if (refreshAfterUploadTimerRef.current) {
+      window.clearTimeout(refreshAfterUploadTimerRef.current);
+    }
+    refreshAfterUploadTimerRef.current = window.setTimeout(() => {
+      void Promise.all([loadContent(), onQuotaRefresh()]);
+    }, 350);
+  }, [loadContent, onQuotaRefresh]);
+
+  const pumpUploadQueue = useCallback(() => {
+    const queue = uploadQueueRef.current;
+    const runningCount = activeUploadIdsRef.current.size;
+    if (runningCount >= MAX_CONCURRENT_UPLOADS) return;
+
+    const slots = MAX_CONCURRENT_UPLOADS - runningCount;
+    const candidates = queue
+      .filter((item) => item.status === 'queued' && !activeUploadIdsRef.current.has(item.id))
+      .slice(0, slots);
+
+    for (const item of candidates) {
+      activeUploadIdsRef.current.add(item.id);
+      setUploadQueue((prev) =>
+        prev.map((q) => (q.id === item.id ? { ...q, status: 'uploading', progress: 2, error: undefined } : q))
+      );
+
+      const xhr = new XMLHttpRequest();
+      const formData = new FormData();
+      if (item.targetParentId) formData.append('parentId', item.targetParentId);
+      formData.append('files', item.file);
+
+      xhr.upload.onprogress = (ev) => {
+        if (!ev.lengthComputable) return;
+        const pct = Math.min(99, Math.max(1, Math.round((ev.loaded / ev.total) * 100)));
+        setUploadQueue((prev) =>
+          prev.map((q) => (q.id === item.id ? { ...q, progress: pct } : q))
+        );
+      };
+
+      const finishItem = (ok: boolean, errorMsg?: string) => {
+        activeUploadIdsRef.current.delete(item.id);
+        setUploadQueue((prev) =>
+          prev.map((q) =>
+            q.id === item.id
+              ? {
+                  ...q,
+                  status: ok ? 'done' : 'error',
+                  progress: ok ? 100 : q.progress,
+                  error: ok ? undefined : errorMsg || 'Upload fehlgeschlagen',
+                }
+              : q
+          )
+        );
+        if (ok) scheduleRefreshAfterUpload();
+        window.setTimeout(() => pumpUploadQueue(), 40);
+      };
+
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          finishItem(true);
+        } else {
+          let errText = `Fehler (HTTP ${xhr.status})`;
+          try {
+            const parsed = JSON.parse(xhr.responseText);
+            if (parsed?.error) errText = parsed.error;
+          } catch {
+            // Standardtext nutzen
+          }
+          finishItem(false, errText);
+        }
+      };
+
+      xhr.onerror = () => finishItem(false, 'Netzwerkfehler beim Hochladen');
+      xhr.onabort = () => finishItem(false, 'Upload abgebrochen');
+
+      xhr.open('POST', '/api/files/upload');
+      xhr.send(formData);
+    }
+  }, [scheduleRefreshAfterUpload]);
+
+  useEffect(() => {
+    if (uploadQueue.some((i) => i.status === 'queued')) {
+      pumpUploadQueue();
+    }
+  }, [uploadQueue, pumpUploadQueue]);
+
+  const enqueueUploadFiles = useCallback(
+    (fileList: FileList | File[], overrideParentId?: string | null, overrideLabel?: string) => {
+      const arr = Array.from(fileList);
+      if (arr.length === 0) return;
+      if (!canWriteHere && overrideParentId === undefined) {
+        showToast('err', 'Hier sind keine Schreibrechte zum Hochladen vorhanden.');
+        return;
+      }
+
+      const targetPid = overrideParentId !== undefined ? overrideParentId : effectiveParentId;
+      const targetLbl = overrideLabel || currentFolderName;
+
+      const newItems: UploadQueueItem[] = arr.map((file, idx) => ({
+        id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 8)}`,
+        file,
+        targetParentId: targetPid,
+        targetLabel: targetLbl,
+        status: 'queued',
+        progress: 0,
+      }));
+
+      setUploadQueue((prev) => {
+        const hasPending = prev.some(
+          (p) => p.status === 'queued' || p.status === 'uploading' || p.status === 'error'
+        );
+        return hasPending ? [...prev, ...newItems] : newItems;
+      });
+
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    },
+    [canWriteHere, currentFolderName, effectiveParentId, showToast]
+  );
+
+  const retryFailedUploads = useCallback(() => {
+    setUploadQueue((prev) =>
+      prev.map((q) => (q.status === 'error' ? { ...q, status: 'queued', progress: 0, error: undefined } : q))
+    );
+  }, []);
+
+  // ====================================================================
+  // BATCH AKTIONEN: ZIP-DOWNLOAD, VERSCHIEBEN, LOESCHEN
+  // ====================================================================
+  const handleBulkDownloadZip = async () => {
+    const downloadable = selectedNodes.filter(canDownloadNode);
+    if (downloadable.length === 0) {
+      showToast('err', 'Keine herunterladbaren Elemente ausgewählt.');
       return;
     }
 
-    setUploading(true);
+    setZipBusy(true);
     try {
-      const formData = new FormData();
-      if (effectiveParentId) formData.append('parentId', effectiveParentId);
-      for (const f of arr) {
-        formData.append('files', f);
-      }
-      const res = await fetch('/api/files/upload', {
+      const archiveName =
+        downloadable.length === 1
+          ? downloadable[0].name
+          : `${currentFolderName || 'HR-Cloud'}_${downloadable.length}-Dateien`;
+
+      const res = await fetch('/api/files/batch/zip', {
         method: 'POST',
-        body: formData,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ids: downloadable.map((n) => n._id),
+          archiveName,
+        }),
+      });
+
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        showToast('err', json.error || 'ZIP-Download fehlgeschlagen.');
+        return;
+      }
+
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = archiveName.toLowerCase().endsWith('.zip') ? archiveName : `${archiveName}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+
+      showToast(
+        'ok',
+        `ZIP-Archiv mit ${downloadable.length} ${downloadable.length === 1 ? 'Element' : 'Elementen'} wird heruntergeladen.`
+      );
+    } catch {
+      showToast('err', 'Netzwerkfehler beim Erstellen des ZIP-Archivs.');
+    } finally {
+      setZipBusy(false);
+    }
+  };
+
+  const handleMoveNodes = useCallback(
+    async (ids: string[], targetParentId: string | null, targetLabel: string) => {
+      if (ids.length === 0) return;
+      setMoveBusy(true);
+      try {
+        const res = await fetch('/api/files/batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'move',
+            ids,
+            targetParentId,
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok) {
+          showToast('err', json.error || 'Verschieben fehlgeschlagen.');
+          return;
+        }
+
+        const movedCount = Number(json.movedCount || 0);
+        if (movedCount > 0) {
+          const renamedHint =
+            Array.isArray(json.renamedItems) && json.renamedItems.length > 0
+              ? ` (${json.renamedItems.length} wegen Namensgleichheit automatisch umbenannt)`
+              : '';
+          showToast(
+            'ok',
+            `${movedCount} ${movedCount === 1 ? 'Element' : 'Elemente'} nach „${targetLabel}“ verschoben.${renamedHint}`
+          );
+          clearSelection();
+          await Promise.all([loadContent(), onQuotaRefresh()]);
+        } else if (json.errors?.length) {
+          showToast('err', json.errors[0]);
+        } else {
+          showToast('ok', 'Elemente befinden sich bereits in diesem Ordner.');
+        }
+      } catch {
+        showToast('err', 'Netzwerkfehler beim Verschieben.');
+      } finally {
+        setMoveBusy(false);
+      }
+    },
+    [clearSelection, loadContent, onQuotaRefresh, showToast]
+  );
+
+  const handleBulkDelete = async () => {
+    const deletable = selectedNodes.filter(canEditNode);
+    if (deletable.length === 0) {
+      showToast('err', 'Keine löschbaren Elemente ausgewählt.');
+      return;
+    }
+
+    const folderCount = deletable.filter((n) => n.type === 'folder').length;
+    const fileCount = deletable.length - folderCount;
+    const parts: string[] = [];
+    if (fileCount > 0) parts.push(`${fileCount} ${fileCount === 1 ? 'Datei' : 'Dateien'}`);
+    if (folderCount > 0) parts.push(`${folderCount} Ordner (inkl. Inhalt)`);
+
+    if (!window.confirm(`${parts.join(' und ')} unwiderruflich löschen?`)) {
+      return;
+    }
+
+    setDeleteBusy(true);
+    try {
+      const res = await fetch('/api/files/batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'delete',
+          ids: deletable.map((n) => n._id),
+        }),
       });
       const json = await res.json();
       if (!res.ok) {
-        showToast('err', json.error || 'Upload fehlgeschlagen');
+        showToast('err', json.error || 'Mehrfach-Löschen fehlgeschlagen.');
         return;
       }
       showToast(
         'ok',
-        arr.length === 1
-          ? `„${arr[0].name}“ erfolgreich hochgeladen.`
-          : `${arr.length} Dateien erfolgreich hochgeladen.`
+        `${json.deletedCount} ${json.deletedCount === 1 ? 'Element' : 'Elemente'} gelöscht.`
       );
+      clearSelection();
       await Promise.all([loadContent(), onQuotaRefresh()]);
     } catch {
-      showToast('err', 'Upload abgebrochen (Netzwerkfehler).');
+      showToast('err', 'Netzwerkfehler beim Löschen.');
     } finally {
-      setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
+      setDeleteBusy(false);
     }
   };
 
+  // ====================================================================
+  // DRAG & DROP: INTERNES VERSCHIEBEN + EXTERNER OS-UPLOAD
+  // ====================================================================
+  const isInternalCloudDrag = (e: React.DragEvent): boolean => {
+    if (draggingNodeIdsRef.current.length > 0) return true;
+    return Array.from(e.dataTransfer.types || []).includes(HR_CLOUD_DRAG_MIME);
+  };
+
+  const isExternalFileDrag = (e: React.DragEvent): boolean => {
+    if (isInternalCloudDrag(e)) return false;
+    return Array.from(e.dataTransfer.types || []).includes('Files');
+  };
+
+  const handleNodeDragStart = (e: React.DragEvent, node: CloudNode) => {
+    if (!canEditNode(node)) {
+      e.preventDefault();
+      return;
+    }
+    const ids = selectedIds.has(node._id)
+      ? selectedNodes.filter(canEditNode).map((n) => n._id)
+      : [node._id];
+
+    draggingNodeIdsRef.current = ids;
+    setDraggingNodeIds(ids);
+
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData(HR_CLOUD_DRAG_MIME, JSON.stringify({ ids }));
+    e.dataTransfer.setData('text/plain', node.name);
+
+    if (ids.length > 1) {
+      const badge = document.createElement('div');
+      badge.textContent = `${ids.length} Elemente verschieben`;
+      badge.style.position = 'fixed';
+      badge.style.top = '-999px';
+      badge.style.left = '-999px';
+      badge.style.padding = '8px 14px';
+      badge.style.borderRadius = '12px';
+      badge.style.background = '#1473e6';
+      badge.style.color = '#ffffff';
+      badge.style.fontWeight = '700';
+      badge.style.fontSize = '12px';
+      badge.style.boxShadow = '0 10px 25px rgba(0,0,0,0.35)';
+      document.body.appendChild(badge);
+      e.dataTransfer.setDragImage(badge, 14, 14);
+      window.setTimeout(() => badge.remove(), 0);
+    }
+  };
+
+  const handleNodeDragEnd = () => {
+    draggingNodeIdsRef.current = [];
+    setDraggingNodeIds([]);
+    setDropTargetId(null);
+    setDropTargetKind(null);
+    setExternalDragging(false);
+  };
+
+  const getDraggedIdsFromEvent = (e: React.DragEvent): string[] => {
+    if (draggingNodeIdsRef.current.length > 0) return draggingNodeIdsRef.current;
+    try {
+      const raw = e.dataTransfer.getData(HR_CLOUD_DRAG_MIME);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed?.ids)) return parsed.ids;
+      }
+    } catch {
+      // ignorieren
+    }
+    return [];
+  };
+
+  const handleFolderDragOver = (e: React.DragEvent, folder: CloudNode) => {
+    if (folder.type !== 'folder') return;
+    if (isInternalCloudDrag(e)) {
+      const dragged = draggingNodeIdsRef.current;
+      if (dragged.includes(folder._id)) return;
+      if (!canEditNode(folder)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = 'move';
+      setDropTargetId(folder._id);
+      setDropTargetKind('move');
+      return;
+    }
+
+    if (isExternalFileDrag(e) && canEditNode(folder)) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = 'copy';
+      setExternalDragging(false);
+      setDropTargetId(folder._id);
+      setDropTargetKind('upload');
+    }
+  };
+
+  const handleFolderDragLeave = (e: React.DragEvent, folderId: string) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    if (dropTargetId === folderId) {
+      setDropTargetId(null);
+      setDropTargetKind(null);
+    }
+  };
+
+  const handleFolderDrop = (e: React.DragEvent, folder: CloudNode) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDropTargetId(null);
+    setDropTargetKind(null);
+    setExternalDragging(false);
+
+    if (isInternalCloudDrag(e)) {
+      const ids = getDraggedIdsFromEvent(e).filter((id) => id !== folder._id);
+      draggingNodeIdsRef.current = [];
+      setDraggingNodeIds([]);
+      if (ids.length > 0 && canEditNode(folder)) {
+        void handleMoveNodes(ids, folder._id, folder.name);
+      }
+      return;
+    }
+
+    if (e.dataTransfer.files?.length && canEditNode(folder)) {
+      enqueueUploadFiles(e.dataTransfer.files, folder._id, folder.name);
+    }
+  };
+
+  const handleBreadcrumbDragOver = (e: React.DragEvent, targetKey: string) => {
+    if (!isInternalCloudDrag(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'move';
+    setDropTargetId(targetKey);
+    setDropTargetKind('move');
+  };
+
+  const handleBreadcrumbDrop = (
+    e: React.DragEvent,
+    targetParentId: string | null,
+    targetLabel: string
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDropTargetId(null);
+    setDropTargetKind(null);
+    const ids = getDraggedIdsFromEvent(e);
+    draggingNodeIdsRef.current = [];
+    setDraggingNodeIds([]);
+    if (ids.length > 0) {
+      void handleMoveNodes(ids, targetParentId, targetLabel);
+    }
+  };
+
+  // ====================================================================
+  // EINZELAKTIONEN (Ordner, Umbenennen, Loeschen, Oeffnen)
+  // ====================================================================
   const handleCreateFolder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newFolderName.trim()) return;
@@ -336,10 +962,27 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
     }
   };
 
-  const openNode = (node: CloudNode) => {
+  const openNode = (node: CloudNode, e?: React.MouseEvent) => {
+    if (e && (e.ctrlKey || e.metaKey || e.shiftKey)) {
+      e.preventDefault();
+      toggleSelectNode(node._id, e.shiftKey);
+      return;
+    }
+    if (mobileSelectMode) {
+      toggleSelectNode(node._id, false);
+      return;
+    }
     if (node.type === 'folder') {
       setParentId(node._id);
       setLocalSearch('');
+      setQuickFilter('all');
+    } else if (isPreviewableImage(node)) {
+      const imgIdx = visibleImages.findIndex((i) => i._id === node._id);
+      if (imgIdx >= 0) {
+        setLightboxState({ open: true, index: imgIdx, slideshow: false });
+      } else {
+        setPreviewNode(node);
+      }
     } else {
       setPreviewNode(node);
     }
@@ -354,59 +997,79 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
     setLocalSearch('');
   };
 
+  const upParentTarget = useMemo(() => {
+    if (breadcrumbs.length === 0) return null;
+    if (breadcrumbs.length === 1) {
+      const rootTargetId =
+        activeTab === 'admin-vault'
+          ? 'hr_admin_vault_root'
+          : activeTab === 'global'
+          ? globalInfo?.rootId || 'hr_global_folder_root'
+          : null;
+      return { id: rootTargetId, label: rootTabLabel };
+    }
+    const prev = breadcrumbs[breadcrumbs.length - 2];
+    return { id: prev._id, label: prev.name };
+  }, [activeTab, breadcrumbs, globalInfo?.rootId, rootTabLabel]);
+
   const switchTab = (next: FileTab) => {
     setActiveTab(next);
     setParentId(null);
     setBreadcrumbs([]);
     setLocalSearch('');
+    setQuickFilter('all');
     setMobileSearchOpen(false);
+    clearSelection();
   };
 
-  const rootTabLabel =
-    activeTab === 'my'
-      ? 'Meine Dateien'
+  const moveScope: 'my' | 'global' | 'admin-vault' | 'shared' =
+    activeTab === 'global'
+      ? 'global'
       : activeTab === 'admin-vault'
-      ? 'Admin-Tresor'
-      : activeTab === 'global'
-      ? globalInfo?.folderName || 'Globaler Ordner'
-      : 'Mit mir geteilt';
-
-  const currentFolderName =
-    breadcrumbs.length > 0 ? breadcrumbs[breadcrumbs.length - 1].name : rootTabLabel;
+      ? 'admin-vault'
+      : activeTab === 'shared'
+      ? 'shared'
+      : 'my';
 
   return (
     <div
       className="w-full space-y-2.5 md:space-y-3.5 relative"
       onDragOver={(e) => {
-        e.preventDefault();
-        if (canWriteHere) setDragging(true);
+        if (isExternalFileDrag(e)) {
+          e.preventDefault();
+          if (canWriteHere) setExternalDragging(true);
+        }
       }}
       onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setDragging(false);
+        if (e.currentTarget === e.target) setExternalDragging(false);
       }}
       onDrop={(e) => {
-        e.preventDefault();
-        setDragging(false);
-        if (canWriteHere && e.dataTransfer.files?.length) {
-          void handleUploadFiles(e.dataTransfer.files);
+        if (isExternalFileDrag(e)) {
+          e.preventDefault();
+          setExternalDragging(false);
+          if (canWriteHere && e.dataTransfer.files?.length) {
+            enqueueUploadFiles(e.dataTransfer.files);
+          }
         }
       }}
     >
-      {/* Zentrales verstecktes Upload-Feld (Desktop + Mobile) */}
       <input
         ref={fileInputRef}
         type="file"
         multiple
         className="hidden"
-        onChange={(e) => e.target.files && void handleUploadFiles(e.target.files)}
+        onChange={(e) => e.target.files && enqueueUploadFiles(e.target.files)}
       />
 
-      {dragging && (
+      {externalDragging && (
         <div className="fixed inset-0 z-40 bg-[#1473e6]/20 backdrop-blur-[2px] border-4 border-dashed border-[#1473e6] flex items-center justify-center pointer-events-none">
-          <div className="rounded-xl bg-[#EDEDED] dark:bg-[#323232] border border-[#A8A8A8] px-8 py-6 shadow-2xl text-center">
+          <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#2B303A] border border-[#1473e6] px-8 py-6 shadow-2xl text-center">
             <IconUpload className="h-10 w-10 text-[#1473e6] mx-auto mb-2" />
-            <p className="text-base font-bold text-[#1E1E1E] dark:text-[#F0F0F0]">
-              Dateien hier ablegen zum Hochladen
+            <p className="text-base font-extrabold text-[#1E1E1E] dark:text-[#F0F0F0]">
+              Dateien hier ablegen zum Mehrfach-Upload
+            </p>
+            <p className="text-xs text-[#606060] dark:text-[#A3A8B2] mt-1">
+              Ziel: „{currentFolderName}“ • Dateien werden parallel mit Fortschritt hochgeladen
             </p>
           </div>
         </div>
@@ -442,11 +1105,8 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
         </div>
       )}
 
-      {/* ====================================================================
-          MOBILE KOMPAKTE NAVIGATION & AKTIONSLEISTE (< md)
-         ==================================================================== */}
+      {/* MOBILE KOMPAKTE NAVIGATION & AKTIONSLEISTE (< md) */}
       <div className="md:hidden space-y-2">
-        {/* Zeile 1: Horizontal wischbare Bereichs-Tabs */}
         <div
           data-no-page-swipe="true"
           className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
@@ -493,23 +1153,21 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
           />
         </div>
 
-        {/* Zeile 2: Große, griffige Hauptaktionen */}
         <div className="flex items-center gap-1.5">
           {canWriteHere ? (
             <>
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                disabled={uploading}
-                className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1473e6] hover:bg-[#0d66d0] active:scale-[0.98] disabled:opacity-60 text-white px-3 text-sm font-extrabold shadow-sm transition"
+                className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1473e6] hover:bg-[#0d66d0] active:scale-[0.98] text-white px-3 text-sm font-extrabold shadow-sm transition"
               >
                 <IconUpload className="h-4 w-4 shrink-0" />
-                <span>{uploading ? 'Lädt...' : 'Hochladen'}</span>
+                <span>{isUploadingAny ? 'Lädt...' : 'Hochladen'}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setMobileCreateOpen(true)}
-                className="min-h-[44px] inline-flex items-center justify-center gap-1 rounded-xl border border-[#B0B0B0] dark:border-[#4E5460] bg-[#EDEDED] dark:bg-[#2F333B] px-3.5 text-sm font-extrabold shrink-0"
+                className="min-h-[44px] inline-flex items-center justify-center gap-1 rounded-xl border border-[#B0B0B0] dark:border-[#4E5460] bg-[#EDEDED] dark:bg-[#2F333B] px-3 text-sm font-extrabold shrink-0"
               >
                 <Plus className="h-4 w-4 text-[#1473e6] dark:text-[#60A5FA]" />
                 <span>Neu</span>
@@ -525,6 +1183,25 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
             <>
               <button
                 type="button"
+                onClick={() => {
+                  setMobileSelectMode((v) => {
+                    if (v) setSelectedIds(new Set());
+                    return !v;
+                  });
+                }}
+                className={`min-h-[44px] w-[42px] rounded-xl border flex items-center justify-center shrink-0 transition ${
+                  mobileSelectMode || selectedIds.size > 0
+                    ? 'bg-[#1473e6] text-white border-[#1473e6]'
+                    : 'border-[#B0B0B0] dark:border-[#4E5460] bg-[#EDEDED] dark:bg-[#2F333B]'
+                }`}
+                aria-label="Mehrfachauswahl umschalten"
+                title="Mehrfachauswahl"
+              >
+                <CheckSquare className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setMobileSearchOpen((v) => !v)}
                 className={`min-h-[44px] w-[42px] rounded-xl border flex items-center justify-center shrink-0 transition ${
                   mobileSearchOpen || localSearch
@@ -538,12 +1215,17 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
 
               <button
                 type="button"
-                onClick={() => setViewMode((v) => (v === 'list' ? 'grid' : 'list'))}
+                onClick={() =>
+                  setViewMode((v) => (v === 'list' ? 'grid' : v === 'grid' ? 'gallery' : 'list'))
+                }
                 className="min-h-[44px] w-[42px] rounded-xl border border-[#B0B0B0] dark:border-[#4E5460] bg-[#EDEDED] dark:bg-[#2F333B] flex items-center justify-center shrink-0"
-                aria-label={viewMode === 'list' ? 'Kachelansicht' : 'Listenansicht'}
+                aria-label="Ansicht wechseln (Liste / Kacheln / Galerie)"
+                title="Ansicht wechseln (Liste / Kacheln / Galerie)"
               >
                 {viewMode === 'list' ? (
                   <LayoutGrid className="h-4 w-4 text-[#1473e6] dark:text-[#60A5FA]" />
+                ) : viewMode === 'grid' ? (
+                  <Images className="h-4 w-4 text-[#1473e6] dark:text-[#60A5FA]" />
                 ) : (
                   <List className="h-4 w-4 text-[#1473e6] dark:text-[#60A5FA]" />
                 )}
@@ -561,7 +1243,6 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
           </button>
         </div>
 
-        {/* Optionale mobile Schnellsuche */}
         {mobileSearchOpen && activeTab !== 'my-shares' && (
           <div className="relative">
             <Search className="h-4 w-4 text-[#777] absolute left-3 top-1/2 -translate-y-1/2" />
@@ -585,7 +1266,6 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
           </div>
         )}
 
-        {/* Mobile Ordner-Zurück-Leiste (nur wenn in einem Unterordner) */}
         {(activeTab === 'my' ||
           activeTab === 'shared' ||
           activeTab === 'global' ||
@@ -619,17 +1299,10 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
           )}
       </div>
 
-      {/* ====================================================================
-          DESKTOP STUDIO TOOLBAR (>= md)
-         ==================================================================== */}
+      {/* DESKTOP STUDIO TOOLBAR (>= md) */}
       <div className="hidden md:flex flex-wrap items-center justify-between gap-2.5 bg-[#E6E6E6] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] rounded-xl p-2.5 shadow-sm">
         <div className="flex flex-wrap items-center gap-1">
-          <TabBtn
-            active={activeTab === 'my'}
-            onClick={() => switchTab('my')}
-            icon={Home}
-            label="Dateien"
-          />
+          <TabBtn active={activeTab === 'my'} onClick={() => switchTab('my')} icon={Home} label="Dateien" />
           {globalInfo?.enabled && (
             <TabBtn
               active={activeTab === 'global'}
@@ -646,24 +1319,9 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
               label="Admin-Tresor"
             />
           )}
-          <TabBtn
-            active={activeTab === 'shared'}
-            onClick={() => switchTab('shared')}
-            icon={Users}
-            label="Geteilt"
-          />
-          <TabBtn
-            active={activeTab === 'my-shares'}
-            onClick={() => switchTab('my-shares')}
-            icon={Link2}
-            label="Freigaben"
-          />
-          <TabBtn
-            active={activeTab === 'recent'}
-            onClick={() => switchTab('recent')}
-            icon={Clock}
-            label="Zuletzt"
-          />
+          <TabBtn active={activeTab === 'shared'} onClick={() => switchTab('shared')} icon={Users} label="Geteilt" />
+          <TabBtn active={activeTab === 'my-shares'} onClick={() => switchTab('my-shares')} icon={Link2} label="Freigaben" />
+          <TabBtn active={activeTab === 'recent'} onClick={() => switchTab('recent')} icon={Clock} label="Zuletzt" />
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -686,11 +1344,11 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
               </button>
               <button
                 onClick={() => fileInputRef.current?.click()}
-                disabled={uploading}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#1473e6] hover:bg-[#0d66d0] disabled:opacity-60 text-white px-3 py-1.5 text-xs font-semibold shadow-sm transition"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#1473e6] hover:bg-[#0d66d0] text-white px-3 py-1.5 text-xs font-semibold shadow-sm transition"
+                title="Eine oder mehrere Dateien gleichzeitig hochladen"
               >
                 <IconUpload className="h-4 w-4" />
-                <span>{uploading ? 'Lädt hoch...' : 'Hochladen'}</span>
+                <span>{isUploadingAny ? 'Lädt hoch...' : 'Hochladen'}</span>
               </button>
             </>
           )}
@@ -702,42 +1360,67 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
               activeTab === 'admin-vault') && (
               <a
                 href={`/api/files/${encodeURIComponent(effectiveParentId)}/download`}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#B0B0B0] dark:border-[#505050] bg-[#F2F2F2] dark:bg-[#3B3B3B] hover:bg-white px-2.5 py-1.5 text-xs font-medium transition"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#B0B0B0] dark:border-[#505050] bg-[#F2F2F2] dark:bg-[#3B3B3B] hover:bg-white dark:hover:bg-[#454545] px-2.5 py-1.5 text-xs font-medium transition"
                 title="Aktuellen Ordner als ZIP laden"
               >
                 <FolderArchive className="h-4 w-4 text-amber-600" />
-                <span>ZIP</span>
+                <span>Ordner-ZIP</span>
               </a>
             )}
 
-          <div className="flex items-center rounded-lg border border-[#B0B0B0] dark:border-[#505050] bg-[#F2F2F2] dark:bg-[#3B3B3B] overflow-hidden">
-            <button
-              onClick={() => setViewMode('list')}
-              className={`p-1.5 ${
-                viewMode === 'list'
-                  ? 'bg-[#D0D0D0] dark:bg-[#505050] text-[#1473e6]'
-                  : 'text-[#555555] dark:text-[#BBBBBB]'
-              }`}
-              title="Listenansicht"
-            >
-              <List className="h-4 w-4" />
-            </button>
-            <button
-              onClick={() => setViewMode('grid')}
-              className={`p-1.5 ${
-                viewMode === 'grid'
-                  ? 'bg-[#D0D0D0] dark:bg-[#505050] text-[#1473e6]'
-                  : 'text-[#555555] dark:text-[#BBBBBB]'
-              }`}
-              title="Kachelansicht mit Bildvorschau"
-            >
-              <LayoutGrid className="h-4 w-4" />
-            </button>
-          </div>
+          {activeTab !== 'my-shares' && (
+            <div className="flex items-center rounded-lg border border-[#B0B0B0] dark:border-[#505050] bg-[#F2F2F2] dark:bg-[#3B3B3B] overflow-hidden">
+              <button
+                onClick={() => setViewMode('list')}
+                className={`px-2 py-1.5 inline-flex items-center gap-1 text-xs font-semibold transition ${
+                  viewMode === 'list'
+                    ? 'bg-[#D0D0D0] dark:bg-[#505050] text-[#1473e6] dark:text-[#7BB4FA]'
+                    : 'text-[#555555] dark:text-[#BBBBBB]'
+                }`}
+                title="Listenansicht"
+              >
+                <List className="h-4 w-4" />
+              </button>
+              <button
+                onClick={() => setViewMode('grid')}
+                className={`px-2 py-1.5 inline-flex items-center gap-1 text-xs font-semibold transition ${
+                  viewMode === 'grid'
+                    ? 'bg-[#D0D0D0] dark:bg-[#505050] text-[#1473e6] dark:text-[#7BB4FA]'
+                    : 'text-[#555555] dark:text-[#BBBBBB]'
+                }`}
+                title="Kachelansicht mit Bildvorschau"
+              >
+                <LayoutGrid className="h-4 w-4" />
+              </button>
+              <button
+                onClick={() => setViewMode('gallery')}
+                className={`px-2.5 py-1.5 inline-flex items-center gap-1 text-xs font-semibold transition ${
+                  viewMode === 'gallery'
+                    ? 'bg-[#1473e6] text-white'
+                    : 'text-[#555555] dark:text-[#BBBBBB] hover:text-[#1473e6]'
+                }`}
+                title="Bildergalerie-Ansicht mit Diashow"
+              >
+                <Images className="h-4 w-4" />
+                <span>Galerie</span>
+                {imageCountAll > 0 && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] leading-none font-extrabold ${
+                      viewMode === 'gallery'
+                        ? 'bg-white/25 text-white'
+                        : 'bg-[#1473e6]/15 text-[#1473e6] dark:text-[#7BB4FA]'
+                    }`}
+                  >
+                    {imageCountAll}
+                  </span>
+                )}
+              </button>
+            </div>
+          )}
 
           <button
             onClick={() => void loadContent()}
-            className="p-1.5 rounded-lg border border-[#B0B0B0] dark:border-[#505050] bg-[#F2F2F2] dark:bg-[#3B3B3B] hover:bg-white text-[#444444] dark:text-[#CCCCCC]"
+            className="p-1.5 rounded-lg border border-[#B0B0B0] dark:border-[#505050] bg-[#F2F2F2] dark:bg-[#3B3B3B] hover:bg-white dark:hover:bg-[#454545] text-[#444444] dark:text-[#CCCCCC]"
             title="Aktualisieren"
           >
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
@@ -745,42 +1428,182 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
         </div>
       </div>
 
-      {/* Desktop Breadcrumbs (>= md) */}
-      {(activeTab === 'my' ||
-        activeTab === 'shared' ||
-        activeTab === 'global' ||
-        activeTab === 'admin-vault') && (
-        <div className="hidden md:flex items-center gap-1 text-xs px-1 flex-wrap">
-          <button
-            onClick={() => setParentId(null)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md hover:bg-[#C8C8C8] dark:hover:bg-[#3A3A3A] font-semibold text-[#2A2A2A] dark:text-[#E5E5E5]"
-          >
-            {activeTab === 'my' ? (
-              <Home className="h-3.5 w-3.5 text-[#1473e6]" />
-            ) : activeTab === 'admin-vault' ? (
-              <Lock className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-            ) : activeTab === 'global' ? (
-              <Globe className="h-3.5 w-3.5 text-emerald-500" />
-            ) : (
-              <Users className="h-3.5 w-3.5 text-[#1473e6]" />
-            )}
-            <span>{rootTabLabel}</span>
-          </button>
-          {breadcrumbs.map((crumb) => (
-            <React.Fragment key={crumb._id}>
-              <ChevronRight className="h-3.5 w-3.5 text-[#666666]" />
+      {/* BREADCRUMBS (MIT DRAG & DROP ABLAGE) + MODULARE FILTERLEISTE */}
+      {activeTab !== 'my-shares' && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+          {(activeTab === 'my' ||
+            activeTab === 'shared' ||
+            activeTab === 'global' ||
+            activeTab === 'admin-vault') ? (
+            <div className="hidden md:flex items-center gap-1 text-xs flex-wrap">
               <button
-                onClick={() => setParentId(crumb._id)}
-                className="px-2 py-1 rounded-md hover:bg-[#C8C8C8] dark:hover:bg-[#3A3A3A] font-medium text-[#2A2A2A] dark:text-[#E5E5E5]"
+                onClick={() => setParentId(null)}
+                onDragOver={(e) => handleBreadcrumbDragOver(e, '__ROOT_CRUMB__')}
+                onDragLeave={() => {
+                  if (dropTargetId === '__ROOT_CRUMB__') {
+                    setDropTargetId(null);
+                    setDropTargetKind(null);
+                  }
+                }}
+                onDrop={(e) => {
+                  const rootTargetId =
+                    activeTab === 'admin-vault'
+                      ? 'hr_admin_vault_root'
+                      : activeTab === 'global'
+                      ? globalInfo?.rootId || 'hr_global_folder_root'
+                      : null;
+                  handleBreadcrumbDrop(e, rootTargetId, rootTabLabel);
+                }}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-semibold transition ${
+                  dropTargetId === '__ROOT_CRUMB__'
+                    ? 'bg-[#1473e6] text-white ring-2 ring-[#1473e6]/60 scale-105'
+                    : 'hover:bg-[#C8C8C8] dark:hover:bg-[#3A3A3A] text-[#2A2A2A] dark:text-[#E5E5E5]'
+                }`}
+                title="Klicken zum Öffnen oder Dateien hierher ziehen"
               >
-                {crumb.name}
+                {activeTab === 'my' ? (
+                  <Home className="h-3.5 w-3.5 text-current" />
+                ) : activeTab === 'admin-vault' ? (
+                  <Lock className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                ) : activeTab === 'global' ? (
+                  <Globe className="h-3.5 w-3.5 text-emerald-500" />
+                ) : (
+                  <Users className="h-3.5 w-3.5 text-current" />
+                )}
+                <span>{rootTabLabel}</span>
               </button>
-            </React.Fragment>
-          ))}
+              {breadcrumbs.map((crumb) => {
+                const crumbKey = `__CRUMB_${crumb._id}`;
+                const isDrop = dropTargetId === crumbKey;
+                return (
+                  <React.Fragment key={crumb._id}>
+                    <ChevronRight className="h-3.5 w-3.5 text-[#666666]" />
+                    <button
+                      onClick={() => setParentId(crumb._id)}
+                      onDragOver={(e) => handleBreadcrumbDragOver(e, crumbKey)}
+                      onDragLeave={() => {
+                        if (dropTargetId === crumbKey) {
+                          setDropTargetId(null);
+                          setDropTargetKind(null);
+                        }
+                      }}
+                      onDrop={(e) => handleBreadcrumbDrop(e, crumb._id, crumb.name)}
+                      className={`px-2 py-1 rounded-lg font-medium transition ${
+                        isDrop
+                          ? 'bg-[#1473e6] text-white ring-2 ring-[#1473e6]/60 scale-105'
+                          : 'hover:bg-[#C8C8C8] dark:hover:bg-[#3A3A3A] text-[#2A2A2A] dark:text-[#E5E5E5]'
+                      }`}
+                      title="Klicken zum Öffnen oder Dateien hierher ziehen"
+                    >
+                      {crumb.name}
+                    </button>
+                  </React.Fragment>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="hidden md:block" />
+          )}
+
+          <div className="flex items-center gap-1.5 flex-wrap w-full md:w-auto justify-between md:justify-end">
+            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+              {(
+                [
+                  ['all', 'Alle'],
+                  ['folders', 'Ordner'],
+                  ['images', `Bilder${imageCountAll > 0 ? ` (${imageCountAll})` : ''}`],
+                  ['documents', 'Dokumente'],
+                  ['media', 'Medien'],
+                ] as Array<[FileQuickFilter, string]>
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => {
+                    setQuickFilter(key);
+                    if (key === 'images' && imageCountAll > 0 && viewMode === 'list') {
+                      setViewMode('gallery');
+                    }
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition shrink-0 ${
+                    quickFilter === key
+                      ? 'bg-[#1473e6] text-white shadow-sm'
+                      : 'bg-[#E2E2E2] dark:bg-[#2F323A] text-[#444] dark:text-[#C5C9D2] hover:bg-[#D5D5D5] dark:hover:bg-[#3B3F49]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <select
+                value={sortField}
+                onChange={(e) => setSortField(e.target.value as FileSortField)}
+                className="rounded-lg border border-[#BDBDBD] dark:border-[#4A4E59] bg-[#F2F2F2] dark:bg-[#2F323A] px-2 py-1 text-[11px] font-semibold outline-none focus:border-[#1473e6]"
+                aria-label="Sortieren nach"
+              >
+                <option value="name">Name</option>
+                <option value="updatedAt">Geändert</option>
+                <option value="size">Größe</option>
+                <option value="type">Dateityp</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+                className="p-1.5 rounded-lg border border-[#BDBDBD] dark:border-[#4A4E59] bg-[#F2F2F2] dark:bg-[#2F323A] hover:border-[#1473e6]"
+                title={sortDir === 'asc' ? 'Aufsteigend' : 'Absteigend'}
+              >
+                <ArrowUpDown className="h-3.5 w-3.5 text-[#1473e6]" />
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
-      {/* Hinweis-Zeile im Admin-Tresor (nur Admin) */}
+      {/* Drop-Zone "Eine Ebene höher" waehrend internem Drag & Drop */}
+      {draggingNodeIds.length > 0 && upParentTarget && (
+        <div
+          onDragOver={(e) => handleBreadcrumbDragOver(e, '__UP_ONE_LEVEL__')}
+          onDragLeave={() => {
+            if (dropTargetId === '__UP_ONE_LEVEL__') {
+              setDropTargetId(null);
+              setDropTargetKind(null);
+            }
+          }}
+          onDrop={(e) => handleBreadcrumbDrop(e, upParentTarget.id, upParentTarget.label)}
+          className={`flex items-center justify-center gap-2 rounded-xl border-2 border-dashed px-4 py-2.5 text-xs font-extrabold transition ${
+            dropTargetId === '__UP_ONE_LEVEL__'
+              ? 'bg-[#1473e6]/20 border-[#1473e6] text-[#1473e6] dark:text-[#7BB4FA] scale-[1.01]'
+              : 'bg-[#E8EEF5] dark:bg-[#252C38] border-[#8FB6E8] dark:border-[#43608A] text-[#2A4A72] dark:text-[#9FC3F2]'
+          }`}
+        >
+          <CornerLeftUp className="h-4 w-4" />
+          <span>
+            Hier ablegen zum Verschieben nach „{upParentTarget.label}“ ({draggingNodeIds.length}{' '}
+            {draggingNodeIds.length === 1 ? 'Element' : 'Elemente'})
+          </span>
+        </div>
+      )}
+
+      {/* Mehrfachauswahl-Aktionsleiste */}
+      {activeTab !== 'my-shares' && (
+        <BulkActionBar
+          selectedNodes={selectedNodes}
+          totalVisibleCount={visibleNodes.length}
+          canDownloadAny={selectedNodes.some(canDownloadNode)}
+          canEditAny={selectedNodes.some(canEditNode)}
+          zipBusy={zipBusy}
+          deleteBusy={deleteBusy}
+          moveBusy={moveBusy}
+          onSelectAll={toggleSelectAllVisible}
+          onClearSelection={clearSelection}
+          onDownloadZip={() => void handleBulkDownloadZip()}
+          onOpenMoveModal={() => setMoveModalNodes(selectedNodes.filter(canEditNode))}
+          onDeleteSelected={() => void handleBulkDelete()}
+        />
+      )}
+
       {activeTab === 'admin-vault' && isAdmin && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-2 text-xs border bg-amber-500/10 border-amber-500/40 text-amber-900 dark:text-amber-200">
           <span className="flex items-center gap-2 font-semibold">
@@ -792,7 +1615,6 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
         </div>
       )}
 
-      {/* Hinweis-Zeile im Globalen Ordner */}
       {activeTab === 'global' && globalInfo && (
         <div
           className={`flex items-center justify-between gap-2 rounded-xl px-3.5 py-2 text-xs border ${
@@ -817,7 +1639,6 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
         </div>
       )}
 
-      {/* Neuer Ordner Inline */}
       {creatingFolder && (
         <form
           onSubmit={handleCreateFolder}
@@ -855,9 +1676,6 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
         </form>
       )}
 
-      {/* ====================================================================
-          MEINE FREIGABEN
-         ==================================================================== */}
       {activeTab === 'my-shares' ? (
         <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] shadow-sm overflow-hidden">
           {loading ? (
@@ -915,39 +1733,81 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
           )}
         </div>
       ) : (
-        /* ==================================================================
-           DATEI-LISTE (Mobile Touch-Karten + Desktop Tabelle) ODER KACHELN
-           ================================================================== */
         <div className="rounded-2xl md:rounded-xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] shadow-sm overflow-hidden">
           {loading ? (
             <div className="p-12 text-center text-xs text-[#555555] dark:text-[#A3A3A3]">
               Lade Verzeichnis...
             </div>
+          ) : viewMode === 'gallery' ? (
+            <ImageGalleryView
+              images={visibleImages}
+              folders={visibleFolders}
+              selectedIds={selectedIds}
+              dropTargetId={dropTargetId}
+              canWriteHere={canWriteHere}
+              canEditNode={canEditNode}
+              canDownloadNode={canDownloadNode}
+              canShareNode={canShareNode}
+              onOpenFolder={(folder) => openNode(folder)}
+              onOpenLightbox={(idx, slideshow) =>
+                setLightboxState({ open: true, index: idx, slideshow: Boolean(slideshow) })
+              }
+              onToggleSelect={toggleSelectNode}
+              onSelectAllImages={selectAllImages}
+              onShareNode={(n) => setShareNode(n)}
+              onDeleteNode={(n) => void handleDeleteNode(n)}
+              onTriggerUpload={() => fileInputRef.current?.click()}
+              onNodeDragStart={handleNodeDragStart}
+              onNodeDragEnd={handleNodeDragEnd}
+              onFolderDragOver={handleFolderDragOver}
+              onFolderDragLeave={handleFolderDragLeave}
+              onFolderDrop={handleFolderDrop}
+            />
           ) : visibleNodes.length === 0 ? (
             <div className="p-10 sm:p-14 text-center">
               <Folder className="h-11 w-11 text-[#A0A0A0] mx-auto mb-2.5" />
               <p className="text-sm font-bold text-[#333333] dark:text-[#E0E0E0]">
-                {searchQuery || localSearch
-                  ? 'Keine Treffer für deine Suche.'
+                {searchQuery || localSearch || quickFilter !== 'all'
+                  ? 'Keine Treffer für deine Suche oder Filterung.'
                   : 'Dieser Ordner ist noch leer.'}
               </p>
-              {canWriteHere && !searchQuery && !localSearch && (
+              {canWriteHere && !searchQuery && !localSearch && quickFilter === 'all' && (
                 <p className="text-xs text-[#5A5A5A] dark:text-[#A3A3A3] mt-1">
-                  Tippe oben auf „Hochladen“ oder „+ Neu“, um Dateien oder Ordner hinzuzufügen.
+                  Ziehe beliebig viele Dateien hierher oder klicke oben auf „Hochladen“.
                 </p>
               )}
             </div>
           ) : viewMode === 'list' ? (
             <>
-              {/* MOBILE TOUCH-LISTE (< md) — voller Dateiname + 1 großer ⋮ Button */}
+              {/* MOBILE TOUCH-LISTE (< md) */}
               <div className="md:hidden divide-y divide-[#D6D6D6] dark:divide-[#40444D]">
                 {visibleNodes.map((node) => {
                   const isImg = isPreviewableImage(node);
+                  const isSelected = selectedIds.has(node._id);
                   return (
                     <div
                       key={node._id}
-                      className="flex items-center gap-3 px-3 py-2.5 active:bg-[#E0E0E0] dark:active:bg-[#3B3F48] transition min-h-[68px]"
+                      className={`flex items-center gap-2.5 px-3 py-2.5 transition min-h-[68px] ${
+                        isSelected
+                          ? 'bg-[#1473e6]/15'
+                          : 'active:bg-[#E0E0E0] dark:active:bg-[#3B3F48]'
+                      }`}
                     >
+                      {(mobileSelectMode || selectedIds.size > 0) && (
+                        <button
+                          type="button"
+                          onClick={() => toggleSelectNode(node._id, false)}
+                          className={`h-6 w-6 rounded-lg border-2 flex items-center justify-center shrink-0 transition ${
+                            isSelected
+                              ? 'bg-[#1473e6] border-[#1473e6] text-white'
+                              : 'border-[#999] dark:border-[#666] bg-white dark:bg-[#23262C]'
+                          }`}
+                          aria-label={`${node.name} auswählen`}
+                        >
+                          {isSelected && <Check className="h-3.5 w-3.5 stroke-[3]" />}
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => openNode(node)}
@@ -957,7 +1817,7 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
                           <div className="h-12 w-12 rounded-xl overflow-hidden border border-[#B0B0B0] dark:border-[#555555] bg-[repeating-conic-gradient(#d4d4d4_0%_25%,#e8e8e8_0%_50%)] [background-size:8px_8px] shrink-0 shadow-sm">
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img
-                              src={`/api/files/${encodeURIComponent(node._id)}/download?inline=1&v=${node.version || 1}`}
+                              src={getFileInlineUrl(node)}
                               alt={node.name}
                               loading="lazy"
                               className="h-full w-full object-cover"
@@ -1013,7 +1873,28 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="bg-[#E0E0E0] dark:bg-[#2A2A2A] border-b border-[#C0C0C0] dark:border-[#444444] text-[11px] font-semibold uppercase tracking-wider text-[#555555] dark:text-[#A0A0A0]">
-                      <th className="py-2.5 px-4">Name &amp; Vorschau</th>
+                      <th className="py-2.5 pl-3.5 pr-1 w-10">
+                        <button
+                          type="button"
+                          onClick={toggleSelectAllVisible}
+                          className={`h-4 w-4 rounded border flex items-center justify-center transition ${
+                            allVisibleSelected
+                              ? 'bg-[#1473e6] border-[#1473e6] text-white'
+                              : selectedNodes.length > 0
+                              ? 'bg-[#1473e6]/40 border-[#1473e6] text-white'
+                              : 'border-[#888] dark:border-[#666] bg-white dark:bg-[#1F1F1F]'
+                          }`}
+                          title={allVisibleSelected ? 'Alle abwählen' : 'Alle auswählen (Strg+A)'}
+                          aria-label="Alle auswählen"
+                        >
+                          {allVisibleSelected ? (
+                            <Check className="h-3 w-3 stroke-[3]" />
+                          ) : selectedNodes.length > 0 ? (
+                            <span className="h-0.5 w-2 bg-white rounded" />
+                          ) : null}
+                        </button>
+                      </th>
+                      <th className="py-2.5 px-3">Name &amp; Vorschau</th>
                       <th className="py-2.5 px-4">Größe</th>
                       <th className="py-2.5 px-4">Geändert</th>
                       <th className="py-2.5 px-4 text-right">Aktionen</th>
@@ -1021,9 +1902,9 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
                   </thead>
                   <tbody className="divide-y divide-[#D6D6D6] dark:divide-[#404040] text-sm">
                     {visibleNodes.map((node) => {
-                      const isOwnerOrAdmin = node.ownerId === user._id || user.role === 'admin';
-                      const canEdit = isOwnerOrAdmin || node.sharedRole === 'edit';
-                      const canDownload = isOwnerOrAdmin || node.sharedRole !== 'view';
+                      const editable = canEditNode(node);
+                      const downloadable = canDownloadNode(node);
+                      const shareable = canShareNode(node);
                       const isWordCraftDoc =
                         node.type === 'file' && WORDCRAFT_EXT_REGEX.test(node.name);
                       const isGridCraftDoc =
@@ -1031,23 +1912,77 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
                       const isDeckCraftDoc =
                         node.type === 'file' && DECKCRAFT_EXT_REGEX.test(node.name);
                       const isImg = isPreviewableImage(node);
+                      const isSelected = selectedIds.has(node._id);
+                      const isDropTarget = dropTargetId === node._id;
+                      const isBeingDragged = draggingNodeIds.includes(node._id);
 
                       return (
                         <tr
                           key={node._id}
-                          className="group hover:bg-[#E2E2E2] dark:hover:bg-[#3A3A3A] transition"
+                          draggable={editable}
+                          onDragStart={(e) => handleNodeDragStart(e, node)}
+                          onDragEnd={handleNodeDragEnd}
+                          onDragOver={
+                            node.type === 'folder'
+                              ? (e) => handleFolderDragOver(e, node)
+                              : undefined
+                          }
+                          onDragLeave={
+                            node.type === 'folder'
+                              ? (e) => handleFolderDragLeave(e, node._id)
+                              : undefined
+                          }
+                          onDrop={
+                            node.type === 'folder'
+                              ? (e) => handleFolderDrop(e, node)
+                              : undefined
+                          }
+                          className={`group transition ${
+                            isDropTarget
+                              ? 'bg-[#1473e6]/20 ring-2 ring-inset ring-[#1473e6]'
+                              : isSelected
+                              ? 'bg-[#1473e6]/15 dark:bg-[#1473e6]/20'
+                              : 'hover:bg-[#E2E2E2] dark:hover:bg-[#3A3A3A]'
+                          } ${isBeingDragged ? 'opacity-45' : ''}`}
                         >
-                          <td className="py-2 px-4">
-                            <div className="flex items-center gap-3 min-w-0">
+                          <td className="py-2 pl-3.5 pr-1">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleSelectNode(node._id, e.shiftKey);
+                              }}
+                              className={`h-4 w-4 rounded border flex items-center justify-center transition ${
+                                isSelected
+                                  ? 'bg-[#1473e6] border-[#1473e6] text-white'
+                                  : 'border-[#888] dark:border-[#666] bg-white dark:bg-[#222] opacity-65 group-hover:opacity-100'
+                              }`}
+                              aria-label={`${node.name} auswählen`}
+                            >
+                              {isSelected && <Check className="h-3 w-3 stroke-[3]" />}
+                            </button>
+                          </td>
+
+                          <td className="py-2 px-3">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              {editable && (
+                                <span
+                                  className="text-[#999] dark:text-[#666] opacity-0 group-hover:opacity-100 cursor-grab active:cursor-grabbing -ml-1"
+                                  title="Ziehen zum Verschieben in einen Ordner"
+                                >
+                                  <GripVertical className="h-3.5 w-3.5" />
+                                </span>
+                              )}
+
                               {isImg ? (
                                 <button
-                                  onClick={() => setPreviewNode(node)}
+                                  onClick={(e) => openNode(node, e)}
                                   className="h-10 w-10 rounded-md overflow-hidden border border-[#B0B0B0] dark:border-[#555555] bg-[repeating-conic-gradient(#d4d4d4_0%_25%,#e8e8e8_0%_50%)] [background-size:8px_8px] shrink-0 shadow-sm hover:ring-2 hover:ring-[#1473e6] transition"
-                                  title="Bild-Vorschau öffnen"
+                                  title="In Bildergalerie öffnen"
                                 >
                                   {/* eslint-disable-next-line @next/next/no-img-element */}
                                   <img
-                                    src={`/api/files/${encodeURIComponent(node._id)}/download?inline=1&v=${node.version || 1}`}
+                                    src={getFileInlineUrl(node)}
                                     alt={node.name}
                                     loading="lazy"
                                     className="h-full w-full object-cover"
@@ -1060,12 +1995,21 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
                               )}
 
                               <div className="min-w-0">
-                                <button
-                                  onClick={() => openNode(node)}
-                                  className="font-semibold text-[#1E1E1E] dark:text-[#F0F0F0] hover:text-[#1473e6] dark:hover:text-[#60A5FA] truncate block max-w-md text-left"
-                                >
-                                  {node.name}
-                                </button>
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    onClick={(e) => openNode(node, e)}
+                                    className="font-semibold text-[#1E1E1E] dark:text-[#F0F0F0] hover:text-[#1473e6] dark:hover:text-[#60A5FA] truncate block max-w-md text-left"
+                                  >
+                                    {node.name}
+                                  </button>
+                                  {isDropTarget && (
+                                    <span className="px-2 py-0.5 rounded-full bg-[#1473e6] text-white text-[10px] font-extrabold shrink-0">
+                                      {dropTargetKind === 'upload'
+                                        ? 'Hier hochladen'
+                                        : `Hier ablegen (${draggingNodeIds.length})`}
+                                    </span>
+                                  )}
+                                </div>
                                 <div className="flex items-center gap-2 text-[11px] text-[#606060] dark:text-[#9E9E9E]">
                                   {node.type === 'file' && node.version > 1 && (
                                     <span className="px-1.5 rounded bg-[#D8E8FD] dark:bg-[#1E3A5F] text-[#1473e6] dark:text-[#84B8F8] font-semibold">
@@ -1126,16 +2070,16 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
                               )}
                               {node.type === 'file' && (
                                 <button
-                                  onClick={() => setPreviewNode(node)}
+                                  onClick={() => openNode(node)}
                                   className="p-1.5 rounded hover:bg-[#D0D0D0] dark:hover:bg-[#4A4A4A] text-[#444444] dark:text-[#CCCCCC]"
-                                  title="Vorschau / Bearbeiten"
+                                  title={isImg ? 'In Bildergalerie öffnen' : 'Vorschau / Bearbeiten'}
                                 >
                                   <Eye className="h-4 w-4" />
                                 </button>
                               )}
-                              {canDownload && (
+                              {downloadable && (
                                 <a
-                                  href={`/api/files/${encodeURIComponent(node._id)}/download`}
+                                  href={getFileDownloadUrl(node)}
                                   className="p-1.5 rounded hover:bg-[#D0D0D0] dark:hover:bg-[#4A4A4A] text-[#444444] dark:text-[#CCCCCC]"
                                   title={
                                     node.type === 'folder'
@@ -1146,19 +2090,24 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
                                   <Download className="h-4 w-4" />
                                 </a>
                               )}
-                              {isOwnerOrAdmin &&
-                                !node.isAdminVault &&
-                                activeTab !== 'admin-vault' && (
-                                  <button
-                                    onClick={() => setShareNode(node)}
-                                    className="p-1.5 rounded hover:bg-[#D0D0D0] dark:hover:bg-[#4A4A4A] text-[#444444] dark:text-[#CCCCCC]"
-                                    title="Teilen"
-                                  >
-                                    <Share2 className="h-4 w-4" />
-                                  </button>
-                                )}
-                              {canEdit && (
+                              {shareable && (
+                                <button
+                                  onClick={() => setShareNode(node)}
+                                  className="p-1.5 rounded hover:bg-[#D0D0D0] dark:hover:bg-[#4A4A4A] text-[#444444] dark:text-[#CCCCCC]"
+                                  title="Teilen"
+                                >
+                                  <Share2 className="h-4 w-4" />
+                                </button>
+                              )}
+                              {editable && (
                                 <>
+                                  <button
+                                    onClick={() => setMoveModalNodes([node])}
+                                    className="p-1.5 rounded hover:bg-[#D0D0D0] dark:hover:bg-[#4A4A4A] text-[#444444] dark:text-[#CCCCCC]"
+                                    title="In Ordner verschieben"
+                                  >
+                                    <FolderInput className="h-4 w-4" />
+                                  </button>
                                   <button
                                     onClick={() => {
                                       setRenamingNode(node);
@@ -1188,23 +2137,63 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
               </div>
             </>
           ) : (
-            /* Kachelansicht (Mobile: sauber mit ⋮ Menü oben rechts; Desktop: gewohnte Icon-Leiste) */
+            /* Kachelansicht (mit Multi-Select & Drag-and-Drop in Ordner) */
             <div className="p-3 sm:p-4 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8 gap-2.5 sm:gap-3">
               {visibleNodes.map((node) => {
-                const isOwnerOrAdmin = node.ownerId === user._id || user.role === 'admin';
-                const canEditGrid = isOwnerOrAdmin || node.sharedRole === 'edit';
-                const canDownload = isOwnerOrAdmin || node.sharedRole !== 'view';
+                const editable = canEditNode(node);
+                const downloadable = canDownloadNode(node);
+                const shareable = canShareNode(node);
                 const isWordCraftDoc = node.type === 'file' && WORDCRAFT_EXT_REGEX.test(node.name);
                 const isGridCraftDoc = node.type === 'file' && GRIDCRAFT_EXT_REGEX.test(node.name);
                 const isDeckCraftDoc = node.type === 'file' && DECKCRAFT_EXT_REGEX.test(node.name);
                 const isImg = isPreviewableImage(node);
+                const isSelected = selectedIds.has(node._id);
+                const isDropTarget = dropTargetId === node._id;
+                const isBeingDragged = draggingNodeIds.includes(node._id);
 
                 return (
                   <div
                     key={node._id}
-                    className="relative group rounded-2xl md:rounded-xl border border-[#BEBEBE] dark:border-[#4A4A4A] hover:border-[#1473e6] bg-[#F4F4F4] dark:bg-[#2B2B2B] overflow-hidden flex flex-col justify-between transition shadow-sm"
+                    draggable={editable}
+                    onDragStart={(e) => handleNodeDragStart(e, node)}
+                    onDragEnd={handleNodeDragEnd}
+                    onDragOver={
+                      node.type === 'folder' ? (e) => handleFolderDragOver(e, node) : undefined
+                    }
+                    onDragLeave={
+                      node.type === 'folder'
+                        ? (e) => handleFolderDragLeave(e, node._id)
+                        : undefined
+                    }
+                    onDrop={
+                      node.type === 'folder' ? (e) => handleFolderDrop(e, node) : undefined
+                    }
+                    className={`relative group rounded-2xl md:rounded-xl border overflow-hidden flex flex-col justify-between transition shadow-sm ${
+                      isDropTarget
+                        ? 'border-[#1473e6] ring-2 ring-[#1473e6] bg-[#1473e6]/15 scale-[1.03]'
+                        : isSelected
+                        ? 'border-[#1473e6] ring-2 ring-[#1473e6] bg-[#EAF2FE] dark:bg-[#233247]'
+                        : 'border-[#BEBEBE] dark:border-[#4A4A4A] hover:border-[#1473e6] bg-[#F4F4F4] dark:bg-[#2B2B2B]'
+                    } ${isBeingDragged ? 'opacity-45' : ''}`}
                   >
-                    {/* Mobile ⋮ Aktionsbutton oben rechts */}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleSelectNode(node._id, e.shiftKey);
+                      }}
+                      className={`absolute top-1.5 left-1.5 z-10 h-6 w-6 rounded-lg border-2 flex items-center justify-center shadow transition ${
+                        isSelected
+                          ? 'bg-[#1473e6] border-[#1473e6] text-white opacity-100'
+                          : mobileSelectMode || selectedIds.size > 0
+                          ? 'bg-black/45 border-white/85 text-white opacity-100'
+                          : 'bg-black/45 border-white/80 text-white opacity-0 group-hover:opacity-100 hover:bg-[#1473e6]'
+                      }`}
+                      aria-label={`${node.name} auswählen`}
+                    >
+                      {isSelected && <Check className="h-3.5 w-3.5 stroke-[3]" />}
+                    </button>
+
                     <button
                       type="button"
                       onClick={(e) => {
@@ -1219,22 +2208,27 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
 
                     <button
                       type="button"
-                      onClick={() => openNode(node)}
+                      onClick={(e) => openNode(node, e)}
                       className="flex flex-col items-center text-center w-full"
                     >
                       {isImg ? (
                         <div className="w-full h-32 bg-[repeating-conic-gradient(#d4d4d4_0%_25%,#e5e5e5_0%_50%)] dark:bg-[repeating-conic-gradient(#262626_0%_25%,#323232_0%_50%)] [background-size:12px_12px] overflow-hidden border-b border-[#D0D0D0] dark:border-[#404040]">
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
-                            src={`/api/files/${encodeURIComponent(node._id)}/download?inline=1&v=${node.version || 1}`}
+                            src={getFileInlineUrl(node)}
                             alt={node.name}
                             loading="lazy"
                             className="w-full h-full object-cover group-hover:scale-105 transition duration-200"
                           />
                         </div>
                       ) : (
-                        <div className="w-full h-32 bg-[#E5E5E5] dark:bg-[#353535] border-b border-[#D0D0D0] dark:border-[#444444] flex items-center justify-center">
+                        <div className="w-full h-32 bg-[#E5E5E5] dark:bg-[#353535] border-b border-[#D0D0D0] dark:border-[#444444] flex flex-col items-center justify-center gap-1">
                           <NodeIcon node={node} large />
+                          {isDropTarget && (
+                            <span className="px-2 py-0.5 rounded-full bg-[#1473e6] text-white text-[10px] font-extrabold">
+                              {dropTargetKind === 'upload' ? 'Hier hochladen' : 'Hier ablegen'}
+                            </span>
+                          )}
                         </div>
                       )}
                       <div className="p-2.5 w-full">
@@ -1247,14 +2241,13 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
                       </div>
                     </button>
 
-                    {/* Desktop Schnell-Icons */}
                     <div className="hidden md:flex items-center justify-center gap-1 py-1.5 bg-[#E8E8E8] dark:bg-[#323232] border-t border-[#D4D4D4] dark:border-[#424242]">
                       {isWordCraftDoc && (
                         <a
                           href={`/wordcraft/${encodeURIComponent(node._id)}`}
                           target="_blank"
                           rel="noreferrer"
-                          className="p-1.5 rounded text-[#1473e6] dark:text-[#60A5FA] hover:bg-[#D4D4D4]"
+                          className="p-1.5 rounded text-[#1473e6] dark:text-[#60A5FA] hover:bg-[#D4D4D4] dark:hover:bg-[#444]"
                           title="In WordCraft öffnen"
                         >
                           <PenTool className="h-3.5 w-3.5" />
@@ -1265,7 +2258,7 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
                           href={`/gridcraft/${encodeURIComponent(node._id)}`}
                           target="_blank"
                           rel="noreferrer"
-                          className="p-1.5 rounded text-emerald-700 dark:text-emerald-400 hover:bg-[#D4D4D4]"
+                          className="p-1.5 rounded text-emerald-700 dark:text-emerald-400 hover:bg-[#D4D4D4] dark:hover:bg-[#444]"
                           title="In GridCraft öffnen"
                         >
                           <Table2 className="h-3.5 w-3.5" />
@@ -1276,22 +2269,22 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
                           href={`/deckcraft/${encodeURIComponent(node._id)}`}
                           target="_blank"
                           rel="noreferrer"
-                          className="p-1.5 rounded text-amber-700 dark:text-amber-400 hover:bg-[#D4D4D4]"
+                          className="p-1.5 rounded text-amber-700 dark:text-amber-400 hover:bg-[#D4D4D4] dark:hover:bg-[#444]"
                           title="In DeckCraft öffnen"
                         >
                           <Presentation className="h-3.5 w-3.5" />
                         </a>
                       )}
-                      {canDownload && (
+                      {downloadable && (
                         <a
-                          href={`/api/files/${encodeURIComponent(node._id)}/download`}
+                          href={getFileDownloadUrl(node)}
                           className="p-1.5 rounded text-[#444444] dark:text-[#CCCCCC] hover:text-[#1473e6]"
                           title="Download"
                         >
                           <Download className="h-3.5 w-3.5" />
                         </a>
                       )}
-                      {isOwnerOrAdmin && !node.isAdminVault && activeTab !== 'admin-vault' && (
+                      {shareable && (
                         <button
                           onClick={() => setShareNode(node)}
                           className="p-1.5 rounded text-[#444444] dark:text-[#CCCCCC] hover:text-[#1473e6]"
@@ -1300,14 +2293,23 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
                           <Share2 className="h-3.5 w-3.5" />
                         </button>
                       )}
-                      {canEditGrid && (
-                        <button
-                          onClick={() => void handleDeleteNode(node)}
-                          className="p-1.5 rounded text-[#444444] dark:text-[#CCCCCC] hover:text-rose-700"
-                          title="Löschen"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                      {editable && (
+                        <>
+                          <button
+                            onClick={() => setMoveModalNodes([node])}
+                            className="p-1.5 rounded text-[#444444] dark:text-[#CCCCCC] hover:text-[#1473e6]"
+                            title="Verschieben"
+                          >
+                            <FolderInput className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            onClick={() => void handleDeleteNode(node)}
+                            className="p-1.5 rounded text-[#444444] dark:text-[#CCCCCC] hover:text-rose-700"
+                            title="Löschen"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -1318,9 +2320,7 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
         </div>
       )}
 
-      {/* ====================================================================
-          MOBILE "+ NEU" BOTTOM-SHEET (Ordner / Office-Dokument / Scannen)
-         ==================================================================== */}
+      {/* MOBILE "+ NEU" BOTTOM-SHEET */}
       {mobileCreateOpen && (
         <div
           className="md:hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-end justify-center"
@@ -1353,7 +2353,7 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
               className="w-full min-h-[52px] rounded-2xl bg-[#1473e6] text-white px-4 py-3 font-extrabold text-sm flex items-center gap-3 shadow-sm"
             >
               <IconUpload className="h-5 w-5 shrink-0" />
-              <span>Fotos oder Dateien hochladen</span>
+              <span>Mehrere Fotos oder Dateien hochladen</span>
             </button>
 
             <button
@@ -1397,14 +2397,12 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
         </div>
       )}
 
-      {/* ====================================================================
-          MOBILE DATEI-AKTIONS-BOTTOM-SHEET (⋮ Menü pro Datei/Ordner)
-         ==================================================================== */}
+      {/* MOBILE DATEI-AKTIONS-BOTTOM-SHEET */}
       {mobileActionNode && (() => {
         const node = mobileActionNode;
-        const isOwnerOrAdmin = node.ownerId === user._id || user.role === 'admin';
-        const canEdit = isOwnerOrAdmin || node.sharedRole === 'edit';
-        const canDownload = isOwnerOrAdmin || node.sharedRole !== 'view';
+        const editable = canEditNode(node);
+        const downloadable = canDownloadNode(node);
+        const shareable = canShareNode(node);
         const isWordCraftDoc = node.type === 'file' && WORDCRAFT_EXT_REGEX.test(node.name);
         const isGridCraftDoc = node.type === 'file' && GRIDCRAFT_EXT_REGEX.test(node.name);
         const isDeckCraftDoc = node.type === 'file' && DECKCRAFT_EXT_REGEX.test(node.name);
@@ -1423,13 +2421,12 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
                 <span className="h-1 w-10 rounded-full bg-[#A8A8A8] dark:bg-[#525763]" />
               </div>
 
-              {/* Datei-Kopf */}
               <div className="flex items-center gap-3 pb-2.5 border-b border-[#CCCCCC] dark:border-[#3E434D]">
                 {isImg ? (
                   <div className="h-11 w-11 rounded-xl overflow-hidden border border-[#B0B0B0] shrink-0">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
-                      src={`/api/files/${encodeURIComponent(node._id)}/download?inline=1&v=${node.version || 1}`}
+                      src={getFileInlineUrl(node)}
                       alt={node.name}
                       className="h-full w-full object-cover"
                     />
@@ -1460,7 +2457,6 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
                 </button>
               </div>
 
-              {/* Aktionen */}
               <div className="space-y-2">
                 <button
                   type="button"
@@ -1475,7 +2471,26 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
                   ) : (
                     <Eye className="h-5 w-5 text-[#1473e6]" />
                   )}
-                  <span>{node.type === 'folder' ? 'Ordner öffnen' : 'Vorschau / Ansehen'}</span>
+                  <span>
+                    {node.type === 'folder'
+                      ? 'Ordner öffnen'
+                      : isImg
+                      ? 'In Bildergalerie ansehen'
+                      : 'Vorschau / Ansehen'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileActionNode(null);
+                    setMobileSelectMode(true);
+                    toggleSelectNode(node._id, false);
+                  }}
+                  className="w-full min-h-[48px] rounded-2xl bg-white dark:bg-[#2F333B] border border-[#C6C6C6] dark:border-[#464B55] px-4 py-2.5 font-bold text-sm flex items-center gap-3"
+                >
+                  <CheckSquare className="h-5 w-5 text-[#1473e6]" />
+                  <span>Für Mehrfachaktion auswählen</span>
                 </button>
 
                 {isWordCraftDoc && (
@@ -1517,9 +2532,9 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
                   </a>
                 )}
 
-                {canDownload && (
+                {downloadable && (
                   <a
-                    href={`/api/files/${encodeURIComponent(node._id)}/download`}
+                    href={getFileDownloadUrl(node)}
                     onClick={() => setMobileActionNode(null)}
                     className="w-full min-h-[48px] rounded-2xl bg-white dark:bg-[#2F333B] border border-[#C6C6C6] dark:border-[#464B55] px-4 py-2.5 font-bold text-sm flex items-center gap-3"
                   >
@@ -1530,7 +2545,7 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
                   </a>
                 )}
 
-                {isOwnerOrAdmin && !node.isAdminVault && activeTab !== 'admin-vault' && (
+                {shareable && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1544,7 +2559,21 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
                   </button>
                 )}
 
-                {canEdit && (
+                {editable && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileActionNode(null);
+                      setMoveModalNodes([node]);
+                    }}
+                    className="w-full min-h-[48px] rounded-2xl bg-white dark:bg-[#2F333B] border border-[#C6C6C6] dark:border-[#464B55] px-4 py-2.5 font-bold text-sm flex items-center gap-3"
+                  >
+                    <FolderInput className="h-5 w-5 text-[#1473e6]" />
+                    <span>In anderen Ordner verschieben</span>
+                  </button>
+                )}
+
+                {editable && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1559,14 +2588,14 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
                   </button>
                 )}
 
-                {canEdit && (
+                {editable && (
                   <button
                     type="button"
                     onClick={() => {
                       setMobileActionNode(null);
                       void handleDeleteNode(node);
                     }}
-                    className="w-full min-h-[48px] rounded-2xl bg-rose-500/12 border border-rose-500/40 text-rose-700 dark:text-rose-300 px-4 py-2.5 font-extrabold text-sm flex items-center gap-3"
+                    className="w-full min-h-[48px] rounded-2xl bg-rose-500/15 border border-rose-500/40 text-rose-700 dark:text-rose-300 px-4 py-2.5 font-extrabold text-sm flex items-center gap-3"
                   >
                     <Trash2 className="h-5 w-5" />
                     <span>Löschen</span>
@@ -1578,7 +2607,49 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
         );
       })()}
 
-      {/* Neues Dokument Modal */}
+      {/* MODALE & OVERLAYS */}
+      <UploadQueuePanel
+        items={uploadQueue}
+        onRetryFailed={retryFailedUploads}
+        onAddMore={() => fileInputRef.current?.click()}
+        onClearDone={() => setUploadQueue([])}
+        onClose={() => setUploadQueue([])}
+      />
+
+      {moveModalNodes && moveModalNodes.length > 0 && (
+        <MoveNodesModal
+          scope={moveScope}
+          nodesToMove={moveModalNodes}
+          currentParentId={effectiveParentId}
+          onConfirmMove={async (targetPid, targetLabel) => {
+            await handleMoveNodes(
+              moveModalNodes.map((n) => n._id),
+              targetPid,
+              targetLabel
+            );
+          }}
+          onClose={() => setMoveModalNodes(null)}
+        />
+      )}
+
+      {lightboxState?.open && visibleImages.length > 0 && (
+        <ImageGalleryLightbox
+          images={visibleImages}
+          initialIndex={lightboxState.index}
+          initialSlideshow={lightboxState.slideshow}
+          selectedIds={selectedIds}
+          canDownloadNode={canDownloadNode}
+          canShareNode={canShareNode}
+          canEditNode={canEditNode}
+          onToggleSelect={(id) => toggleSelectNode(id, false)}
+          onShareNode={(n) => setShareNode(n)}
+          onDeleteNode={async (n) => {
+            await handleDeleteNode(n);
+          }}
+          onClose={() => setLightboxState(null)}
+        />
+      )}
+
       {newDocOpen && (
         <NewOfficeDocModal
           parentId={effectiveParentId}
@@ -1623,7 +2694,6 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
         />
       )}
 
-      {/* Umbenennen Modal (Bottom-Sheet auf Handy) */}
       {renamingNode && (
         <div
           className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
@@ -1694,16 +2764,8 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
       {previewNode && (
         <FilePreviewModal
           node={previewNode}
-          canDownload={
-            previewNode.ownerId === user._id ||
-            user.role === 'admin' ||
-            previewNode.sharedRole !== 'view'
-          }
-          canEdit={
-            previewNode.ownerId === user._id ||
-            user.role === 'admin' ||
-            previewNode.sharedRole === 'edit'
-          }
+          canDownload={canDownloadNode(previewNode)}
+          canEdit={canEditNode(previewNode)}
           onSaved={async () => {
             await Promise.all([loadContent(), onQuotaRefresh()]);
           }}
@@ -1765,35 +2827,4 @@ function TabBtn({
       <span>{label}</span>
     </button>
   );
-}
-
-function NodeIcon({ node, large }: { node: CloudNode; large?: boolean }) {
-  const cls = large ? 'h-9 w-9' : 'h-5 w-5 shrink-0';
-  if (node.type === 'folder')
-    return <Folder className={`${cls} text-[#1473e6] fill-[#1473e6]/20`} />;
-  if (node.mimeType.startsWith('video/'))
-    return <Film className={`${cls} text-purple-700 dark:text-purple-400`} />;
-  if (node.mimeType.startsWith('audio/'))
-    return <Music className={`${cls} text-pink-700 dark:text-pink-400`} />;
-  if (
-    /zip|tar|gz|rar|7z/i.test(node.mimeType) ||
-    /\.(zip|rar|7z|tar|gz)$/i.test(node.name)
-  )
-    return <Archive className={`${cls} text-amber-700 dark:text-amber-400`} />;
-  if (
-    /presentation|powerpoint|odp/i.test(node.mimeType) ||
-    /\.(odp|pptx|ppt)$/i.test(node.name)
-  )
-    return <Presentation className={`${cls} text-amber-700 dark:text-amber-400`} />;
-  if (
-    /sheet|excel|csv|ods/i.test(node.mimeType) ||
-    /\.(xlsx|xls|ods|csv)$/i.test(node.name)
-  )
-    return <FileSpreadsheet className={`${cls} text-emerald-700 dark:text-emerald-400`} />;
-  if (
-    /json|javascript|xml|markdown/i.test(node.mimeType) ||
-    /\.(md|ts|tsx|js|py|java|json|sh|bat)$/i.test(node.name)
-  )
-    return <FileCode className={`${cls} text-indigo-700 dark:text-indigo-400`} />;
-  return <FileText className={`${cls} text-[#444444] dark:text-[#CCCCCC]`} />;
 }
