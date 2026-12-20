@@ -532,7 +532,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
       : `KW ${firstParity.kw}–${lastParity.kw} • ${visibleWeeks[0][0].toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })} – ${visibleWeeks[visibleWeeks.length - 1][6].toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' })}`;
 
   return (
-    <div className="w-full space-y-2.5 md:space-y-4">
+    <div className="w-full space-y-2 md:space-y-2.5">
       {/* HANDY ULTRA-SCHLANKE 1-ZEILEN-AKTIONSLEISTE (< md) */}
       <div className="md:hidden space-y-2">
         <div className="flex items-center justify-between gap-2">
@@ -679,182 +679,166 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
         )}
       </div>
 
-      {/* DESKTOP Studio Kopfleiste (unveraendert auf >= md) */}
-      <div className="hidden md:flex flex-wrap items-center justify-between gap-3 bg-[#E6E6E6] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] rounded-2xl p-4 shadow-sm">
-        <div className="flex items-center gap-3.5">
-          <div className="h-12 w-12 rounded-xl bg-[#2E3238] text-white flex items-center justify-center shrink-0 shadow">
-            <IconPony className="h-6 w-6 text-amber-400" />
-          </div>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-lg sm:text-xl font-extrabold text-[#1E1E1E] dark:text-[#F4F4F4]">
+      {/* DESKTOP Kompakte Studio-Kopfleiste (optimiert ab 1280px / 1440x900) */}
+      <div className="hidden md:block bg-[#E6E6E6] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] rounded-xl px-3.5 py-2.5 shadow-sm space-y-2">
+        {/* Zeile 1: Titel + Schema-Hinweise + Ansicht-Umschalter */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="h-8 w-8 rounded-lg bg-[#2E3238] text-white flex items-center justify-center shrink-0 shadow-sm">
+              <IconPony className="h-4 w-4 text-amber-400" />
+            </div>
+            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
+              <h1 className="text-base font-extrabold text-[#1E1E1E] dark:text-[#F4F4F4] leading-tight">
                 Pony- &amp; Pferde-Einteilungsplan
               </h1>
-              <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/40">
-                Woche A = Gerade KW
-              </span>
-              <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/40">
-                Woche B = Ungerade KW
+              <span className="hidden xl:inline text-[11px] text-[#555555] dark:text-[#A8B0BC] truncate">
+                Tägliche Betreuung • Wiederholung • Pflege-Doku &amp; Vertretung
               </span>
             </div>
-            <p className="text-xs text-[#555555] dark:text-[#B0B8C2] mt-0.5">
-              Taegliche Pferde-Betreuung • Selbst eintragen (inkl. Wiederholung) • Pflege-Doku &amp; Vertretung
-            </p>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="inline-flex items-center text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/35">
+              Woche A = Gerade KW
+            </span>
+            <span className="inline-flex items-center text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/35">
+              Woche B = Ungerade KW
+            </span>
+
+            {/* Ansicht-Umschalter: Plan | Historie (STRIKT nur Admin & Manager!) */}
+            {canViewHistory && (
+              <div className="inline-flex rounded-lg bg-[#D6D6D6] dark:bg-[#242424] p-0.5 border border-[#B4B4B4] dark:border-[#444444] ml-1">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('plan')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11.5px] font-bold transition ${
+                    activeTab === 'plan'
+                      ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
+                      : 'text-[#3A3A3A] dark:text-[#CCCCCC] hover:bg-black/5 dark:hover:bg-white/5'
+                  }`}
+                >
+                  <IconPony className="h-3 w-3" /> Plan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('history')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11.5px] font-bold transition ${
+                    activeTab === 'history'
+                      ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
+                      : 'text-[#3A3A3A] dark:text-[#CCCCCC] hover:bg-black/5 dark:hover:bg-white/5'
+                  }`}
+                >
+                  <History className="h-3 w-3" /> Historie
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Ansicht-Umschalter: Plan | Historie & Log (STRIKT nur Admin & Manager!) */}
-          {canViewHistory && (
-            <div className="inline-flex rounded-xl bg-[#D6D6D6] dark:bg-[#242424] p-0.5 border border-[#B4B4B4] dark:border-[#444444]">
+        {/* Zeile 2: Kompakte 1-Zeilen-Steuerleiste (Zeitraum links | Aktionen rechts) */}
+        {activeTab === 'plan' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#CFCFCF] dark:border-[#434343]">
+            {/* Links: Zeitraum-Navigation, Heute & Wochenanzahl */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex items-center rounded-lg border border-[#B0B0B0] dark:border-[#505050] bg-[#F2F2F2] dark:bg-[#3B3B3B] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => stepWeeks(-1)}
+                  className="p-1.5 hover:bg-[#DCDCDC] dark:hover:bg-[#4A4A4A]"
+                  title="1 Woche zurück"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+                <span className="px-2.5 text-xs font-bold min-w-[148px] text-center whitespace-nowrap">
+                  {periodTitle}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => stepWeeks(1)}
+                  className="p-1.5 hover:bg-[#DCDCDC] dark:hover:bg-[#4A4A4A]"
+                  title="1 Woche vor"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
               <button
                 type="button"
-                onClick={() => setActiveTab('plan')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                  activeTab === 'plan'
-                    ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
-                    : 'text-[#3A3A3A] dark:text-[#CCCCCC]'
-                }`}
+                onClick={() => {
+                  setCursorDate(new Date());
+                  setMobileSelectedDate(todayYmd);
+                }}
+                className="rounded-lg border border-[#B0B0B0] dark:border-[#505050] bg-[#F2F2F2] dark:bg-[#3B3B3B] px-2.5 py-1 text-xs font-semibold hover:border-[#1473e6] transition"
               >
-                <IconPony className="h-3.5 w-3.5" /> Plan
+                Heute
               </button>
+
+              <div
+                className="inline-flex rounded-lg bg-[#D6D6D6] dark:bg-[#242424] p-0.5 border border-[#B4B4B4] dark:border-[#444444]"
+                title="Anzahl angezeigter Wochen (1 bis 6 Wochen)"
+              >
+                {[1, 2, 3, 4, 5, 6].map((num) => (
+                  <button
+                    key={num}
+                    type="button"
+                    onClick={() => setWeeksCount(num)}
+                    className={`px-2 py-1 rounded-md text-[11px] font-bold transition ${
+                      weeksCount === num
+                        ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
+                        : 'text-[#3A3A3A] dark:text-[#CCCCCC] hover:bg-black/5 dark:hover:bg-white/5'
+                    }`}
+                  >
+                    {num}W
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Rechts: Hauptaktionen kompakt auf einer Linie */}
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setActiveTab('history')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                  activeTab === 'history'
-                    ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
-                    : 'text-[#3A3A3A] dark:text-[#CCCCCC]'
-                }`}
+                onClick={() => openCreateModal()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#1473e6] hover:bg-[#0d66d0] text-white px-3 py-1.5 text-xs font-bold shadow-sm transition"
+                title={canManage ? 'Termin eintragen oder Wiederholungs-Serie planen' : 'Mich in den Plan eintragen'}
               >
-                <History className="h-3.5 w-3.5" /> Historie &amp; Log
+                <Plus className="h-3.5 w-3.5" />
+                <span>{canManage ? 'Eintragen' : 'Mich eintragen'}</span>
+              </button>
+
+              {canManage && (
+                <button
+                  type="button"
+                  onClick={() => setHorsesModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#B0B0B0] dark:border-[#505050] bg-[#F2F2F2] dark:bg-[#3B3B3B] hover:border-[#1473e6] px-2.5 py-1.5 text-xs font-semibold transition"
+                  title="Pferdenamen umbenennen oder neue Pferde hinzufügen"
+                >
+                  <Settings2 className="h-3.5 w-3.5 text-[#1473e6]" />
+                  <span>Ponys verwalten</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setGlobalAbsenceModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white px-2.5 py-1.5 text-xs font-bold shadow-sm transition"
+                title="Krankheit, Urlaub oder Abwesenheit mit Zeitraum melden"
+              >
+                <UserMinus className="h-3.5 w-3.5" />
+                <span>Abwesend melden</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void loadPlan()}
+                className="p-1.5 rounded-lg border border-[#B0B0B0] dark:border-[#505050] bg-[#F2F2F2] dark:bg-[#3B3B3B] hover:border-[#1473e6] transition"
+                title="Plan aktualisieren"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               </button>
             </div>
-          )}
-
-          {activeTab === 'plan' && (
-            <>
-          {/* Handy-Umschalter: Tages-Karten (Stall-Modus) vs. Wochentabelle */}
-          <div className="inline-flex md:hidden rounded-xl bg-[#D6D6D6] dark:bg-[#242424] p-0.5 border border-[#B4B4B4] dark:border-[#444444]">
-            <button
-              type="button"
-              onClick={() => setMobileDisplayMode('cards')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold transition ${
-                mobileDisplayMode === 'cards'
-                  ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
-                  : 'text-[#3A3A3A] dark:text-[#CCCCCC]'
-              }`}
-            >
-              <Smartphone className="h-3.5 w-3.5" /> Karten
-            </button>
-            <button
-              type="button"
-              onClick={() => setMobileDisplayMode('table')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold transition ${
-                mobileDisplayMode === 'table'
-                  ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
-                  : 'text-[#3A3A3A] dark:text-[#CCCCCC]'
-              }`}
-            >
-              <Table2 className="h-3.5 w-3.5" /> Tabelle
-            </button>
           </div>
-
-          {/* Wochen-Auswahl 1 bis 6 Wochen (Desktop / Tabellen-Ansicht) */}
-          <div
-            className="hidden md:inline-flex rounded-xl bg-[#D6D6D6] dark:bg-[#242424] p-0.5 border border-[#B4B4B4] dark:border-[#444444]"
-            title="Anzahl angezeigter Wochen (1 bis 6 Wochen)"
-          >
-            {[1, 2, 3, 4, 5, 6].map((num) => (
-              <button
-                key={num}
-                type="button"
-                onClick={() => setWeeksCount(num)}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition ${
-                  weeksCount === num
-                    ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
-                    : 'text-[#3A3A3A] dark:text-[#CCCCCC] hover:bg-black/5 dark:hover:bg-white/5'
-                }`}
-              >
-                {num} W.
-              </button>
-            ))}
-          </div>
-
-          {/* Wochen-Navigation (Desktop / Tabellen-Ansicht) */}
-          <div className="hidden md:flex items-center rounded-xl border border-[#B0B0B0] dark:border-[#505050] bg-[#F2F2F2] dark:bg-[#3B3B3B] overflow-hidden">
-            <button
-              type="button"
-              onClick={() => stepWeeks(-1)}
-              className="p-1.5 hover:bg-[#DCDCDC] dark:hover:bg-[#4A4A4A]"
-              title="1 Woche zurueck"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <span className="px-3 text-xs font-bold min-w-[165px] text-center">{periodTitle}</span>
-            <button
-              type="button"
-              onClick={() => stepWeeks(1)}
-              className="p-1.5 hover:bg-[#DCDCDC] dark:hover:bg-[#4A4A4A]"
-              title="1 Woche vor"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              setCursorDate(new Date());
-              setMobileSelectedDate(todayYmd);
-            }}
-            className="hidden md:inline-flex rounded-xl border border-[#B0B0B0] dark:border-[#505050] bg-[#F2F2F2] dark:bg-[#3B3B3B] px-3 py-1.5 text-xs font-semibold hover:border-[#1473e6]"
-          >
-            Heute
-          </button>
-
-          {canManage && (
-            <button
-              type="button"
-              onClick={() => setHorsesModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#B0B0B0] dark:border-[#505050] bg-[#F2F2F2] dark:bg-[#3B3B3B] hover:border-[#1473e6] px-3 py-1.5 text-xs font-semibold"
-              title="Pferdenamen umbenennen oder neue Pferde hinzufuegen"
-            >
-              <Settings2 className="h-3.5 w-3.5 text-[#1473e6]" />
-              <span>Ponys verwalten</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setGlobalAbsenceModalOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white px-3.5 py-1.5 text-xs font-bold shadow-sm"
-            title="Krankheit, Urlaub oder Abwesenheit mit Zeitraum melden"
-          >
-            <UserMinus className="h-4 w-4" />
-            <span>Abwesend melden</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openCreateModal()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#1473e6] hover:bg-[#0d66d0] text-white px-3.5 py-1.5 text-xs font-bold shadow-sm"
-          >
-            <Plus className="h-4 w-4" />
-            <span>{canManage ? 'Eintragen / Planen' : 'Mich eintragen'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void loadPlan()}
-            className="p-1.5 rounded-xl border border-[#B0B0B0] dark:border-[#505050] bg-[#F2F2F2] dark:bg-[#3B3B3B]"
-            title="Aktualisieren"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-          </button>
-            </>
-          )}
-        </div>
+        )}
       </div>
 
       {/* HISTORIE & LOG ANSICHT (NUR ADMIN & MANAGER) */}
@@ -977,24 +961,24 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
         </div>
       )}
 
-      {/* FILTERLEISTE & HINWEISE (Desktop — mobil sauber im Filter-Menue) */}
-      <div className="hidden md:flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
+      {/* FILTERLEISTE & HINWEISE (Desktop — kompakt einzeilig ab 1280px) */}
+      <div className="hidden md:flex items-center justify-between gap-2 px-0.5 text-xs">
         <div className="flex flex-wrap items-center gap-1.5">
           {(
             [
-              ['all', 'Alle Eintraege anzeigen'],
-              ['mine', 'Nur meine Ponys / Tage'],
-              ['absent', `Abwesenheiten / Ersatz (${openAbsences.length})`],
+              ['all', 'Alle Einträge'],
+              ['mine', 'Meine Ponys'],
+              ['absent', `Ersatz / Ausfälle (${openAbsences.length})`],
             ] as const
           ).map(([id, lbl]) => (
             <button
               key={id}
               type="button"
               onClick={() => setFilterMode(id)}
-              className={`px-3 py-1 rounded-full text-xs font-semibold border transition ${
+              className={`px-2.5 py-1 rounded-full text-[11.5px] font-semibold border transition ${
                 filterMode === id
                   ? 'bg-[#2E3238] text-white border-[#2E3238] dark:bg-[#1473e6] dark:border-[#1473e6]'
-                  : 'bg-[#EDEDED] dark:bg-[#323232] border-[#B8B8B8] dark:border-[#4A4A4A]'
+                  : 'bg-[#EDEDED] dark:bg-[#323232] border-[#B8B8B8] dark:border-[#4A4A4A] hover:border-[#1473e6]'
               }`}
             >
               {lbl}
@@ -1004,7 +988,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
           <button
             type="button"
             onClick={() => setShowAbsentPeopleList((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border transition ${
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11.5px] font-bold border transition ${
               showAbsentPeopleList
                 ? 'bg-rose-600 text-white border-rose-600'
                 : 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/40 hover:bg-rose-500/20'
@@ -1015,10 +999,17 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
           </button>
         </div>
 
-        <span className="text-[11px] text-[#555555] dark:text-[#A3A3A3]">
+        <span
+          className="text-[11px] text-[#555555] dark:text-[#A3A3A3] truncate"
+          title={
+            canManage
+              ? 'Admin-Modus: Benutzer-Kacheln lassen sich per Drag & Drop zwischen Pferden & Tagen verschieben'
+              : 'Klicke in ein Feld, um dich einzutragen oder bei Ausfall Ersatz zu übernehmen'
+          }
+        >
           {canManage
-            ? 'Admin-Modus: Benutzer-Kacheln lassen sich per Drag & Drop zwischen Pferden & Tagen verschieben'
-            : 'Klicke in ein Feld, um dich einzutragen oder bei Ausfall Ersatz zu uebernehmen'}
+            ? 'Admin-Modus: Drag & Drop aktiv'
+            : 'Klick in ein Feld zum Eintragen oder Vertreten'}
         </span>
       </div>
 
@@ -1204,36 +1195,36 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                   : 'border-violet-500/70 bg-[#EDEDED] dark:bg-[#2F2C36]'
               }`}
             >
-              {/* Farbiges Woche-A / Woche-B Banner */}
+              {/* Farbiges Woche-A / Woche-B Banner (kompakt) */}
               <div
-                className={`px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-white ${
+                className={`px-3 py-1 flex flex-wrap items-center justify-between gap-2 text-white ${
                   isA
                     ? 'bg-gradient-to-r from-[#1473e6] to-[#0284c7]'
                     : 'bg-gradient-to-r from-[#6d28d9] to-[#9333ea]'
                 }`}
               >
-                <div className="flex items-center gap-2.5">
-                  <span className="h-7 w-7 rounded-lg bg-white/20 text-white font-extrabold text-sm flex items-center justify-center">
+                <div className="flex items-center gap-2">
+                  <span className="h-6 w-6 rounded-md bg-white/20 text-white font-extrabold text-xs flex items-center justify-center">
                     {parity.code}
                   </span>
-                  <div>
-                    <span className="font-extrabold text-sm tracking-tight">
+                  <div className="flex items-baseline gap-2">
+                    <span className="font-extrabold text-[13px] tracking-tight">
                       {parity.label}
                     </span>
-                    <span className="text-xs text-white/85 ml-2.5 font-medium">
+                    <span className="text-[11px] text-white/85 font-medium">
                       ({rangeStr})
                     </span>
                   </div>
                 </div>
 
-                <span className="text-[11px] font-semibold bg-black/20 px-2.5 py-1 rounded-full">
-                  {isA ? 'Gerade Kalenderwoche (Schema A)' : 'Ungerade Kalenderwoche (Schema B)'}
+                <span className="text-[10.5px] font-semibold bg-black/20 px-2 py-0.5 rounded-full">
+                  {isA ? 'Gerade KW (Schema A)' : 'Ungerade KW (Schema B)'}
                 </span>
               </div>
 
               {/* Matrix-Tabelle: Links Pferde/Ponys, Oben Wochentage Mo–So */}
               <div className="overflow-x-auto" data-no-page-swipe="true">
-                <table className="w-full min-w-[960px] border-collapse table-fixed">
+                <table className="w-full min-w-[920px] border-collapse table-fixed">
                   <thead>
                     <tr
                       className={`border-b-2 border-[#A4A4A4] dark:border-[#565656] ${
@@ -1242,8 +1233,8 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                           : 'bg-violet-500/[0.08] dark:bg-violet-950/35'
                       }`}
                     >
-                      <th className="w-[130px] py-2 px-2.5 text-left border-r-[3px] border-[#6E6E6E] dark:border-[#8C8C8C]">
-                        <div className="text-xs font-extrabold uppercase tracking-wider text-[#333333] dark:text-[#E5E5E5]">
+                      <th className="w-[104px] xl:w-[116px] py-1.5 px-2 text-left border-r-2 border-[#6E6E6E] dark:border-[#8C8C8C]">
+                        <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#333333] dark:text-[#E5E5E5]">
                           Pferd / Pony
                         </div>
                         <div className="text-[10px] font-semibold opacity-70">
@@ -1257,7 +1248,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                         return (
                           <th
                             key={ymd}
-                            className={`py-1.5 px-2 text-left border-r-[3px] last:border-r-0 border-[#6E6E6E] dark:border-[#8C8C8C] ${
+                            className={`py-1.5 px-1.5 text-left border-r-2 last:border-r-0 border-[#6E6E6E] dark:border-[#8C8C8C] ${
                               isToday ? 'bg-[#1473e6]/20' : ''
                             }`}
                           >
@@ -1301,19 +1292,19 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                       >
                         {/* Linke Pferde-Spalte (kompakt & klar; Fuetterung als feste Fusszeile) */}
                         <td
-                          className={`py-2 px-2.5 border-r-[3px] border-[#6E6E6E] dark:border-[#8C8C8C] align-middle ${
+                          className={`py-1.5 px-2 border-r-2 border-[#6E6E6E] dark:border-[#8C8C8C] align-middle ${
                             isFooter
                               ? 'bg-amber-500/15 dark:bg-amber-950/45'
                               : 'bg-[#E2E2E2] dark:bg-[#25282E]'
                           }`}
-                          style={{ borderLeft: `5px solid ${horse.colorHex}` }}
+                          style={{ borderLeft: `4px solid ${horse.colorHex}` }}
                         >
-                          <div className="font-extrabold text-[15px] sm:text-base text-[#1E1E1E] dark:text-white leading-tight flex items-center gap-1.5">
+                          <div className="font-extrabold text-[13.5px] xl:text-[14.5px] text-[#1E1E1E] dark:text-white leading-tight flex items-center gap-1 break-words">
                             {isFooter && <span aria-hidden="true">🌾</span>}
                             <span>{horse.name}</span>
                           </div>
                           {horse.subtitle && horse.subtitle.trim().toLowerCase() !== 'misten & bewegen' && (
-                            <div className="text-[10.5px] text-[#5A5A5A] dark:text-[#A0A8B2] mt-0.5 leading-tight">
+                            <div className="text-[10px] text-[#5A5A5A] dark:text-[#A0A8B2] mt-0.5 leading-tight">
                               {horse.subtitle}
                             </div>
                           )}
@@ -1348,7 +1339,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                                   ? hexToRgba('#1473e6', 0.2)
                                   : undefined,
                               }}
-                              className={`group p-1.5 align-top border-r-[3px] last:border-r-0 border-[#6E6E6E] dark:border-[#8C8C8C] transition cursor-pointer ${
+                              className={`group p-1 align-top border-r-2 last:border-r-0 border-[#6E6E6E] dark:border-[#8C8C8C] transition cursor-pointer ${
                                 isToday
                                   ? 'bg-[#1473e6]/[0.07]'
                                   : dIdx % 2 === 1
@@ -1394,11 +1385,16 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                                         setDraggedAssignment(null);
                                         setDragOverCellKey(null);
                                       }}
+                                      title={`${item.userDisplayName}${
+                                        item.recurrence !== 'none'
+                                          ? ` • ${PONY_RECURRENCE_LABELS[item.recurrence]}`
+                                          : ''
+                                      }${item.careNote ? ` • ${item.careNote}` : ''}`}
                                       onClick={(e) => {
                                         e.stopPropagation();
                                         openEditModal(item);
                                       }}
-                                      className={`rounded-lg px-2 py-1.5 border transition shadow-sm ${
+                                      className={`rounded-lg px-1.5 py-1 border transition shadow-sm ${
                                         canManage ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
                                       } ${
                                         isGhostPending
@@ -1416,17 +1412,17 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                                           : 'bg-white dark:bg-[#23262C] border-[#B8B8B8] dark:border-[#4A505A] hover:border-[#1473e6]'
                                       }`}
                                     >
-                                      {/* Kompakte Hauptzeile: Grosser Name links + kompakter Doku-Button rechts */}
-                                      <div className="flex items-center justify-between gap-1.5">
+                                      {/* Responsives Kachel-Layout: Volle Breite fuer den Namen auf 1280-1440px, 1-zeilig auf breiten 2xl-Monitoren */}
+                                      <div className="flex flex-col gap-1 2xl:flex-row 2xl:items-center 2xl:justify-between 2xl:gap-1.5">
                                         <div className="flex items-center gap-1 min-w-0 flex-1">
                                           {canManage && (
-                                            <GripVertical className="h-3.5 w-3.5 opacity-45 shrink-0" />
+                                            <GripVertical className="h-3 w-3 opacity-40 shrink-0 -ml-0.5" />
                                           )}
                                           {isGhostPending && (
-                                            <Ghost className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                                            <Ghost className="h-3 w-3 text-amber-500 shrink-0" />
                                           )}
                                           <span
-                                            className={`text-sm font-extrabold tracking-tight truncate text-[#141414] dark:text-white ${
+                                            className={`text-[13px] font-extrabold leading-tight tracking-tight truncate text-[#141414] dark:text-white ${
                                               needsReplacement ? 'line-through opacity-75' : ''
                                             }`}
                                           >
@@ -1434,74 +1430,85 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                                           </span>
                                         </div>
 
-                                        <div className="flex items-center gap-1 shrink-0">
-                                          {item.recurrence !== 'none' && (
-                                            <span
-                                              title={PONY_RECURRENCE_LABELS[item.recurrence]}
-                                              className="inline-flex items-center text-[9px] font-extrabold px-1 py-0.5 rounded bg-black/10 dark:bg-white/15"
-                                            >
-                                              <Repeat className="h-2.5 w-2.5" />
-                                            </span>
-                                          )}
+                                        {(item.recurrence !== 'none' || canDoc || item.careCompleted) && (
+                                          <div className="flex items-center justify-between 2xl:justify-end gap-1 shrink-0">
+                                            {item.recurrence !== 'none' ? (
+                                              <span
+                                                title={PONY_RECURRENCE_LABELS[item.recurrence]}
+                                                className="inline-flex items-center gap-0.5 text-[9.5px] font-bold px-1 py-0.5 rounded bg-black/10 dark:bg-white/10 text-[#444444] dark:text-[#C5CCD6]"
+                                              >
+                                                <Repeat className="h-2.5 w-2.5 shrink-0" />
+                                                <span className="2xl:hidden">
+                                                  {item.recurrence === 'weekly_a'
+                                                    ? 'Wo. A'
+                                                    : item.recurrence === 'weekly_b'
+                                                    ? 'Wo. B'
+                                                    : 'Wöch.'}
+                                                </span>
+                                              </span>
+                                            ) : (
+                                              <span className="2xl:hidden" />
+                                            )}
 
-                                          {canDoc && (
-                                            <button
-                                              type="button"
-                                              title={docTooltip}
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                setCareDocTarget(item);
-                                              }}
-                                              className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-extrabold transition ${
-                                                item.careHasIssue
-                                                  ? 'bg-amber-600 hover:bg-amber-700 text-white shadow-sm'
-                                                  : item.careCompleted
-                                                  ? 'bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-700 dark:text-emerald-300 border border-emerald-500/50'
-                                                  : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm'
-                                              }`}
-                                            >
-                                              {item.careHasIssue ? (
-                                                <>
-                                                  <AlertTriangle className="h-3 w-3 shrink-0" />
-                                                  <span>Info</span>
-                                                </>
-                                              ) : item.careCompleted ? (
-                                                <>
-                                                  {item.careMood && PONY_CARE_MOOD_MAP[item.careMood] ? (
-                                                    <span>{PONY_CARE_MOOD_MAP[item.careMood].emoji}</span>
-                                                  ) : (
-                                                    <CheckCircle2 className="h-3 w-3 shrink-0" />
-                                                  )}
-                                                  <span>OK</span>
-                                                </>
-                                              ) : (
-                                                <>
-                                                  <ClipboardCheck className="h-3 w-3 shrink-0" />
-                                                  <span>Doku</span>
-                                                </>
-                                              )}
-                                            </button>
-                                          )}
+                                            {canDoc && (
+                                              <button
+                                                type="button"
+                                                title={docTooltip}
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  setCareDocTarget(item);
+                                                }}
+                                                className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-extrabold leading-none transition ${
+                                                  item.careHasIssue
+                                                    ? 'bg-amber-600 hover:bg-amber-700 text-white shadow-sm'
+                                                    : item.careCompleted
+                                                    ? 'bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-700 dark:text-emerald-300 border border-emerald-500/50'
+                                                    : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm'
+                                                }`}
+                                              >
+                                                {item.careHasIssue ? (
+                                                  <>
+                                                    <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
+                                                    <span>Info</span>
+                                                  </>
+                                                ) : item.careCompleted ? (
+                                                  <>
+                                                    {item.careMood && PONY_CARE_MOOD_MAP[item.careMood] ? (
+                                                      <span>{PONY_CARE_MOOD_MAP[item.careMood].emoji}</span>
+                                                    ) : (
+                                                      <CheckCircle2 className="h-2.5 w-2.5 shrink-0" />
+                                                    )}
+                                                    <span>OK</span>
+                                                  </>
+                                                ) : (
+                                                  <>
+                                                    <ClipboardCheck className="h-2.5 w-2.5 shrink-0" />
+                                                    <span>Doku</span>
+                                                  </>
+                                                )}
+                                              </button>
+                                            )}
 
-                                          {!canDoc && item.careCompleted && (
-                                            <span
-                                              title={docTooltip}
-                                              className={`inline-flex items-center gap-0.5 text-[10px] font-extrabold px-1.5 py-0.5 rounded-md ${
-                                                item.careHasIssue
-                                                  ? 'bg-amber-500 text-white'
-                                                  : 'bg-emerald-600/20 text-emerald-700 dark:text-emerald-300'
-                                              }`}
-                                            >
-                                              {item.careHasIssue ? (
-                                                <AlertTriangle className="h-3 w-3" />
-                                              ) : item.careMood && PONY_CARE_MOOD_MAP[item.careMood] ? (
-                                                <span>{PONY_CARE_MOOD_MAP[item.careMood].emoji}</span>
-                                              ) : (
-                                                <CheckCircle2 className="h-3 w-3" />
-                                              )}
-                                            </span>
-                                          )}
-                                        </div>
+                                            {!canDoc && item.careCompleted && (
+                                              <span
+                                                title={docTooltip}
+                                                className={`inline-flex items-center gap-0.5 text-[10px] font-extrabold px-1.5 py-0.5 rounded leading-none ${
+                                                  item.careHasIssue
+                                                    ? 'bg-amber-500 text-white'
+                                                    : 'bg-emerald-600/20 text-emerald-700 dark:text-emerald-300'
+                                                }`}
+                                              >
+                                                {item.careHasIssue ? (
+                                                  <AlertTriangle className="h-2.5 w-2.5" />
+                                                ) : item.careMood && PONY_CARE_MOOD_MAP[item.careMood] ? (
+                                                  <span>{PONY_CARE_MOOD_MAP[item.careMood].emoji}</span>
+                                                ) : (
+                                                  <CheckCircle2 className="h-2.5 w-2.5" />
+                                                )}
+                                              </span>
+                                            )}
+                                          </div>
+                                        )}
                                       </div>
 
                                       {/* Kurze Doku-Notiz / Vorfall-Hinweis (nur wenn ausgefuellt) */}
