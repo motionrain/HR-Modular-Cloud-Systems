@@ -86,7 +86,7 @@ export async function GET() {
       shiftEvents.find({}).sort({ startDate: 1, createdAt: -1 }).limit(500).toArray(),
       shifts.find({}).sort({ date: 1, startTime: 1 }).limit(6000).toArray(),
       users.find({ active: true }).toArray(),
-      userAbsences.find({ endDate: { $gte: todayStr } }).sort({ startDate: 1 }).toArray(),
+      userAbsences.find({ endDate: { $gte: todayStr }, approvalStatus: { $nin: ['pending', 'rejected'] } }).sort({ startDate: 1 }).toArray(),
       ponyHorses.find({ active: true }).sort({ order: 1, createdAt: 1 }).toArray(),
     ]);
 

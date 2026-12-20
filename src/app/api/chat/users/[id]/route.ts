@@ -34,6 +34,7 @@ export async function GET(
         userId: targetUser._id,
         startDate: { $lte: todayStr },
         endDate: { $gte: todayStr },
+        approvalStatus: { $nin: ['pending', 'rejected'] },
       }),
       targetUser._id === currentUser._id
         ? Promise.resolve([])

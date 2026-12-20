@@ -55,7 +55,7 @@ export async function createNotifications(
         title: doc.title,
         body: doc.body,
         tag: `hr-notif-${doc._id}`,
-        urgency: doc.type === 'shift_absence' ? 'high' : 'normal',
+        urgency: doc.type === 'shift_absence' || doc.type === 'absence_request' ? 'high' : 'normal',
         data: {
           targetModule: doc.targetModule || 'shifts',
           targetEventId: doc.targetEventId || null,
@@ -294,4 +294,129 @@ export async function getUnreadChatSummary(
   );
 
   return { channels: summaries, unreadByChannelId, totalUnread };
+}
+
+export async function notifyAdminsOfAbsenceRequest(params: {
+  requester: Pick<UserRecord, '_id' | 'username' | 'profile'>;
+  reason: UserAbsenceReason;
+  startDate: string;
+  endDate: string;
+  note?: string;
+  affectedPonyCount: number;
+  proposedReplacementName?: string | null;
+}): Promise<void> {
+  try {
+    const { users } = await getCollections();
+    const admins = await users
+      .find({
+        active: true,
+        role: 'admin',
+      })
+      .toArray();
+    if (admins.length === 0) return;
+
+    const requesterName = params.requester.profile?.displayName || params.requester.username;
+    const reasonLabel = USER_ABSENCE_REASON_LABELS[params.reason] || params.reason;
+    const periodLabel =
+      params.startDate === params.endDate
+        ? `am ${formatYmdShortDe(params.startDate)}`
+        : `vom ${formatYmdShortDe(params.startDate)} bis ${formatYmdShortDe(params.endDate)}`;
+    const dutyHint =
+      params.affectedPonyCount > 0
+        ? ` (${params.affectedPonyCount} Pony-Termin${params.affectedPonyCount > 1 ? 'e' : ''} betroffen)`
+        : '';
+    const replHint = params.proposedReplacementName
+      ? ` • Vorschlag Vertretung: ${params.proposedReplacementName}`
+      : ' • Vertretung noch einplanen';
+    const noteHint = params.note?.trim() ? ` — Hinweis: „${params.note.trim()}“` : '';
+
+    await createNotifications(
+      admins.map((admin) => ({
+        userId: admin._id,
+        type: 'absence_request' as NotificationType,
+        title: `${reasonLabel}-Antrag von ${requesterName}`,
+        body: `${requesterName} möchte ${periodLabel} ${reasonLabel} nehmen${dutyHint}${replHint}${noteHint}. Bitte im Pony-Plan mit Vertretung prüfen & genehmigen.`,
+        targetModule: 'pony' as ModuleId,
+        actorName: requesterName,
+      }))
+    );
+  } catch (err) {
+    console.error('notifyAdminsOfAbsenceRequest error:', err);
+  }
+}
+
+export async function notifyAbsenceDecision(params: {
+  requesterUserId: string;
+  requesterName: string;
+  adminName: string;
+  reason: UserAbsenceReason;
+  startDate: string;
+  endDate: string;
+  approved: boolean;
+  replacementUserId?: string | null;
+  replacementName?: string | null;
+  rejectionReason?: string | null;
+  affectedPonyCount?: number;
+}): Promise<void> {
+  try {
+    const reasonLabel = USER_ABSENCE_REASON_LABELS[params.reason] || params.reason;
+    const periodLabel =
+      params.startDate === params.endDate
+        ? `am ${formatYmdShortDe(params.startDate)}`
+        : `vom ${formatYmdShortDe(params.startDate)} bis ${formatYmdShortDe(params.endDate)}`;
+
+    const items: Array<{
+      userId: string;
+      type: NotificationType;
+      title: string;
+      body: string;
+      targetModule?: ModuleId | null;
+      actorName?: string | null;
+    }> = [];
+
+    if (params.approved) {
+      const replTxt = params.replacementName
+        ? ` Eingeplante Vertretung: ${params.replacementName}.`
+        : '';
+      items.push({
+        userId: params.requesterUserId,
+        type: 'absence_approved',
+        title: `${reasonLabel} genehmigt (${periodLabel})`,
+        body: `${params.adminName} hat deinen Antrag auf ${reasonLabel} ${periodLabel} genehmigt.${replTxt}`,
+        targetModule: 'pony',
+        actorName: params.adminName,
+      });
+
+      if (params.replacementUserId && params.replacementUserId !== params.requesterUserId) {
+        const dutyTxt =
+          params.affectedPonyCount && params.affectedPonyCount > 0
+            ? ` (${params.affectedPonyCount} Pony-Termin${params.affectedPonyCount > 1 ? 'e' : ''} übernommen)`
+            : '';
+        items.push({
+          userId: params.replacementUserId,
+          type: 'absence_approved',
+          title: `Vertretung eingeplant: ${params.requesterName}`,
+          body: `${params.adminName} hat dich als Vertretung für ${params.requesterName} (${reasonLabel} ${periodLabel}) eingeplant${dutyTxt}.`,
+          targetModule: 'pony',
+          actorName: params.adminName,
+        });
+      }
+    } else {
+      const whyTxt = params.rejectionReason?.trim()
+        ? ` Grund: „${params.rejectionReason.trim()}“`
+        : '';
+      items.push({
+        userId: params.requesterUserId,
+        type: 'absence_rejected',
+        title: `${reasonLabel}-Antrag abgelehnt`,
+        body: `${params.adminName} hat deinen Antrag auf ${reasonLabel} ${periodLabel} leider abgelehnt.${whyTxt}`,
+        targetModule: 'pony',
+        actorName: params.adminName,
+      });
+    }
+
+    await createNotifications(items);
+  } catch (err) {
+    console.error('notifyAbsenceDecision error:', err);
+  }
 }

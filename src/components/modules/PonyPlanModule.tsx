@@ -5,6 +5,7 @@ import {
   AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight,
   GripVertical, HandHeart, Plus, RefreshCw, Repeat, Settings2,
   Trash2, UserMinus, UserPlus, X, XCircle, Ghost, Check, ClipboardCheck, History, Smartphone, Table2, SlidersHorizontal,
+  Clock, HelpCircle, ShieldCheck, UserCheck,
 } from 'lucide-react';
 import {
   PonyAbsenceReason, PonyAssignmentRecord, PonyHorseRecord,
@@ -13,7 +14,7 @@ import {
 import { canManagePonyPlan, canViewPonyHistory } from '@/lib/roles';
 import {
   findAbsenceForUserOnDate, formatCareActivitiesText, formatYmdShortDe, getWeekParityInfo,
-  isFooterHorse, PONY_ABSENCE_LABELS, PONY_CARE_MOOD_MAP, PONY_RECURRENCE_LABELS, USER_ABSENCE_REASON_LABELS,
+  isFooterHorse, PONY_ABSENCE_LABELS, PONY_CARE_MOOD_MAP, PONY_RECURRENCE_BADGE_META, PONY_RECURRENCE_LABELS, USER_ABSENCE_REASON_LABELS,
 } from '@/lib/pony';
 import { formatDateYmd, getMondayOfWeek, hexToRgba, parseYmd } from '@/lib/shifts';
 import { IconPony } from '@/components/icons/HRIcons';
@@ -51,12 +52,16 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
   const [mobileSelectedDate, setMobileSelectedDate] = useState<string>(todayYmd);
   const [mobileDisplayMode, setMobileDisplayMode] = useState<'cards' | 'table'>('cards');
   const [mobileOptionsOpen, setMobileOptionsOpen] = useState<boolean>(false);
-  const [filterMode, setFilterMode] = useState<'all' | 'mine' | 'absent'>('all');
+  const isAdmin = user.role === 'admin';
+  const [filterMode, setFilterMode] = useState<'all' | 'mine' | 'absent' | 'uncertain'>('all');
 
   const [horses, setHorses] = useState<PonyHorseRecord[]>([]);
   const [assignments, setAssignments] = useState<PonyAssignmentRecord[]>([]);
   const [openAbsences, setOpenAbsences] = useState<PonyAssignmentRecord[]>([]);
   const [userAbsences, setUserAbsences] = useState<UserAbsenceRecord[]>([]);
+  const [pendingAbsences, setPendingAbsences] = useState<UserAbsenceRecord[]>([]);
+  const [approvalReplMap, setApprovalReplMap] = useState<Record<string, string>>({});
+  const [reviewingAbsenceId, setReviewingAbsenceId] = useState<string | null>(null);
   const [myChildIds, setMyChildIds] = useState<string[]>([]);
   const [isCurrentUserChild, setIsCurrentUserChild] = useState<boolean>(Boolean(user.isChild) || (user.parentUserIds || []).length > 0);
   const [myParentNames, setMyParentNames] = useState<string[]>([]);
@@ -83,6 +88,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
   const [bRecurrence, setBRecurrence] = useState<PonyRecurrenceMode>('none');
   const [bWeekdays, setBWeekdays] = useState<number[]>([]);
   const [bWeeksSpan, setBWeeksSpan] = useState<string>('8');
+  const [bIsUncertain, setBIsUncertain] = useState<boolean>(false);
   const [savingBook, setSavingBook] = useState<boolean>(false);
   const [modalError, setModalError] = useState<string | null>(null);
 
@@ -141,6 +147,17 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
         setAssignments(json.assignments || []);
         setOpenAbsences(json.openAbsences || []);
         setUserAbsences(json.userAbsences || []);
+        const pList: UserAbsenceRecord[] = json.pendingAbsences || [];
+        setPendingAbsences(pList);
+        setApprovalReplMap((prev) => {
+          const next = { ...prev };
+          for (const ab of pList) {
+            if (ab.approvalStatus === 'pending' && !(ab._id in next)) {
+              next[ab._id] = ab.replacementUserId || '';
+            }
+          }
+          return next;
+        });
         setMembers(json.members || []);
         if (typeof json.canManage === 'boolean') setCanManage(json.canManage);
         if (typeof json.isCurrentUserChild === 'boolean') setIsCurrentUserChild(json.isCurrentUserChild);
@@ -187,6 +204,9 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
       if (filterMode === 'absent' && !a.isAbsent) {
         continue;
       }
+      if (filterMode === 'uncertain' && !(a.isUncertain && !a.isAbsent)) {
+        continue;
+      }
       const key = `${a.horseId}|${a.date}`;
       const list = map.get(key) || [];
       list.push(a);
@@ -194,6 +214,109 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
     }
     return map;
   }, [assignments, filterMode, user._id]);
+
+  const uncertainCount = useMemo(
+    () => assignments.filter((a) => Boolean(a.isUncertain) && !a.isAbsent).length,
+    [assignments]
+  );
+
+  const adminPendingRequests = useMemo(
+    () => pendingAbsences.filter((ab) => ab.approvalStatus === 'pending'),
+    [pendingAbsences]
+  );
+
+  const ownPendingOrRejected = useMemo(
+    () =>
+      pendingAbsences.filter(
+        (ab) =>
+          ab.userId === user._id &&
+          (ab.approvalStatus === 'pending' || ab.approvalStatus === 'rejected')
+      ),
+    [pendingAbsences, user._id]
+  );
+
+  const isMemberAbsentInPeriod = useCallback(
+    (memberId: string, startDate: string, endDate: string): boolean => {
+      return userAbsences.some(
+        (ab) =>
+          (!ab.approvalStatus || ab.approvalStatus === 'approved') &&
+          ab.userId === memberId &&
+          ab.startDate <= endDate &&
+          ab.endDate >= startDate
+      );
+    },
+    [userAbsences]
+  );
+
+  const handleReviewPendingAbsence = async (
+    ab: UserAbsenceRecord,
+    action: 'approve' | 'reject'
+  ) => {
+    const chosenRepl = (approvalReplMap[ab._id] ?? ab.replacementUserId ?? '').trim();
+    let rejectionReason = '';
+
+    if (action === 'approve' && !chosenRepl) {
+      showToast('err', 'Bitte zuerst eine Vertretung auswählen, bevor Urlaub / Frei genehmigt wird.');
+      return;
+    }
+
+    if (action === 'reject') {
+      const input = window.prompt(
+        `Antrag (${USER_ABSENCE_REASON_LABELS[ab.reason]}) von ${ab.userDisplayName} ablehnen?\nOptionaler Grund:`,
+        ''
+      );
+      if (input === null) return;
+      rejectionReason = input;
+    }
+
+    setReviewingAbsenceId(ab._id);
+    try {
+      const res = await fetch(`/api/absences/${encodeURIComponent(ab._id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          replacementUserId: action === 'approve' ? chosenRepl || null : undefined,
+          rejectionReason: action === 'reject' ? rejectionReason : undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        showToast('err', json.error || 'Antrag konnte nicht bearbeitet werden.');
+        return;
+      }
+      showToast(
+        'ok',
+        action === 'approve'
+          ? `${USER_ABSENCE_REASON_LABELS[ab.reason]} für ${ab.userDisplayName} genehmigt & Vertretung eingeplant!`
+          : `Antrag von ${ab.userDisplayName} wurde abgelehnt.`
+      );
+      window.dispatchEvent(new CustomEvent('hr-absences-changed'));
+      await loadPlan(true);
+    } catch {
+      showToast('err', 'Netzwerkfehler bei der Genehmigung.');
+    } finally {
+      setReviewingAbsenceId(null);
+    }
+  };
+
+  const handleConfirmCertain = async (entry: PonyAssignmentRecord, scope: 'single' | 'series') => {
+    const res = await fetch(`/api/pony/${encodeURIComponent(entry._id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'confirm_certain', scope }),
+    });
+    if (res.ok) {
+      setBookModalOpen(false);
+      showToast(
+        'ok',
+        scope === 'series'
+          ? `Serie von ${entry.userDisplayName} bei ${entry.horseName} als sicher bestätigt!`
+          : `${entry.userDisplayName} bei ${entry.horseName} als sicher bestätigt!`
+      );
+      await loadPlan(true);
+    }
+  };
 
   const stepWeeks = (dir: -1 | 1) => {
     setCursorDate((prev) => {
@@ -217,6 +340,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
     setBRecurrence('none');
     setBWeekdays([wd]);
     setBWeeksSpan('8');
+    setBIsUncertain(false);
     setModalError(null);
     setBookModalOpen(true);
   };
@@ -229,6 +353,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
     setBRecurrence(entry.recurrence || 'none');
     setBWeekdays([(parseYmd(entry.date).getDay() + 6) % 7]);
     setBWeeksSpan('8');
+    setBIsUncertain(Boolean(entry.isUncertain));
     setModalError(null);
     setBookModalOpen(true);
   };
@@ -249,6 +374,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
             date: canManage ? bDate : undefined,
             userId: canManage ? bUserId : undefined,
             taskKind: 'misten_bewegen',
+            isUncertain: bIsUncertain,
           }),
         });
         const json = await res.json();
@@ -274,6 +400,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
           recurrence: bRecurrence,
           weekdays: bRecurrence !== 'none' ? bWeekdays : undefined,
           weeksCount: bRecurrence !== 'none' ? Number(bWeeksSpan) || 8 : 1,
+          isUncertain: bIsUncertain,
         }),
       });
       const json = await res.json();
@@ -332,6 +459,36 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
     if (!absenceTarget) return;
     setSavingAbsence(true);
     try {
+      if (!isAdmin && (absReason === 'urlaub' || absReason === 'frei')) {
+        const res = await fetch('/api/absences', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            userId: absenceTarget.userId,
+            reason: absReason,
+            note: absNote,
+            startDate: absenceTarget.date,
+            endDate: absenceTarget.date,
+            markPonyDutiesAbsent: true,
+            notifyChat: absNotifyChat,
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok) {
+          showToast('err', json.error || 'Antrag konnte nicht gesendet werden.');
+          return;
+        }
+        setAbsenceTarget(null);
+        setAbsNote('');
+        showToast(
+          'ok',
+          `${PONY_ABSENCE_LABELS[absReason]}-Antrag für ${formatYmdShortDe(absenceTarget.date)} wurde an den Admin gesendet!`
+        );
+        window.dispatchEvent(new CustomEvent('hr-absences-changed'));
+        await loadPlan(true);
+        return;
+      }
+
       const res = await fetch(`/api/pony/${encodeURIComponent(absenceTarget._id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -351,7 +508,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
       setAbsNote('');
       showToast(
         'ok',
-        `Abwesenheit fuer ${absenceTarget.horseName} gemeldet — Ersatz wird gesucht!`
+        `Abwesenheit für ${absenceTarget.horseName} gemeldet — Ersatz wird gesucht!`
       );
       await loadPlan(true);
     } finally {
@@ -619,9 +776,10 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
             <div className="grid grid-cols-2 gap-1.5">
               {(
                 [
-                  ['all', 'Alle Eintraege'],
+                  ['all', 'Alle Einträge'],
                   ['mine', 'Nur meine Tage'],
                   ['absent', `Ersatz (${openAbsences.length})`],
+                  ['uncertain', `Unsicher ? (${uncertainCount})`],
                 ] as const
               ).map(([id, lbl]) => (
                 <button
@@ -877,6 +1035,170 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
         </div>
       )}
 
+      {/* ADMIN GENEHMIGUNGS-BANNER: OFFENE URLAUBS- & FREI-ANTRAEGE (NUR ADMIN) */}
+      {isAdmin && adminPendingRequests.length > 0 && (
+        <div className="rounded-2xl bg-orange-50 dark:bg-orange-950/40 border-2 border-orange-500 p-3.5 space-y-2.5 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold text-orange-900 dark:text-orange-200">
+            <span className="flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-orange-500 shrink-0" />
+              Offene Urlaubs- &amp; Frei-Anträge ({adminPendingRequests.length})
+            </span>
+            <span className="text-[11px] font-medium opacity-85">
+              Genehmigung erst möglich, wenn eine Vertretung ausgewählt &amp; eingeplant ist
+            </span>
+          </div>
+
+          <div className="space-y-2">
+            {adminPendingRequests.map((ab) => {
+              const chosenRepl = approvalReplMap[ab._id] ?? ab.replacementUserId ?? '';
+              const duties = ab.affectedDuties || [];
+              const busy = reviewingAbsenceId === ab._id;
+
+              return (
+                <div
+                  key={ab._id}
+                  className="rounded-xl bg-white dark:bg-[#23262B] border border-orange-400/80 dark:border-orange-700/80 p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 text-xs shadow-sm"
+                >
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="font-extrabold text-sm flex flex-wrap items-center gap-1.5">
+                      <span>{ab.userDisplayName}</span>
+                      <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-orange-500 text-white">
+                        {USER_ABSENCE_REASON_LABELS[ab.reason]}
+                      </span>
+                      <span className="text-[11px] font-bold text-[#1473e6] dark:text-[#60A5FA]">
+                        • {formatYmdShortDe(ab.startDate)}
+                        {ab.startDate !== ab.endDate ? ` – ${formatYmdShortDe(ab.endDate)}` : ''}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[#555555] dark:text-[#C4CBD4]">
+                      {duties.length > 0 ? (
+                        <>
+                          Betroffene Pony-Termine ({duties.length}):{' '}
+                          <strong>
+                            {duties
+                              .slice(0, 5)
+                              .map((d) => `${formatYmdShortDe(d.date).slice(0, 5)} ${d.horseName}`)
+                              .join(', ')}
+                            {duties.length > 5 ? ` +${duties.length - 5}` : ''}
+                          </strong>
+                        </>
+                      ) : (
+                        <span>Keine Pony-Termine in diesem Zeitraum eingetragen</span>
+                      )}
+                      {ab.note ? ` — „${ab.note}“` : ''}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-1">
+                      <UserCheck className="h-3.5 w-3.5 text-orange-500 shrink-0" />
+                      <select
+                        value={chosenRepl}
+                        onChange={(e) =>
+                          setApprovalReplMap((prev) => ({
+                            ...prev,
+                            [ab._id]: e.target.value,
+                          }))
+                        }
+                        className="rounded-lg border border-orange-400 dark:border-orange-600 bg-[#F7F7F7] dark:bg-[#1B1E23] px-2.5 py-1.5 text-xs font-semibold min-w-[180px]"
+                      >
+                        <option value="">— Vertretung einplanen * —</option>
+                        {members
+                          .filter((m) => m._id !== ab.userId)
+                          .map((m) => {
+                            const unavailable = isMemberAbsentInPeriod(
+                              m._id,
+                              ab.startDate,
+                              ab.endDate
+                            );
+                            return (
+                              <option key={m._id} value={m._id} disabled={unavailable}>
+                                {unavailable
+                                  ? `✖ ${m.displayName} (abwesend)`
+                                  : `${m.displayName} (@${m.username})`}
+                              </option>
+                            );
+                          })}
+                      </select>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={busy || !chosenRepl}
+                      onClick={() => void handleReviewPendingAbsence(ab, 'approve')}
+                      title={
+                        chosenRepl
+                          ? 'Antrag genehmigen & Vertretung fest im Plan eintragen'
+                          : 'Bitte zuerst eine Vertretung auswählen'
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 text-white px-3 py-1.5 text-xs font-extrabold shadow-sm"
+                    >
+                      <Check className="h-3.5 w-3.5" /> Genehmigen
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleReviewPendingAbsence(ab, 'reject')}
+                      className="inline-flex items-center gap-1 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-45 text-white px-2.5 py-1.5 text-xs font-bold"
+                    >
+                      <X className="h-3.5 w-3.5" /> Ablehnen
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* STATUS-HINWEIS FUER EIGENE OFFENE ODER ABGELEHNTE URLAUBS-/FREI-ANTRAEGE */}
+      {!isAdmin && ownPendingOrRejected.length > 0 && (
+        <div className="space-y-1.5">
+          {ownPendingOrRejected.map((ab) => {
+            const isRej = ab.approvalStatus === 'rejected';
+            return (
+              <div
+                key={ab._id}
+                className={`rounded-xl px-3.5 py-2 border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                  isRej
+                    ? 'bg-rose-500/12 border-rose-500/60 text-rose-800 dark:text-rose-200'
+                    : 'bg-orange-500/12 border-orange-500/60 text-orange-900 dark:text-orange-200'
+                }`}
+              >
+                <div className="flex items-center gap-2 font-semibold min-w-0">
+                  {isRej ? (
+                    <XCircle className="h-4 w-4 text-rose-500 shrink-0" />
+                  ) : (
+                    <Clock className="h-4 w-4 text-orange-500 shrink-0" />
+                  )}
+                  <span>
+                    {isRej
+                      ? `Dein ${USER_ABSENCE_REASON_LABELS[ab.reason]}-Antrag (${formatYmdShortDe(ab.startDate)} – ${formatYmdShortDe(ab.endDate)}) wurde abgelehnt${ab.rejectionReason ? `: „${ab.rejectionReason}“` : '.'}`
+                      : `Dein ${USER_ABSENCE_REASON_LABELS[ab.reason]}-Antrag (${formatYmdShortDe(ab.startDate)} – ${formatYmdShortDe(ab.endDate)}) wartet auf Admin-Genehmigung & Vertretung.`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await fetch(`/api/absences/${encodeURIComponent(ab._id)}`, {
+                      method: 'DELETE',
+                    });
+                    if (res.ok) {
+                      showToast('ok', isRej ? 'Hinweis entfernt.' : 'Antrag zurückgezogen.');
+                      await loadPlan(true);
+                    }
+                  }}
+                  className="rounded-lg border border-current/30 px-2.5 py-1 text-[11px] font-bold hover:bg-black/10 shrink-0"
+                >
+                  {isRej ? 'Ausblenden' : 'Zurückziehen'}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* OFFENE ABWESENHEITEN / ERSATZ-SUCHE BANNER (inkl. 1-Klick Zeitraum-Vertretung!) */}
       {openAbsences.length > 0 && (
         <div className="rounded-2xl bg-rose-50 dark:bg-rose-950/45 border-2 border-rose-400 dark:border-rose-700 p-3.5 space-y-2.5 shadow-sm">
@@ -969,6 +1291,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
               ['all', 'Alle Einträge'],
               ['mine', 'Meine Ponys'],
               ['absent', `Ersatz / Ausfälle (${openAbsences.length})`],
+              ['uncertain', `Unsicher ? (${uncertainCount})`],
             ] as const
           ).map(([id, lbl]) => (
             <button
@@ -977,7 +1300,11 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
               onClick={() => setFilterMode(id)}
               className={`px-2.5 py-1 rounded-full text-[11.5px] font-semibold border transition ${
                 filterMode === id
-                  ? 'bg-[#2E3238] text-white border-[#2E3238] dark:bg-[#1473e6] dark:border-[#1473e6]'
+                  ? id === 'uncertain'
+                    ? 'bg-orange-500 text-white border-orange-500'
+                    : 'bg-[#2E3238] text-white border-[#2E3238] dark:bg-[#1473e6] dark:border-[#1473e6]'
+                  : id === 'uncertain' && uncertainCount > 0
+                  ? 'bg-orange-500/15 text-orange-700 dark:text-orange-300 border-orange-500/50 hover:bg-orange-500/25'
                   : 'bg-[#EDEDED] dark:bg-[#323232] border-[#B8B8B8] dark:border-[#4A4A4A] hover:border-[#1473e6]'
               }`}
             >
@@ -1053,9 +1380,14 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                       <div className="min-w-0">
                         <div className="font-extrabold truncate flex items-center gap-1.5">
                           <span>{ab.userDisplayName}</span>
-                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-rose-600 text-white">
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-600 text-white leading-none">
                             {USER_ABSENCE_REASON_LABELS[ab.reason]}
                           </span>
+                          {ab.replacementUserDisplayName && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-600/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40 leading-none">
+                              Vertr.: {ab.replacementUserDisplayName}
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] opacity-85 mt-0.5">
                           {formatYmdShortDe(ab.startDate)} – {formatYmdShortDe(ab.endDate)}
@@ -1353,6 +1685,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                                     item.userId === user._id ||
                                     item.replacementUserId === user._id;
                                   const isGhostPending = item.approvalStatus === 'pending_parent';
+                                  const isUncertain = Boolean(item.isUncertain) && !item.isAbsent;
                                   const isMyChildsEntry = myChildIds.includes(item.userId);
                                   const needsReplacement =
                                     item.isAbsent && !item.replacementUserId;
@@ -1366,6 +1699,10 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                                   const canDoc =
                                     canManage ||
                                     (!needsReplacement && !isGhostPending && isEffectiveCarer);
+                                  const recBadge =
+                                    item.recurrence !== 'none'
+                                      ? PONY_RECURRENCE_BADGE_META[item.recurrence]
+                                      : null;
                                   const docTooltip = item.careCompleted
                                     ? `${formatCareActivitiesText(item.careActivities) || 'Erledigt'}${
                                         item.careNote ? ` • Notiz: ${item.careNote}` : ''
@@ -1386,6 +1723,8 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                                         setDragOverCellKey(null);
                                       }}
                                       title={`${item.userDisplayName}${
+                                        isUncertain ? ' (Noch unsicher ?)' : ''
+                                      }${
                                         item.recurrence !== 'none'
                                           ? ` • ${PONY_RECURRENCE_LABELS[item.recurrence]}`
                                           : ''
@@ -1405,6 +1744,8 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                                           ? 'bg-rose-500/15 border-rose-500 text-rose-950 dark:text-rose-100'
                                           : hasReplacement
                                           ? 'bg-emerald-500/15 border-emerald-500/80'
+                                          : isUncertain
+                                          ? 'bg-orange-500/15 dark:bg-orange-500/20 border-orange-500 dark:border-orange-400'
                                           : item.careCompleted
                                           ? 'bg-emerald-500/10 border-emerald-500/70'
                                           : isMine
@@ -1422,29 +1763,36 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                                             <Ghost className="h-3 w-3 text-amber-500 shrink-0" />
                                           )}
                                           <span
-                                            className={`text-[13px] font-extrabold leading-tight tracking-tight truncate text-[#141414] dark:text-white ${
-                                              needsReplacement ? 'line-through opacity-75' : ''
+                                            className={`text-[13px] font-extrabold leading-tight tracking-tight truncate ${
+                                              needsReplacement
+                                                ? 'line-through opacity-75 text-[#141414] dark:text-white'
+                                                : isUncertain
+                                                ? 'text-orange-700 dark:text-orange-200'
+                                                : 'text-[#141414] dark:text-white'
                                             }`}
                                           >
                                             {item.userDisplayName}
                                           </span>
+                                          {isUncertain && (
+                                            <span
+                                              title="Noch unsicher – Termin noch nicht fest zugesagt"
+                                              className="inline-flex items-center justify-center h-4 min-w-[16px] px-1 rounded-full bg-orange-500 text-white text-[10px] font-black leading-none shrink-0 shadow-sm"
+                                            >
+                                              ?
+                                            </span>
+                                          )}
                                         </div>
 
-                                        {(item.recurrence !== 'none' || canDoc || item.careCompleted) && (
+                                        {(recBadge || canDoc || item.careCompleted) && (
                                           <div className="flex items-center justify-between 2xl:justify-end gap-1 shrink-0">
-                                            {item.recurrence !== 'none' ? (
+                                            {recBadge ? (
                                               <span
-                                                title={PONY_RECURRENCE_LABELS[item.recurrence]}
-                                                className="inline-flex items-center gap-0.5 text-[9.5px] font-bold px-1 py-0.5 rounded bg-black/10 dark:bg-white/10 text-[#444444] dark:text-[#C5CCD6]"
+                                                title={recBadge.title}
+                                                style={{ backgroundColor: recBadge.colorHex }}
+                                                className="inline-flex items-center gap-0.5 text-[9.5px] font-extrabold px-1.5 py-0.5 rounded text-white leading-none shadow-sm whitespace-nowrap"
                                               >
                                                 <Repeat className="h-2.5 w-2.5 shrink-0" />
-                                                <span className="2xl:hidden">
-                                                  {item.recurrence === 'weekly_a'
-                                                    ? 'Wo. A'
-                                                    : item.recurrence === 'weekly_b'
-                                                    ? 'Wo. B'
-                                                    : 'Wöch.'}
-                                                </span>
+                                                <span>{recBadge.shortLabel}</span>
                                               </span>
                                             ) : (
                                               <span className="2xl:hidden" />
@@ -1656,12 +2004,39 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                           Abwesend ({editingEntry.absenceReason ? PONY_ABSENCE_LABELS[editingEntry.absenceReason] : 'Ausfall'}) — Ersatz gesucht!
                         </span>
                       )
+                    ) : editingEntry.isUncertain ? (
+                      <span className="text-orange-600 dark:text-orange-400 font-extrabold inline-flex items-center gap-1">
+                        <HelpCircle className="h-3.5 w-3.5" />
+                        Noch unsicher (?)
+                      </span>
                     ) : (
                       <span className="text-emerald-600 dark:text-emerald-400 font-bold">Aktiv eingeteilt</span>
                     )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
+                    {editingEntry.isUncertain &&
+                      !editingEntry.isAbsent &&
+                      (editingEntry.userId === user._id || canManage || myChildIds.includes(editingEntry.userId)) && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void handleConfirmCertain(editingEntry, 'single')}
+                            className="inline-flex items-center gap-1 rounded-lg bg-orange-500 hover:bg-orange-600 text-white px-3 py-1.5 font-bold shadow-sm"
+                          >
+                            <Check className="h-3.5 w-3.5" /> Als sicher bestätigen
+                          </button>
+                          {editingEntry.seriesId && (
+                            <button
+                              type="button"
+                              onClick={() => void handleConfirmCertain(editingEntry, 'series')}
+                              className="inline-flex items-center gap-1 rounded-lg border border-orange-500 text-orange-700 dark:text-orange-300 hover:bg-orange-500/15 px-2.5 py-1.5 font-bold"
+                            >
+                              <Check className="h-3.5 w-3.5" /> Ganze Serie sicher
+                            </button>
+                          )}
+                        </>
+                      )}
                     {(canManage ||
                       (!(editingEntry.isAbsent && !editingEntry.replacementUserId) &&
                         editingEntry.approvalStatus !== 'pending_parent' &&
@@ -1878,8 +2253,35 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                 })()}
               </div>
 
+              {/* Option: Noch unsicher (?) — orange markiert mit Fragezeichen */}
+              <label
+                className={`flex items-start gap-2.5 rounded-xl border-2 px-3.5 py-2.5 cursor-pointer transition ${
+                  bIsUncertain
+                    ? 'bg-orange-500/15 border-orange-500 text-orange-950 dark:text-orange-100'
+                    : 'bg-[#E6E6E6] dark:bg-[#262A30] border-[#C4C4C4] dark:border-[#444A54] hover:border-orange-500/60'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={bIsUncertain}
+                  onChange={(e) => setBIsUncertain(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-orange-500 shrink-0"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="font-extrabold text-xs flex items-center gap-1.5">
+                    <span>Noch unsicher (vielleicht / unter Vorbehalt)</span>
+                    <span className="inline-flex items-center justify-center h-4 min-w-[16px] px-1 rounded-full bg-orange-500 text-white text-[10px] font-black leading-none">
+                      ?
+                    </span>
+                  </div>
+                  <div className="text-[11px] opacity-80 mt-0.5">
+                    Wird im Pony-Plan orange mit einem Fragezeichen hinter dem Namen markiert, bis der Termin fest zugesagt ist.
+                  </div>
+                </div>
+              </label>
+
               <div className="rounded-lg bg-[#E4E4E4] dark:bg-[#262A30] border border-[#C8C8C8] dark:border-[#424852] px-3 py-2 text-[11px] text-[#555555] dark:text-[#A8B0BA]">
-                <strong>Hinweis:</strong> Welche Pflegearbeiten erledigt wurden (Misten, Fuettern, Bewegen, Besonderheiten) traegst du spaeter einfach ueber den Button <strong>„Doku“</strong> ein.
+                <strong>Hinweis:</strong> Welche Pflegearbeiten erledigt wurden (Misten, Füttern, Bewegen, Besonderheiten) trägst du später einfach über den Button <strong>„Doku“</strong> ein.
               </div>
 
               {/* Woechentliche Wiederholung (z. B. Montag & Donnerstag, Woche A / B / Alle) */}
@@ -2071,13 +2473,26 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                 />
               </div>
 
+              {!isAdmin && (absReason === 'urlaub' || absReason === 'frei') && (
+                <div className="rounded-xl bg-orange-500/12 border border-orange-500/50 px-3 py-2 text-[11px] text-orange-900 dark:text-orange-200 font-semibold flex items-start gap-2">
+                  <ShieldCheck className="h-4 w-4 text-orange-500 shrink-0 mt-0.5" />
+                  <span>
+                    Urlaub &amp; Frei werden als Antrag an den Admin gesendet und erst genehmigt, sobald eine Vertretung eingeplant ist.
+                  </span>
+                </div>
+              )}
+
               <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
                 <input
                   type="checkbox"
                   checked={absNotifyChat}
                   onChange={(e) => setAbsNotifyChat(e.target.checked)}
                 />
-                <span>Automatisch im Team-Chat („Allgemein“) nach Ersatz fragen</span>
+                <span>
+                  {!isAdmin && (absReason === 'urlaub' || absReason === 'frei')
+                    ? 'Nach Admin-Genehmigung im Team-Chat („Allgemein“) informieren'
+                    : 'Automatisch im Team-Chat („Allgemein“) nach Ersatz fragen'}
+                </span>
               </label>
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#CCCCCC] dark:border-[#444444]">
@@ -2093,7 +2508,11 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                   disabled={savingAbsence}
                   className="rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold px-4 py-1.5"
                 >
-                  {savingAbsence ? 'Meldet...' : 'Abwesend melden'}
+                  {savingAbsence
+                    ? 'Sendet...'
+                    : !isAdmin && (absReason === 'urlaub' || absReason === 'frei')
+                    ? 'Antrag an Admin senden'
+                    : 'Abwesend melden'}
                 </button>
               </div>
             </form>

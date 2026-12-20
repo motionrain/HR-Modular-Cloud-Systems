@@ -294,9 +294,31 @@ export const PONY_RECURRENCE_LABELS: Record<PonyRecurrenceMode, string> = {
   weekly_b: 'Nur Woche B (ungerade Kalenderwochen)',
 };
 
+export const PONY_RECURRENCE_BADGE_META: Record<
+  Exclude<PonyRecurrenceMode, 'none'>,
+  { shortLabel: string; colorHex: string; title: string }
+> = {
+  weekly_a: {
+    shortLabel: 'Woch. A',
+    colorHex: '#087ED2',
+    title: 'Nur Woche A (gerade Kalenderwochen)',
+  },
+  weekly_b: {
+    shortLabel: 'Woch. B',
+    colorHex: '#862FE4',
+    title: 'Nur Woche B (ungerade Kalenderwochen)',
+  },
+  weekly_all: {
+    shortLabel: 'Wöchent.',
+    colorHex: '#4B5563',
+    title: 'Wöchentlich (jede Woche — A & B)',
+  },
+};
+
 export const PONY_ABSENCE_LABELS: Record<PonyAbsenceReason, string> = {
   krankheit: 'Krankheit',
   urlaub: 'Urlaub / Verreist',
+  frei: 'Frei',
   schule_arbeit: 'Schule / Arbeit',
   sonstiges: 'Sonstiger Grund',
 };
@@ -304,8 +326,16 @@ export const PONY_ABSENCE_LABELS: Record<PonyAbsenceReason, string> = {
 export const USER_ABSENCE_REASON_LABELS: Record<UserAbsenceReason, string> = {
   krankheit: 'Krank',
   urlaub: 'Urlaub',
+  frei: 'Frei',
   sonstiges: 'Sonstiges',
 };
+
+export function isAbsenceApproved(
+  ab?: Pick<UserAbsenceRecord, 'approvalStatus'> | null
+): boolean {
+  if (!ab) return false;
+  return !ab.approvalStatus || ab.approvalStatus === 'approved';
+}
 
 export function findAbsenceForUserOnDate(
   absences: UserAbsenceRecord[],
@@ -313,6 +343,7 @@ export function findAbsenceForUserOnDate(
   ymd: string
 ): UserAbsenceRecord | null {
   for (const ab of absences) {
+    if (!isAbsenceApproved(ab)) continue;
     if (ab.userId === userId && ab.startDate <= ymd && ab.endDate >= ymd) {
       return ab;
     }

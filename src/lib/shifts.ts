@@ -412,7 +412,11 @@ export function getShiftUserAbsence(
   }
   if (globalAbsences && globalAbsences.length > 0 && shift.date) {
     const globalMatch = globalAbsences.find(
-      (a) => a.userId === userId && a.startDate <= shift.date && a.endDate >= shift.date
+      (a) =>
+        (!a.approvalStatus || a.approvalStatus === 'approved') &&
+        a.userId === userId &&
+        a.startDate <= shift.date &&
+        a.endDate >= shift.date
     );
     if (globalMatch) {
       return { reason: globalMatch.reason, note: globalMatch.note, source: 'global' };

@@ -18,7 +18,7 @@ export async function GET() {
     const { users, userAbsences } = await getCollections();
     const [list, absences, roleSettings] = await Promise.all([
       users.find({ active: true }).toArray(),
-      userAbsences.find({ endDate: { $gte: todayStr } }).sort({ startDate: 1 }).toArray(),
+      userAbsences.find({ endDate: { $gte: todayStr }, approvalStatus: { $nin: ['pending', 'rejected'] } }).sort({ startDate: 1 }).toArray(),
       getRoleManagerSettings(),
     ]);
 

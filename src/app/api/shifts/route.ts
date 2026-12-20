@@ -158,7 +158,7 @@ export async function GET(req: NextRequest) {
       shifts.find(statsFilter).sort({ date: 1, startTime: 1 }).limit(8000).toArray(),
       users.find({ active: true }).toArray(),
       getOrSeedCategories(),
-      userAbsences.find({ endDate: { $gte: formatDateYmd(new Date()) } }).sort({ startDate: 1 }).toArray(),
+      userAbsences.find({ endDate: { $gte: formatDateYmd(new Date()) }, approvalStatus: { $nin: ['pending', 'rejected'] } }).sort({ startDate: 1 }).toArray(),
     ]);
 
     activeUsers.sort((a, b) => {

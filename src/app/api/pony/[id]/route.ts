@@ -13,7 +13,7 @@ export const dynamic = 'force-dynamic';
 
 const patchAssignmentSchema = z.object({
   action: z
-    .enum(['edit', 'move', 'absent', 'cancel_absent', 'takeover', 'cancel_takeover', 'parent_approve', 'parent_takeover', 'document'])
+    .enum(['edit', 'move', 'absent', 'cancel_absent', 'takeover', 'cancel_takeover', 'parent_approve', 'parent_takeover', 'document', 'confirm_certain'])
     .optional()
     .default('edit'),
   scope: z.enum(['single', 'series']).optional().default('single'),
@@ -24,7 +24,8 @@ const patchAssignmentSchema = z.object({
     .enum(['misten_bewegen', 'misten', 'bewegen', 'fuettern', 'pflege'])
     .optional(),
   note: z.string().max(300).optional(),
-  absenceReason: z.enum(['krankheit', 'urlaub', 'schule_arbeit', 'sonstiges']).optional(),
+  isUncertain: z.boolean().optional(),
+  absenceReason: z.enum(['krankheit', 'urlaub', 'frei', 'schule_arbeit', 'sonstiges']).optional(),
   absenceNote: z.string().max(300).optional(),
   notifyChat: z.boolean().optional().default(true),
   careCompleted: z.boolean().optional(),
@@ -89,6 +90,7 @@ export async function PATCH(
         userId: existing.userId,
         startDate: { $lte: nextDate },
         endDate: { $gte: nextDate },
+        approvalStatus: { $nin: ['pending', 'rejected'] },
       });
       if (conflictAbs) {
         return NextResponse.json(
@@ -140,6 +142,16 @@ export async function PATCH(
 
       const reason = d.absenceReason || 'krankheit';
       const absNote = (d.absenceNote || '').trim();
+
+      if (user.role !== 'admin' && (reason === 'urlaub' || reason === 'frei')) {
+        return NextResponse.json(
+          {
+            error:
+              'Urlaub und Frei muessen als Antrag ueber „Abwesend melden“ gestellt werden, damit der Admin benachrichtigt wird und eine Vertretung einplanen kann.',
+          },
+          { status: 400 }
+        );
+      }
 
       await ponyAssignments.updateOne(
         { _id: id },
@@ -235,6 +247,7 @@ export async function PATCH(
         userId: user._id,
         startDate: { $lte: existing.date },
         endDate: { $gte: existing.date },
+        approvalStatus: { $nin: ['pending', 'rejected'] },
       });
       if (selfAbs) {
         return NextResponse.json(
@@ -485,6 +498,39 @@ export async function PATCH(
       return NextResponse.json({ assignment: updated });
     }
 
+    // 5e. Unsicheren Termin als sicher bestaetigen (Einzeltermin oder komplette Serie)
+    if (d.action === 'confirm_certain') {
+      if (!isOwner && !isParentOfEntry && !isManager) {
+        return NextResponse.json({ error: 'Keine Berechtigung.' }, { status: 403 });
+      }
+      if (d.scope === 'series' && existing.seriesId) {
+        const res = await ponyAssignments.updateMany(
+          { seriesId: existing.seriesId, userId: existing.userId, date: { $gte: existing.date } },
+          { $set: { isUncertain: false, updatedAt: now } }
+        );
+        await recordActivity({
+          action: 'pony_updated',
+          actor: user,
+          details: `${existing.userDisplayName} bei ${existing.horseName} (${res.modifiedCount || 1} Termine) als sicher bestaetigt.`,
+        });
+        const updated = await ponyAssignments.findOne({ _id: id });
+        publishRealtimeEvent({ topic: 'pony', action: 'updated', actorId: user._id });
+        return NextResponse.json({ assignment: updated, count: res.modifiedCount || 1 });
+      }
+      await ponyAssignments.updateOne(
+        { _id: id },
+        { $set: { isUncertain: false, updatedAt: now } }
+      );
+      await recordActivity({
+        action: 'pony_updated',
+        actor: user,
+        details: `${existing.userDisplayName} bei ${existing.horseName} am ${existing.date} als sicher bestaetigt.`,
+      });
+      const updated = await ponyAssignments.findOne({ _id: id });
+      publishRealtimeEvent({ topic: 'pony', action: 'updated', actorId: user._id });
+      return NextResponse.json({ assignment: updated, count: 1 });
+    }
+
     // 6. Standard-Bearbeitung (Aufgabe / Notiz / Eltern- oder Admin-Umplanung)
     if (!isOwner && !isParentOfEntry && !isManager) {
       return NextResponse.json(
@@ -496,6 +542,7 @@ export async function PATCH(
     const updates: Record<string, unknown> = { updatedAt: now };
     if (d.taskKind !== undefined) updates.taskKind = d.taskKind;
     if (d.note !== undefined) updates.note = d.note.trim();
+    if (d.isUncertain !== undefined) updates.isUncertain = Boolean(d.isUncertain);
 
     if ((isParentOfEntry || isManager) && existing.approvalStatus === 'pending_parent') {
       updates.approvalStatus = 'approved';

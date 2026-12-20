@@ -73,6 +73,7 @@ export async function POST(req: NextRequest) {
         userId: user._id,
         startDate: { $lte: lastDate },
         endDate: { $gte: firstDate },
+        approvalStatus: { $nin: ['pending', 'rejected'] },
       })
       .toArray();
 

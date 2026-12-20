@@ -8,7 +8,7 @@ import {
 import { PonyAssignmentRecord, PonyHorseRecord, PublicUser } from '@/types';
 import {
   formatCareActivitiesText, getWeekParityInfo, isFooterHorse,
-  PONY_ABSENCE_LABELS, PONY_CARE_MOOD_MAP,
+  PONY_ABSENCE_LABELS, PONY_CARE_MOOD_MAP, PONY_RECURRENCE_BADGE_META,
 } from '@/lib/pony';
 import { formatDateYmd, parseYmd } from '@/lib/shifts';
 
@@ -371,6 +371,7 @@ export function PonyMobileView({
                   const isMine =
                     item.userId === user._id || item.replacementUserId === user._id;
                   const isGhostPending = item.approvalStatus === 'pending_parent';
+                  const isUncertain = Boolean(item.isUncertain) && !item.isAbsent;
                   const isMyChildsEntry = myChildIds.includes(item.userId);
                   const needsReplacement = item.isAbsent && !item.replacementUserId;
                   const hasReplacement = item.isAbsent && Boolean(item.replacementUserId);
@@ -380,6 +381,10 @@ export function PonyMobileView({
                       : !item.isAbsent && item.userId === user._id;
                   const canDoc =
                     canManage || (!needsReplacement && !isGhostPending && isEffectiveCarer);
+                  const recBadge =
+                    item.recurrence !== 'none'
+                      ? PONY_RECURRENCE_BADGE_META[item.recurrence]
+                      : null;
 
                   return (
                     <div
@@ -394,6 +399,8 @@ export function PonyMobileView({
                           ? 'bg-rose-500/15 border-rose-500'
                           : hasReplacement
                           ? 'bg-emerald-500/15 border-emerald-500/80'
+                          : isUncertain
+                          ? 'bg-orange-500/15 dark:bg-orange-500/20 border-orange-500'
                           : item.careCompleted
                           ? 'bg-emerald-500/10 border-emerald-500/70'
                           : isMine
@@ -402,20 +409,37 @@ export function PonyMobileView({
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                           {isGhostPending && (
                             <Ghost className="h-4 w-4 text-amber-500 shrink-0" />
                           )}
                           <span
-                            className={`text-base font-extrabold truncate text-[#141414] dark:text-white ${
-                              needsReplacement ? 'line-through opacity-75' : ''
+                            className={`text-base font-extrabold truncate ${
+                              needsReplacement
+                                ? 'line-through opacity-75 text-[#141414] dark:text-white'
+                                : isUncertain
+                                ? 'text-orange-700 dark:text-orange-200'
+                                : 'text-[#141414] dark:text-white'
                             }`}
                           >
                             {item.userDisplayName}
                           </span>
-                          {item.recurrence !== 'none' && (
-                            <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/15 shrink-0">
-                              <Repeat className="h-3 w-3" />
+                          {isUncertain && (
+                            <span
+                              title="Noch unsicher – Termin noch nicht fest zugesagt"
+                              className="inline-flex items-center justify-center h-5 min-w-[20px] px-1 rounded-full bg-orange-500 text-white text-xs font-black leading-none shrink-0 shadow-sm"
+                            >
+                              ?
+                            </span>
+                          )}
+                          {recBadge && (
+                            <span
+                              title={recBadge.title}
+                              style={{ backgroundColor: recBadge.colorHex }}
+                              className="inline-flex items-center gap-1 text-[10.5px] font-extrabold px-2 py-0.5 rounded-md text-white shadow-sm shrink-0"
+                            >
+                              <Repeat className="h-3 w-3 shrink-0" />
+                              <span>{recBadge.shortLabel}</span>
                             </span>
                           )}
                         </div>

@@ -340,6 +340,9 @@ export type ActivityAction =
   | 'pony_absence'
   | 'pony_takeover'
   | 'absence_created'
+  | 'absence_requested'
+  | 'absence_approved'
+  | 'absence_rejected'
   | 'absence_deleted'
   | 'shift_joined'
   | 'shift_left'
@@ -717,7 +720,7 @@ export type PonyCareMood = 'sehr_gut' | 'gut' | 'mittel' | 'nicht_gut' | 'unzufr
 
 export type PonyRecurrenceMode = 'none' | 'weekly_all' | 'weekly_a' | 'weekly_b';
 
-export type PonyAbsenceReason = 'krankheit' | 'urlaub' | 'schule_arbeit' | 'sonstiges';
+export type PonyAbsenceReason = 'krankheit' | 'urlaub' | 'frei' | 'schule_arbeit' | 'sonstiges';
 
 export interface PonyHorseRecord {
   _id: string;
@@ -743,6 +746,8 @@ export interface PonyAssignmentRecord {
   taskKind: PonyTaskKind;
   note: string;
   recurrence: PonyRecurrenceMode;
+  /** true = Benutzer ist sich noch unsicher (orange mit '?' im Plan markiert) */
+  isUncertain?: boolean;
   /** 'pending_parent' = Geistereintrag des Kindes, wartet auf Bestaetigung der Eltern */
   approvalStatus?: 'approved' | 'pending_parent';
   approvedBy?: string | null;
@@ -776,7 +781,18 @@ export interface PonyAssignmentRecord {
    Globale Benutzer-Abwesenheiten (Krank / Urlaub / Sonstiges -> Sperre in Planung)
    ============================================================================ */
 
-export type UserAbsenceReason = 'krankheit' | 'urlaub' | 'sonstiges';
+export type UserAbsenceReason = 'krankheit' | 'urlaub' | 'frei' | 'sonstiges';
+
+export type UserAbsenceApprovalStatus = 'approved' | 'pending' | 'rejected';
+
+export interface UserAbsenceAffectedDuty {
+  _id: string;
+  date: string;
+  horseId: string;
+  horseName: string;
+  replacementUserId?: string | null;
+  replacementUserDisplayName?: string | null;
+}
 
 export interface UserAbsenceRecord {
   _id: string;
@@ -787,6 +803,23 @@ export interface UserAbsenceRecord {
   note: string;
   startDate: string; // YYYY-MM-DD (inklusive)
   endDate: string;   // YYYY-MM-DD (inklusive)
+  /** 'pending' = Urlaubs-/Frei-Antrag wartet auf Admin-Zustimmung & Vertretung */
+  approvalStatus?: UserAbsenceApprovalStatus;
+  /** Eingeplante oder vorgeschlagene Vertretung fuer Urlaub / Frei */
+  replacementUserId?: string | null;
+  replacementUserDisplayName?: string | null;
+  replacementUsername?: string | null;
+  markPonyDutiesAbsent?: boolean;
+  notifyChat?: boolean;
+  approvedBy?: string | null;
+  approvedByName?: string | null;
+  approvedAt?: string | null;
+  rejectedBy?: string | null;
+  rejectedByName?: string | null;
+  rejectedAt?: string | null;
+  rejectionReason?: string | null;
+  /** Von der API angereicherte Liste betroffener Pony-Termine */
+  affectedDuties?: UserAbsenceAffectedDuty[];
   createdBy: string;
   createdByName: string;
   createdAt: string;
@@ -990,6 +1023,9 @@ export interface WeatherLocationRecord {
 export type NotificationType =
   | 'shift_assigned'
   | 'shift_absence'
+  | 'absence_request'
+  | 'absence_approved'
+  | 'absence_rejected'
   | 'event_published'
   | 'chat_message'
   | 'account_welcome'

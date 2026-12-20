@@ -18,7 +18,7 @@ import {
 } from '@/lib/pony';
 import { formatDateYmd } from '@/lib/shifts';
 import { notifyParentsDirectChat } from '@/lib/parent-notify';
-import { PonyAssignmentRecord, PonyHorseRecord } from '@/types';
+import { PonyAssignmentRecord, PonyHorseRecord, UserAbsenceAffectedDuty } from '@/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -34,6 +34,7 @@ const createAssignmentSchema = z.object({
   weekdays: z.array(z.number().int().min(0).max(6)).optional(),
   weeksCount: z.number().int().min(1).max(52).optional().default(8),
   endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  isUncertain: z.boolean().optional().default(false),
 });
 
 async function getOrSeedHorses(): Promise<PonyHorseRecord[]> {
@@ -91,8 +92,54 @@ export async function GET(req: NextRequest) {
         .limit(500)
         .toArray(),
       users.find({ active: true }).toArray(),
-      userAbsences.find({ endDate: { $gte: todayStr } }).sort({ startDate: 1 }).toArray(),
+      userAbsences.find({ endDate: { $gte: todayStr } }).sort({ startDate: 1, createdAt: -1 }).toArray(),
     ]);
+
+    const approvedAbsences = userAbsenceList.filter(
+      (ab) => !ab.approvalStatus || ab.approvalStatus === 'approved'
+    );
+    const isAdminUser = user.role === 'admin';
+    const rawPendingOrOwn = userAbsenceList.filter((ab) => {
+      if (ab.approvalStatus === 'pending') return isAdminUser || ab.userId === user._id;
+      if (ab.approvalStatus === 'rejected') return ab.userId === user._id;
+      return false;
+    });
+
+    const pendingOnly = rawPendingOrOwn.filter((ab) => ab.approvalStatus === 'pending');
+    const pendingDutiesById = new Map<string, UserAbsenceAffectedDuty[]>();
+    if (pendingOnly.length > 0) {
+      const pUserIds = Array.from(new Set(pendingOnly.map((p) => p.userId)));
+      const pMin = pendingOnly.reduce((m, p) => (p.startDate < m ? p.startDate : m), pendingOnly[0].startDate);
+      const pMax = pendingOnly.reduce((m, p) => (p.endDate > m ? p.endDate : m), pendingOnly[0].endDate);
+      const pDuties = await ponyAssignments
+        .find({
+          userId: { $in: pUserIds },
+          date: { $gte: pMin, $lte: pMax },
+        })
+        .sort({ date: 1 })
+        .toArray();
+      for (const p of pendingOnly) {
+        pendingDutiesById.set(
+          p._id,
+          pDuties
+            .filter((d) => d.userId === p.userId && d.date >= p.startDate && d.date <= p.endDate)
+            .map((d) => ({
+              _id: d._id,
+              date: d.date,
+              horseId: d.horseId,
+              horseName: d.horseName,
+              replacementUserId: d.replacementUserId || null,
+              replacementUserDisplayName: d.replacementUserDisplayName || null,
+            }))
+        );
+      }
+    }
+
+    const pendingAbsences = rawPendingOrOwn.map((ab) =>
+      pendingDutiesById.has(ab._id)
+        ? { ...ab, affectedDuties: pendingDutiesById.get(ab._id) }
+        : ab
+    );
 
     activeUsers.sort((a, b) => {
       const r = getRoleRank(a.role) - getRoleRank(b.role);
@@ -110,7 +157,8 @@ export async function GET(req: NextRequest) {
         horses,
         assignments,
         openAbsences,
-        userAbsences: userAbsenceList,
+        userAbsences: approvedAbsences,
+        pendingAbsences,
         canManage: canManageUser,
         isCurrentUserChild:
           !canManageUser &&
@@ -194,6 +242,7 @@ export async function POST(req: NextRequest) {
         userId: targetUser._id,
         startDate: { $lte: maxDate },
         endDate: { $gte: minDate },
+        approvalStatus: { $nin: ['pending', 'rejected'] },
       })
       .toArray();
 
@@ -256,6 +305,7 @@ export async function POST(req: NextRequest) {
       taskKind: d.taskKind,
       note: d.note.trim(),
       recurrence: d.recurrence,
+      isUncertain: Boolean(d.isUncertain),
       approvalStatus: requiresParentApproval ? 'pending_parent' : 'approved',
       approvedBy: requiresParentApproval ? null : user._id,
       approvedByName: requiresParentApproval ? null : actorDisplayName,
