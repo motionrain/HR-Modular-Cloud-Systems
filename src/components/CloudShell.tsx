@@ -27,6 +27,7 @@ import { TeamDirectoryModule } from '@/components/modules/TeamDirectoryModule';
 import { CalendarModule } from '@/components/modules/CalendarModule';
 import { ShiftsModule } from '@/components/modules/ShiftsModule';
 import { PonyPlanModule } from '@/components/modules/PonyPlanModule';
+import { HorseSkillBoardModule } from '@/components/modules/HorseSkillBoardModule';
 import { FinanceModule } from '@/components/modules/FinanceModule';
 import { MailModule } from '@/components/modules/MailModule';
 import { TasksModule } from '@/components/modules/TasksModule';
@@ -63,6 +64,7 @@ import {
   IconManual,
   IconAdmin,
   IconProfile,
+  IconHorseSkills,
   IconStorage,
 } from '@/components/icons/HRIcons';
 
@@ -96,6 +98,7 @@ const MOBILE_MODULE_TITLES: Record<ModuleId, string> = {
   plugins: 'Plugins',
   admin: 'Admin',
   profile: 'Profil',
+  'horse-skills': 'Horse Skill Board',
 };
 
 const TEXT_SCALE_KEY = 'hr_cloud_large_text_v1';
@@ -369,7 +372,7 @@ export function CloudShell({
 
     const validModules: ModuleId[] = [
       'dashboard', 'pony', 'files', 'team', 'calendar', 'shifts',
-      'finance', 'tasks', 'chat', 'mail', 'profile', 'admin', 'manual', 'plugins',
+      'finance', 'tasks', 'chat', 'mail', 'profile', 'admin', 'manual', 'plugins', 'horse-skills',
     ];
     if (targetEv) setPendingShiftEventId(targetEv);
     if (targetCh) setPendingChatChannelId(targetCh);
@@ -404,6 +407,7 @@ export function CloudShell({
     { id: 'manual', label: 'Anleitung', shortLabel: 'Hilfe', icon: IconManual, visible: true, tileAccent: 'bg-slate-500/15 text-slate-400 border-slate-500/40' },
     { id: 'admin', label: 'Admin', shortLabel: 'Admin', icon: IconAdmin, visible: hasAdminPanel, tileAccent: 'bg-rose-500/15 text-rose-400 border-rose-500/40' },
     { id: 'profile', label: 'Mein Profil', shortLabel: 'Profil', icon: IconProfile, visible: true, tileAccent: 'bg-blue-500/15 text-blue-400 border-blue-500/40' },
+    { id: 'horse-skills', label: 'Horse Skill Board', shortLabel: 'Skill Board', icon: IconHorseSkills, visible: true, tileAccent: 'bg-violet-500/15 text-violet-400 border-violet-500/40' },
   ];
 
   // Die 4 Haupt-Seiten fuer untere App-Leiste & Seitwaerts-Wischen (+ 5. Button "Mehr")
@@ -1075,6 +1079,7 @@ export function CloudShell({
               <AdminModule currentUser={user} onRefresh={onRefresh} />
             )}
             {activeModule === 'manual' && <ManualModule user={user} onNavigate={navigateTo} />}
+            {activeModule === 'horse-skills' && <HorseSkillBoardModule user={user} />}
           </div>
         </main>
       </div>

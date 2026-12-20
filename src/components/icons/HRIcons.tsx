@@ -239,3 +239,13 @@ export function IconPony({ className = 'h-4 w-4' }: IconProps) {
     </svg>
   );
 }
+
+export function IconHorseSkills({ className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className}>
+      <polygon points="12 2.5 21 9 17.5 20 6.5 20 3 9" />
+      <polygon points="12 7 16.5 10.5 14.8 16 9.2 16 7.5 10.5" fill="currentColor" fillOpacity="0.2" />
+      <path d="M12 2.5V12M21 9L12 12M17.5 20L12 12M6.5 20L12 12M3 9L12 12" strokeOpacity="0.45" />
+    </svg>
+  );
+}

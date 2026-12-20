@@ -16,7 +16,8 @@ export type ModuleId =
   | 'profile'
   | 'admin'
   | 'manual'
-  | 'plugins';
+  | 'plugins'
+  | 'horse-skills';
 
 export interface UserPermissions {
   canUpload: boolean;
@@ -728,6 +729,7 @@ export interface PonyHorseRecord {
   subtitle: string;
   colorHex: string;
   order: number;
+  imageUrl?: string | null;
   isFooter?: boolean;
   active: boolean;
   createdAt: string;
@@ -1071,4 +1073,145 @@ export interface PushSubscriptionRecord {
   createdAt: string;
   updatedAt: string;
   lastSuccessAt?: string | null;
+}
+
+/* ============================================================================
+   Horse Skill Board (XP, Analyse, Zeitverlauf & Vergleich aus Pony-Plan Doku)
+   ============================================================================ */
+
+export type HorseSkillCategoryId =
+  | 'reiten'
+  | 'longieren'
+  | 'bodenarbeit'
+  | 'freie_bewegung'
+  | 'regeneration';
+
+export type HorseSkillDifficulty = 'basis' | 'leicht' | 'mittel' | 'anspruchsvoll' | 'schwer';
+
+export type HorseSkillTimeRange = '30d' | '90d' | '365d' | 'all';
+
+export interface HorseSkillXpRule {
+  key: PonyCareActivityKey;
+  label: string;
+  category: HorseSkillCategoryId | 'legacy';
+  categoryLabel: string;
+  xp: number;
+  difficulty: HorseSkillDifficulty;
+  colorHex: string;
+}
+
+export interface HorseSkillActivityStat {
+  key: PonyCareActivityKey;
+  label: string;
+  category: HorseSkillCategoryId | 'legacy';
+  categoryLabel: string;
+  difficulty: HorseSkillDifficulty;
+  xpPerSession: number;
+  count: number;
+  totalXp: number;
+  lastDate: string | null;
+  daysSinceLast: number | null;
+  colorHex: string;
+}
+
+export interface HorseSkillCategoryStat {
+  id: HorseSkillCategoryId;
+  title: string;
+  emoji: string;
+  colorHex: string;
+  sessionsCount: number;
+  activityCount: number;
+  totalXp: number;
+  sharePct: number;
+  radarScore: number; // 0..100
+  lastDate: string | null;
+  daysSinceLast: number | null;
+}
+
+export interface HorseSkillTrendPoint {
+  key: string;
+  label: string;
+  xp: number;
+  sessions: number;
+  byCategory: Record<HorseSkillCategoryId, number>;
+}
+
+export interface HorseSkillRecommendation {
+  categoryId: HorseSkillCategoryId;
+  categoryTitle: string;
+  priority: 'hoch' | 'mittel' | 'ok';
+  headline: string;
+  detail: string;
+  suggestedActivities: Array<{ key: PonyCareActivityKey; label: string; xp: number }>;
+  daysSinceLast: number | null;
+}
+
+export interface HorseSkillSessionItem {
+  _id: string;
+  date: string;
+  carerName: string;
+  activities: Array<{
+    key: PonyCareActivityKey;
+    label: string;
+    category: HorseSkillCategoryId | 'legacy';
+    xp: number;
+    colorHex: string;
+  }>;
+  mood: PonyCareMood | null;
+  moodBonusXp: number;
+  totalXp: number;
+  note: string | null;
+  hasIssue: boolean;
+}
+
+export interface HorseSkillProfile {
+  horse: PonyHorseRecord;
+  rankPosition: number;
+  // All-Time XP & Level (fuer RPG-Fortschritt)
+  allTimeXp: number;
+  level: number;
+  rankTitle: string;
+  currentLevelXp: number;
+  nextLevelXp: number;
+  levelProgressPct: number;
+  // Zeitraum-Daten (30d / 90d / 365d / all)
+  rangeXp: number;
+  sessionsCount: number;
+  allTimeSessionsCount: number;
+  lastTrainedDate: string | null;
+  daysSinceLastTrained: number | null;
+  moodScorePct: number | null; // 0..100
+  moodCounts: Record<PonyCareMood, number>;
+  issueCount: number;
+  balanceScorePct: number; // 0..100
+  strongestCategory: { id: HorseSkillCategoryId; title: string; score: number } | null;
+  weakestCategory: { id: HorseSkillCategoryId; title: string; score: number } | null;
+  categories: HorseSkillCategoryStat[];
+  activities: HorseSkillActivityStat[];
+  trend: HorseSkillTrendPoint[];
+  recommendations: HorseSkillRecommendation[];
+  recentSessions: HorseSkillSessionItem[];
+  topCarers: Array<{ name: string; sessions: number; xp: number }>;
+}
+
+export interface HorseSkillBoardResponse {
+  range: HorseSkillTimeRange;
+  today: string;
+  canUploadImage: boolean;
+  horses: HorseSkillProfile[];
+  stallSummary: {
+    totalAllTimeXp: number;
+    totalRangeXp: number;
+    totalSessions: number;
+    avgMoodScorePct: number | null;
+    avgBalanceScorePct: number;
+    categoryTotals: Array<{
+      id: HorseSkillCategoryId;
+      title: string;
+      colorHex: string;
+      xp: number;
+      sharePct: number;
+    }>;
+  };
+  xpRules: HorseSkillXpRule[];
 }
