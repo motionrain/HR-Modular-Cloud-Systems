@@ -355,7 +355,8 @@ export type ActivityAction =
   | 'backup_deleted'
   | 'gif_settings_updated'
   | 'roles_updated'
-  | 'workspace_branding_updated';
+  | 'workspace_branding_updated'
+  | 'finance_ocr_settings_updated';
 
 export interface ActivityLogRecord {
   _id: string;
@@ -1314,4 +1315,65 @@ export interface WorkspaceCustomizationConfig {
   texts: WorkspaceTextOverrides;
   updatedAt?: string | null;
   updatedBy?: string | null;
+}
+
+/* ============================================================================
+   Finanzen Beleg-OCR (Hybrid: Lokal via Tesseract/pdftotext + optionale Vision-KI)
+   ============================================================================ */
+
+export type FinanceOcrMode = 'hybrid' | 'local' | 'vision';
+
+export type FinanceVisionProvider = 'none' | 'gemini' | 'openai';
+
+export type FinanceOcrEngineUsed =
+  | 'pdftotext'
+  | 'tesseract'
+  | 'gemini'
+  | 'openai'
+  | 'fallback';
+
+export interface FinanceOcrSettingsPublic {
+  mode: FinanceOcrMode;
+  autoScanOnCapture: boolean;
+  visionProvider: FinanceVisionProvider;
+  visionModel: string;
+  visionBaseUrl: string;
+  hasDbKey: boolean;
+  hasEnvKey: boolean;
+  hasEffectiveKey: boolean;
+  maskedKey: string | null;
+  tesseractAvailable: boolean;
+  tesseractVersion: string | null;
+  pdftotextAvailable: boolean;
+  pdftoppmAvailable: boolean;
+  updatedAt?: string | null;
+  updatedBy?: string | null;
+}
+
+export interface FinanceOcrExtractedData {
+  engine: FinanceOcrEngineUsed;
+  confidence: 'hoch' | 'mittel' | 'niedrig';
+  type: FinanceEntryType;
+  status: FinanceEntryStatus;
+  amountGross: number | null;
+  vatRate: number | null;
+  date: string | null;
+  dueDate: string | null;
+  counterparty: string;
+  title: string;
+  invoiceNumber: string | null;
+  description: string;
+  sphere: FinanceSphere | null;
+  accountCode: string | null;
+  categoryName: string | null;
+  costCenterId: string | null;
+  costCenterName: string | null;
+  accountId: string | null;
+  accountName: string | null;
+  paymentMethod: FinancePaymentMethod | null;
+  horseName: string | null;
+  learnedFromHistory: boolean;
+  learnedMatchLabel: string | null;
+  rawTextPreview: string;
+  warnings: string[];
 }

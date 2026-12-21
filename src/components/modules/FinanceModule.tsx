@@ -348,15 +348,57 @@ export function FinanceModule({ user }: { user: PublicUser }) {
   const openCreateEntryWithVaultFile = (
     node: CloudNode,
     presetDate?: string,
-    presetTitle?: string
+    presetTitle?: string,
+    extracted?: FinanceOcrExtractedData | null
   ) => {
-    openCreateEntry('expense', 'paid');
+    const nextType: FinanceEntryType = extracted?.type || 'expense';
+    const nextStatus: FinanceEntryStatus = extracted?.status || 'paid';
+    openCreateEntry(nextType, nextStatus);
     setFAttachment({ nodeId: node._id, name: node.name });
-    if (presetDate && /^\d{4}-\d{2}-\d{2}$/.test(presetDate)) {
-      setFDate(presetDate);
+
+    const effectiveDate = extracted?.date || presetDate;
+    if (effectiveDate && /^\d{4}-\d{2}-\d{2}$/.test(effectiveDate)) {
+      setFDate(effectiveDate);
     }
-    if (presetTitle) {
-      setFTitle(presetTitle.replace(/_/g, ' '));
+    if (extracted?.dueDate && /^\d{4}-\d{2}-\d{2}$/.test(extracted.dueDate)) {
+      setFDueDate(extracted.dueDate);
+    }
+    if (extracted?.amountGross !== null && extracted?.amountGross !== undefined) {
+      setFAmount(extracted.amountGross.toFixed(2).replace('.', ','));
+    }
+    if (extracted?.vatRate !== null && extracted?.vatRate !== undefined) {
+      setFVatRate(extracted.vatRate);
+    }
+    if (extracted?.counterparty) {
+      setFCounterparty(extracted.counterparty);
+    }
+    const effectiveTitle = extracted?.title || presetTitle;
+    if (effectiveTitle) {
+      setFTitle(effectiveTitle.replace(/_/g, ' '));
+    }
+    if (extracted?.description) {
+      setFDescription(extracted.description);
+    }
+    if (extracted?.sphere) {
+      setFSphere(extracted.sphere);
+    }
+    if (extracted?.accountCode) {
+      setFAccountCode(extracted.accountCode);
+    }
+    if (extracted?.categoryName) {
+      setFCategoryName(extracted.categoryName);
+    }
+    if (extracted?.costCenterId) {
+      setFCostCenterId(extracted.costCenterId);
+    }
+    if (extracted?.accountId) {
+      setFAccountId(extracted.accountId);
+    }
+    if (extracted?.paymentMethod) {
+      setFPaymentMethod(extracted.paymentMethod);
+    }
+    if (extracted?.horseName) {
+      setFHorseName(extracted.horseName);
     }
   };
 
@@ -364,14 +406,48 @@ export function FinanceModule({ user }: { user: PublicUser }) {
     const mode = scannerMode;
     setScannerMode(null);
     void loadVault();
-    if (mode === 'attach') {
-      setFAttachment({ nodeId: res.node._id, name: res.node.name });
-      showToast('ok', `Beleg „${res.node.name}“ gescannt & direkt angehaengt.`);
+
+    if (res.bookedDirectly) {
+      void loadFinance();
+      showToast(
+        'ok',
+        `Beleg „${res.node.name}“ im Admin-Tresor abgelegt & sofort verbucht!`
+      );
       return;
     }
+
+    if (mode === 'attach') {
+      setFAttachment({ nodeId: res.node._id, name: res.node.name });
+      // Falls Felder in der offenen Maske noch leer sind, OCR-Werte sanft uebernehmen
+      if (res.extracted) {
+        if (!fAmount && res.extracted.amountGross) {
+          setFAmount(res.extracted.amountGross.toFixed(2).replace('.', ','));
+        }
+        if (!fCounterparty && res.extracted.counterparty) {
+          setFCounterparty(res.extracted.counterparty);
+        }
+        if (!fTitle && res.extracted.title) {
+          setFTitle(res.extracted.title);
+        }
+        if (!fDescription && res.extracted.description) {
+          setFDescription(res.extracted.description);
+        }
+        if (!fHorseName && res.extracted.horseName) {
+          setFHorseName(res.extracted.horseName);
+        }
+      }
+      showToast('ok', `Beleg „${res.node.name}“ gescannt & direkt angehängt.`);
+      return;
+    }
+
     if (res.openBookingAfter) {
-      openCreateEntryWithVaultFile(res.node, res.date, res.title);
-      showToast('ok', `Beleg im Admin-Tresor (${res.folderPath}) abgelegt – jetzt Betrag & Konto pruefen.`);
+      openCreateEntryWithVaultFile(res.node, res.date, res.title, res.extracted);
+      showToast(
+        'ok',
+        res.extracted?.amountGross
+          ? `Beleg ausgelesen & vorbefüllt (${res.extracted.amountGross.toFixed(2).replace('.', ',')} €) – kurz prüfen & speichern!`
+          : `Beleg im Admin-Tresor (${res.folderPath}) abgelegt – jetzt Betrag & Konto prüfen.`
+      );
     } else {
       showToast('ok', `„${res.node.name}“ sicher im Admin-Tresor (${res.folderPath}) gespeichert.`);
     }
@@ -2541,6 +2617,14 @@ export function FinanceModule({ user }: { user: PublicUser }) {
           defaultDate={scannerMode === 'attach' ? fDate : todayYmd()}
           defaultTitle={scannerMode === 'attach' ? fTitle || fCounterparty : ''}
           allowDirectBooking={scannerMode === 'quick'}
+          accounts={accounts}
+          costCenters={costCenters}
+          horseNames={Array.from(
+            new Set([
+              ...horseSummary.map((h) => h.horseName).filter(Boolean),
+              ...DEFAULT_PONY_NAMES,
+            ])
+          )}
           onComplete={handleScanCompleted}
           onClose={() => setScannerMode(null)}
         />
