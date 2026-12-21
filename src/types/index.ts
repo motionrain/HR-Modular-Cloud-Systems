@@ -1159,17 +1159,29 @@ export interface HorseSkillSessionItem {
   }>;
   mood: PonyCareMood | null;
   moodBonusXp: number;
+  rawXp?: number;
+  capped?: boolean;
   totalXp: number;
   note: string | null;
   hasIssue: boolean;
 }
 
+export type HorseSkillTierCode = 'G' | 'F' | 'E' | 'D' | 'C' | 'B' | 'A';
+
 export interface HorseSkillProfile {
   horse: PonyHorseRecord;
   rankPosition: number;
-  // All-Time XP & Level (fuer RPG-Fortschritt)
+  // All-Time XP, Stufe (G -> A) & Level (1..100 je Stufe)
   allTimeXp: number;
-  level: number;
+  tier: HorseSkillTierCode;
+  tierIndex: number;
+  tierTitle: string;
+  tierColorHex: string;
+  tierLevel: number; // 1..100 innerhalb der aktuellen Stufe
+  tierBadgeLabel: string; // z. B. "G - 1", "G - 100", "A - 100"
+  overallLevel: number; // 1..700 (7 Stufen x 100 Level)
+  maxOverallLevel: number; // 700
+  level: number; // entspricht tierLevel (1..100)
   rankTitle: string;
   currentLevelXp: number;
   nextLevelXp: number;
@@ -1194,10 +1206,26 @@ export interface HorseSkillProfile {
   topCarers: Array<{ name: string; sessions: number; xp: number }>;
 }
 
+export interface HorseSkillXpConfig {
+  schemaVersion?: number;
+  activityXp: Record<string, number>;
+  moodBonusXp: Record<PonyCareMood, number>;
+  /** XP pro Level-Aufstieg in Stufe G (Level 1..100) */
+  levelBaseXp: number;
+  /** Zusaetzliche XP pro Level fuer jede hoehere Stufe (F, E, D, C, B, A) */
+  levelStepXp: number;
+  /** Maximal anrechenbare XP pro einzelner Doku-Einheit (0 = unbegrenzt) */
+  maxXpPerSession: number;
+  updatedAt?: string | null;
+  updatedBy?: string | null;
+}
+
 export interface HorseSkillBoardResponse {
   range: HorseSkillTimeRange;
   today: string;
   canUploadImage: boolean;
+  canEditConfig: boolean;
+  config: HorseSkillXpConfig;
   horses: HorseSkillProfile[];
   stallSummary: {
     totalAllTimeXp: number;

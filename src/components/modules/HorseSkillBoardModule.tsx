@@ -13,6 +13,8 @@ import {
   Info,
   Loader2,
   RefreshCw,
+  RotateCcw,
+  Save,
   Search,
   ShieldCheck,
   Sparkles,
@@ -25,14 +27,20 @@ import {
   HorseSkillBoardResponse,
   HorseSkillCategoryId,
   HorseSkillProfile,
+  HorseSkillTierCode,
   HorseSkillTimeRange,
+  HorseSkillXpConfig,
+  PonyCareMood,
   PublicUser,
 } from '@/types';
 import {
+  DEFAULT_HORSE_SKILL_CONFIG,
   DIFFICULTY_META,
   HORSE_SKILL_CATEGORIES,
-  MOOD_BONUS_XP,
-  xpThresholdForLevel,
+  HORSE_SKILL_PACING_PRESETS,
+  HORSE_SKILL_TIERS,
+  xpPerLevelInTier,
+  xpThresholdForTierLevel,
 } from '@/lib/horse-skills';
 import { formatYmdShortDe, PONY_CARE_MOOD_MAP, PONY_CARE_MOODS } from '@/lib/pony';
 import { subscribeRealtimeTopics } from '@/lib/realtime-client';
@@ -72,8 +80,11 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
   const [sessionCatFilter, setSessionCatFilter] = useState<'all' | HorseSkillCategoryId>('all');
   const [sessionSearch, setSessionSearch] = useState<string>('');
 
-  // Admin Bild-Upload
+  // Admin Bild-Upload & XP-Konfiguration
   const [uploadingHorseId, setUploadingHorseId] = useState<string | null>(null);
+  const [draftConfig, setDraftConfig] = useState<HorseSkillXpConfig | null>(null);
+  const [configDirty, setConfigDirty] = useState<boolean>(false);
+  const [savingConfig, setSavingConfig] = useState<boolean>(false);
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const uploadTargetHorseIdRef = useRef<string | null>(null);
@@ -100,6 +111,9 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
           return;
         }
         setData(json);
+        if (json.config) {
+          setDraftConfig((prev) => (prev && configDirty ? prev : json.config));
+        }
         const list: HorseSkillProfile[] = json.horses || [];
         setSelectedHorseId((prev) => {
           if (prev && list.some((h) => h.horse._id === prev)) return prev;
@@ -111,7 +125,7 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
         if (!silent) setLoading(false);
       }
     },
-    [range]
+    [range, configDirty]
   );
 
   useEffect(() => {
@@ -161,6 +175,123 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
       );
     });
   }, [selectedProfile, sessionCatFilter, sessionSearch]);
+
+  const updateDraftActivityXp = (key: string, val: number) => {
+    const clean = Math.max(0, Math.min(250, Math.round(Number.isFinite(val) ? val : 0)));
+    setDraftConfig((prev) => {
+      const base = prev || data?.config || DEFAULT_HORSE_SKILL_CONFIG;
+      return {
+        ...base,
+        activityXp: { ...base.activityXp, [key]: clean },
+      };
+    });
+    setConfigDirty(true);
+  };
+
+  const updateDraftMoodXp = (mood: PonyCareMood, val: number) => {
+    const clean = Math.max(0, Math.min(50, Math.round(Number.isFinite(val) ? val : 0)));
+    setDraftConfig((prev) => {
+      const base = prev || data?.config || DEFAULT_HORSE_SKILL_CONFIG;
+      return {
+        ...base,
+        moodBonusXp: { ...base.moodBonusXp, [mood]: clean },
+      };
+    });
+    setConfigDirty(true);
+  };
+
+  const updateDraftCurveField = (
+    field: 'levelBaseXp' | 'levelStepXp' | 'maxXpPerSession',
+    val: number
+  ) => {
+    const limits =
+      field === 'levelBaseXp'
+        ? [5, 500]
+        : field === 'levelStepXp'
+        ? [0, 500]
+        : [0, 250];
+    const clean = Math.max(
+      limits[0],
+      Math.min(limits[1], Math.round(Number.isFinite(val) ? val : limits[0]))
+    );
+    setDraftConfig((prev) => {
+      const base = prev || data?.config || DEFAULT_HORSE_SKILL_CONFIG;
+      return { ...base, [field]: clean };
+    });
+    setConfigDirty(true);
+  };
+
+  const applyPacingPreset = (preset: (typeof HORSE_SKILL_PACING_PRESETS)[number]) => {
+    setDraftConfig((prev) => {
+      const base = prev || data?.config || DEFAULT_HORSE_SKILL_CONFIG;
+      return {
+        ...base,
+        levelBaseXp: preset.levelBaseXp,
+        levelStepXp: preset.levelStepXp,
+        maxXpPerSession: preset.maxXpPerSession,
+      };
+    });
+    setConfigDirty(true);
+  };
+
+  const handleSaveXpConfig = async () => {
+    if (!isAdmin || !draftConfig) return;
+    setSavingConfig(true);
+    try {
+      const res = await fetch('/api/pony/skillboard/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          activityXp: draftConfig.activityXp,
+          moodBonusXp: draftConfig.moodBonusXp,
+          levelBaseXp: draftConfig.levelBaseXp,
+          levelStepXp: draftConfig.levelStepXp,
+          maxXpPerSession: draftConfig.maxXpPerSession,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        showToast(false, json.error || 'XP-Einstellungen konnten nicht gespeichert werden.');
+        return;
+      }
+      setDraftConfig(json.config);
+      setConfigDirty(false);
+      showToast(true, 'XP-Punkte & Level-Kurve gespeichert — alle Pferde-Level wurden neu berechnet!');
+      await loadBoard(true);
+    } catch {
+      showToast(false, 'Netzwerkfehler beim Speichern der XP-Regeln.');
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const handleResetXpConfig = async () => {
+    if (!isAdmin) return;
+    if (!window.confirm('Alle XP-Punkte und die Level-Kurve auf die ausgewogenen Standardwerte zurücksetzen?')) {
+      return;
+    }
+    setSavingConfig(true);
+    try {
+      const res = await fetch('/api/pony/skillboard/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reset: true }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        showToast(false, json.error || 'Zurücksetzen fehlgeschlagen.');
+        return;
+      }
+      setDraftConfig(json.config);
+      setConfigDirty(false);
+      showToast(true, 'XP-Regeln auf Standardwerte zurückgesetzt.');
+      await loadBoard(true);
+    } catch {
+      showToast(false, 'Netzwerkfehler beim Zurücksetzen.');
+    } finally {
+      setSavingConfig(false);
+    }
+  };
 
   const triggerAdminImageUpload = (horseId: string) => {
     if (!isAdmin) return;
@@ -450,8 +581,17 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
                         </span>
                       </div>
 
-                      <div className="text-[11px] font-bold text-[#1473e6] dark:text-[#7DD3FC] truncate">
-                        Lv.{profile.level} • {profile.rankTitle}
+                      <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                        <span
+                          style={{ backgroundColor: profile.tierColorHex }}
+                          className="inline-flex items-center px-1.5 py-0.5 rounded text-[10.5px] font-black text-white leading-none shadow-sm shrink-0"
+                          title={`Stufe ${profile.tier} – Level ${profile.tierLevel} von 100`}
+                        >
+                          {profile.tierBadgeLabel}
+                        </span>
+                        <span className="text-[11px] font-bold text-[#1473e6] dark:text-[#7DD3FC] truncate">
+                          {profile.tierTitle}
+                        </span>
                       </div>
 
                       <div className="flex items-center gap-1.5 mt-1 text-[10.5px] text-[#555555] dark:text-[#9CA3AF]">
@@ -495,7 +635,9 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
                         {formatNumberDe(profile.allTimeXp)} XP
                       </span>
                       <span className="text-[10px] font-semibold text-[#666666] dark:text-[#9CA3AF]">
-                        Ziel: {formatNumberDe(profile.nextLevelXp)}
+                        {profile.overallLevel >= profile.maxOverallLevel
+                          ? 'MAX (A - 100)'
+                          : `Ziel: ${formatNumberDe(profile.nextLevelXp)}`}
                       </span>
                     </div>
                     <div className="h-2 w-full rounded-full bg-[#D0D0D0] dark:bg-[#2B3242] overflow-hidden">
@@ -618,10 +760,18 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
                           )}
                         </div>
                         <div className="min-w-0">
-                          <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-300">
-                            LV.{selectedProfile.level}/30 • RANG #{selectedProfile.rankPosition}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              style={{ backgroundColor: selectedProfile.tierColorHex }}
+                              className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-black text-white leading-none shadow-sm"
+                            >
+                              {selectedProfile.tierBadgeLabel}
+                            </span>
+                            <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-300">
+                              Stufe {selectedProfile.tier} • Lv.{selectedProfile.tierLevel}/100 • Rang #{selectedProfile.rankPosition}
+                            </span>
                           </div>
-                          <h2 className="text-xl font-black text-[#141414] dark:text-white leading-tight truncate">
+                          <h2 className="text-xl font-black text-[#141414] dark:text-white leading-tight truncate mt-0.5">
                             {selectedProfile.horse.name}
                           </h2>
                           <div className="text-xs font-bold text-[#1473e6] dark:text-[#7DD3FC]">
@@ -642,6 +792,59 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
                             +{formatNumberDe(selectedProfile.rangeXp)} im Zeitraum
                           </div>
                         )}
+                      </div>
+                    </div>
+
+                    {/* 7-Stufen-Fortschritt (G -> F -> E -> D -> C -> B -> A, je Level 1..100) */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[10.5px]">
+                        <span className="font-extrabold uppercase tracking-wider text-[#555] dark:text-[#9CA3AF]">
+                          Stufen-Aufstieg (G → A)
+                        </span>
+                        <span className="font-bold text-[#444] dark:text-[#CBD5E1]">
+                          Gesamt-Lv. {selectedProfile.overallLevel} / {selectedProfile.maxOverallLevel}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-7 gap-1">
+                        {HORSE_SKILL_TIERS.map((t) => {
+                          const completed = t.index < selectedProfile.tierIndex;
+                          const active = t.index === selectedProfile.tierIndex;
+                          return (
+                            <div
+                              key={t.code}
+                              title={`Stufe ${t.code} (${t.title}) — Level 1–100`}
+                              style={
+                                active
+                                  ? {
+                                      backgroundColor: t.colorHex,
+                                      borderColor: t.colorHex,
+                                    }
+                                  : completed
+                                  ? {
+                                      backgroundColor: `${t.colorHex}33`,
+                                      borderColor: t.colorHex,
+                                    }
+                                  : undefined
+                              }
+                              className={`rounded-lg border px-1 py-1 text-center transition ${
+                                active
+                                  ? 'text-white shadow-sm'
+                                  : completed
+                                  ? 'text-[#141414] dark:text-white'
+                                  : 'bg-black/5 dark:bg-white/5 border-[#C8C8C8] dark:border-[#343C4C] text-[#777] dark:text-[#6B7280]'
+                              }`}
+                            >
+                              <div className="text-xs font-black leading-none">{t.code}</div>
+                              <div className="text-[9px] font-bold leading-none mt-0.5 opacity-90">
+                                {active
+                                  ? `Lv.${selectedProfile.tierLevel}`
+                                  : completed
+                                  ? '100 ✓'
+                                  : '0'}
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
 
@@ -1058,9 +1261,17 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
                                 <div className="text-xs font-extrabold truncate text-[#141414] dark:text-white">
                                   {entry.horse.name}
                                 </div>
-                                <div className="text-[10.5px] text-[#666] dark:text-[#9CA3AF] truncate">
-                                  Lv.{entry.level} · {entry.rankTitle} • {entry.allTimeSessionsCount}{' '}
-                                  Einheiten • Balance {entry.balanceScorePct}%
+                                <div className="text-[10.5px] text-[#666] dark:text-[#9CA3AF] truncate flex items-center gap-1.5">
+                                  <span
+                                    style={{ backgroundColor: entry.tierColorHex }}
+                                    className="inline-flex items-center px-1.5 py-0.5 rounded text-[9.5px] font-black text-white leading-none shrink-0"
+                                  >
+                                    {entry.tierBadgeLabel}
+                                  </span>
+                                  <span className="truncate">
+                                    {entry.tierTitle} • {entry.allTimeSessionsCount} Einheiten • Balance{' '}
+                                    {entry.balanceScorePct}%
+                                  </span>
                                 </div>
                               </div>
                             </div>
@@ -1185,8 +1396,15 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
                                 </span>
                               )}
                             </div>
-                            <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/35 text-[11px] font-black shrink-0">
-                              +{sess.totalXp} XP
+                            <span
+                              title={
+                                sess.capped && sess.rawXp
+                                  ? `Auf Einheiten-Limit gedeckelt (Rohwert ${sess.rawXp} XP → ${sess.totalXp} XP)`
+                                  : undefined
+                              }
+                              className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/35 text-[11px] font-black shrink-0"
+                            >
+                              +{sess.totalXp} XP{sess.capped ? ' (Max)' : ''}
                             </span>
                           </div>
 
@@ -1404,8 +1622,11 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
                               <span className="font-black text-amber-600 dark:text-amber-300">
                                 {formatNumberDe(p.allTimeXp)} XP
                               </span>
-                              <span className="text-[10.5px] text-[#666] dark:text-[#9CA3AF] ml-1.5">
-                                Lv.{p.level}
+                              <span
+                                style={{ backgroundColor: p.tierColorHex }}
+                                className="inline-flex items-center px-1.5 py-0.5 rounded text-[9.5px] font-black text-white leading-none ml-1.5"
+                              >
+                                {p.tierBadgeLabel}
                               </span>
                             </td>
                             <td className="py-2.5 px-2.5 text-center font-bold">
@@ -1453,106 +1674,366 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
           {/* ================================================================
               TAB 3: XP-TABELLE & REGELN (Transparente Schwierigkeits-Gewichtung)
              ================================================================ */}
-          {boardTab === 'xp-table' && data && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
-              <div className="lg:col-span-8 rounded-2xl bg-[#EDEDED] dark:bg-[#1B202A] border border-[#BCBCBC] dark:border-[#323A4A] p-4 space-y-3 shadow-sm">
-                <div>
-                  <h3 className="text-sm font-extrabold text-[#141414] dark:text-white flex items-center gap-2">
-                    <Award className="h-4 w-4 text-amber-500" />
-                    XP-Punkte pro Aufgabe (nach Schwierigkeitsgrad)
-                  </h3>
-                  <p className="text-xs text-[#666] dark:text-[#9CA3AF] mt-0.5">
-                    Je anspruchsvoller die Übung in der Pony-Plan Doku, desto mehr XP sammelt das Pferd.
-                  </p>
-                </div>
+          {boardTab === 'xp-table' && data && (() => {
+            const activeCfg = isAdmin && draftConfig ? draftConfig : data.config;
+            // Realistischer Richtwert bei ~4.5 dokumentierten Einheiten/Woche
+            const rawSessionAvg =
+              (activeCfg.activityXp['reiten_dressur'] ?? 18) * 0.35 +
+              (activeCfg.activityXp['reiten_ausritt'] ?? 11) * 0.3 +
+              (activeCfg.activityXp['boden_stangenarbeit'] ?? 10) * 0.2 +
+              (activeCfg.activityXp['regen_spaziergang'] ?? 5) * 0.15 +
+              (activeCfg.moodBonusXp['gut'] ?? 1);
+            const effSessionAvg =
+              activeCfg.maxXpPerSession > 0
+                ? Math.min(activeCfg.maxXpPerSession, rawSessionAvg)
+                : rawSessionAvg;
+            const avgXpPerWeek = Math.max(10, Math.round(effSessionAvg * 4.5));
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {[...data.xpRules]
-                    .sort((a, b) => b.xp - a.xp)
-                    .map((rule) => {
-                      const dm = DIFFICULTY_META[rule.difficulty];
-                      return (
-                        <div
-                          key={rule.key}
-                          className="rounded-xl bg-white dark:bg-[#161B24] border border-[#CCCCCC] dark:border-[#2E3647] px-3 py-2.5 flex items-center justify-between gap-2 text-xs"
+            const estimateDuration = (xpNeeded: number): string => {
+              if (xpNeeded <= 0) return 'Start';
+              const weeks = xpNeeded / avgXpPerWeek;
+              if (weeks < 8) return `~${Math.max(1, Math.round(weeks))} Wo.`;
+              const months = weeks / 4.35;
+              if (months < 18) return `~${months.toFixed(1).replace('.', ',')} Mon.`;
+              return `~${(months / 12).toFixed(1).replace('.', ',')} J.`;
+            };
+
+            const tierMilestones: Array<{
+              tier: HorseSkillTierCode;
+              level: number;
+              label: string;
+              highlight?: boolean;
+            }> = [
+              { tier: 'G', level: 1, label: 'G - 1' },
+              { tier: 'G', level: 50, label: 'G - 50' },
+              { tier: 'G', level: 100, label: 'G - 100' },
+              { tier: 'F', level: 1, label: 'F - 1', highlight: true },
+              { tier: 'E', level: 1, label: 'E - 1', highlight: true },
+              { tier: 'D', level: 1, label: 'D - 1', highlight: true },
+              { tier: 'C', level: 1, label: 'C - 1', highlight: true },
+              { tier: 'B', level: 1, label: 'B - 1', highlight: true },
+              { tier: 'A', level: 1, label: 'A - 1', highlight: true },
+              { tier: 'A', level: 100, label: 'A - 100', highlight: true },
+            ];
+
+            return (
+              <div className="space-y-3.5">
+                {/* Admin-Steuerleiste fuer Level-Tempo & Stufen-Kurve */}
+                {isAdmin && (
+                  <div className="rounded-2xl bg-[#E6ECF5] dark:bg-[#1C2433] border-2 border-[#1473e6]/50 p-4 space-y-3 shadow-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-extrabold text-[#141414] dark:text-white flex items-center gap-2">
+                          <ShieldCheck className="h-4 w-4 text-[#1473e6]" />
+                          Admin: XP-Punkte &amp; Stufen-Tempo (G → A, je Lv. 1–100) anpassen
+                        </h3>
+                        <p className="text-[11px] text-[#555] dark:text-[#9CA8BC] mt-0.5">
+                          Änderungen wirken sich sofort rückwirkend auf alle Pferde aus.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={savingConfig}
+                          onClick={() => void handleResetXpConfig()}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#A8A8A8] dark:border-[#434D60] bg-white dark:bg-[#232B3A] hover:border-rose-500 px-3 py-1.5 text-xs font-bold transition"
                         >
-                          <div className="min-w-0">
-                            <div className="font-extrabold truncate text-[#141414] dark:text-white">
-                              {rule.label}
-                            </div>
-                            <div className="flex items-center gap-1.5 mt-0.5">
-                              <span
-                                className="h-2 w-2 rounded-full"
-                                style={{ backgroundColor: rule.colorHex }}
-                              />
-                              <span className="text-[10.5px] text-[#666] dark:text-[#9CA3AF]">
-                                {rule.categoryLabel}
-                              </span>
-                              <span
-                                className={`text-[9.5px] font-extrabold px-1.5 py-0.5 rounded border leading-none ${dm.badgeCls}`}
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          <span>Standardwerte</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingConfig || !configDirty}
+                          onClick={() => void handleSaveXpConfig()}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#1473e6] hover:bg-[#0d66d0] disabled:opacity-45 text-white px-4 py-1.5 text-xs font-extrabold shadow-sm transition"
+                        >
+                          {savingConfig ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Save className="h-3.5 w-3.5" />
+                          )}
+                          <span>{savingConfig ? 'Speichert...' : 'Änderungen speichern'}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Tempo-Presets */}
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#555] dark:text-[#9AA4B5]">
+                        Schnellwahl Stufen-Tempo (G → A)
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                        {HORSE_SKILL_PACING_PRESETS.map((preset) => {
+                          const active =
+                            activeCfg.levelBaseXp === preset.levelBaseXp &&
+                            activeCfg.levelStepXp === preset.levelStepXp &&
+                            activeCfg.maxXpPerSession === preset.maxXpPerSession;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => applyPacingPreset(preset)}
+                              className={`rounded-xl border p-2.5 text-left transition ${
+                                active
+                                  ? 'bg-[#1473e6] text-white border-[#1473e6] shadow-sm'
+                                  : 'bg-white dark:bg-[#141923] border-[#C2C2C2] dark:border-[#343E52] hover:border-[#1473e6]'
+                              }`}
+                            >
+                              <div className="text-xs font-extrabold">{preset.label}</div>
+                              <div
+                                className={`text-[10.5px] mt-0.5 ${
+                                  active ? 'text-white/85' : 'text-[#666] dark:text-[#9CA3AF]'
+                                }`}
                               >
-                                {dm.label}
-                              </span>
-                            </div>
-                          </div>
-                          <span className="text-sm font-black text-amber-600 dark:text-amber-300 shrink-0">
-                            +{rule.xp} XP
-                          </span>
+                                {preset.desc}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Feineinstellung Stufen-Kurve & Einheiten-Cap */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                      <div className="rounded-xl bg-white dark:bg-[#141923] border border-[#C6C6C6] dark:border-[#343E52] p-2.5">
+                        <label className="block text-[10.5px] font-extrabold uppercase tracking-wider text-[#555] dark:text-[#9CA3AF]">
+                          XP pro Level (Stufe G)
+                        </label>
+                        <input
+                          type="number"
+                          min={5}
+                          max={500}
+                          step={1}
+                          value={activeCfg.levelBaseXp}
+                          onChange={(e) =>
+                            updateDraftCurveField('levelBaseXp', Number(e.target.value))
+                          }
+                          className="mt-1 w-full rounded-lg border border-[#B8B8B8] dark:border-[#3D4658] bg-[#F8F8F8] dark:bg-[#1D2330] px-2.5 py-1.5 text-sm font-black outline-none focus:border-[#1473e6]"
+                        />
+                        <div className="text-[10px] opacity-70 mt-0.5">
+                          100 Level = {formatNumberDe(activeCfg.levelBaseXp * 100)} XP bis F - 1
                         </div>
-                      );
-                    })}
-                </div>
-              </div>
-
-              <div className="lg:col-span-4 space-y-3.5">
-                <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#1B202A] border border-[#BCBCBC] dark:border-[#323A4A] p-4 space-y-2.5 shadow-sm text-xs">
-                  <h4 className="font-extrabold uppercase tracking-wider text-[#333] dark:text-[#D5DCE6] flex items-center gap-1.5">
-                    <Info className="h-4 w-4 text-emerald-500" />
-                    Wohlfühl-Bonus
-                  </h4>
-                  <p className="text-[11px] text-[#666] dark:text-[#9CA3AF]">
-                    Wenn es dem Pferd bei der Einheit richtig gut ging, gibt es zusätzliche Bonus-XP:
-                  </p>
-                  <div className="space-y-1.5">
-                    {PONY_CARE_MOODS.map((m) => (
-                      <div
-                        key={m.key}
-                        className="flex items-center justify-between rounded-lg bg-white dark:bg-[#161B24] border border-[#CCCCCC] dark:border-[#2E3647] px-3 py-1.5"
-                      >
-                        <span className="font-bold">
-                          {m.emoji} {m.label}
-                        </span>
-                        <span className="font-black text-emerald-600 dark:text-emerald-400">
-                          +{MOOD_BONUS_XP[m.key]} XP
-                        </span>
                       </div>
-                    ))}
+
+                      <div className="rounded-xl bg-white dark:bg-[#141923] border border-[#C6C6C6] dark:border-[#343E52] p-2.5">
+                        <label className="block text-[10.5px] font-extrabold uppercase tracking-wider text-[#555] dark:text-[#9CA3AF]">
+                          +XP pro Level je höhere Stufe
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={500}
+                          step={1}
+                          value={activeCfg.levelStepXp}
+                          onChange={(e) =>
+                            updateDraftCurveField('levelStepXp', Number(e.target.value))
+                          }
+                          className="mt-1 w-full rounded-lg border border-[#B8B8B8] dark:border-[#3D4658] bg-[#F8F8F8] dark:bg-[#1D2330] px-2.5 py-1.5 text-sm font-black outline-none focus:border-[#1473e6]"
+                        />
+                        <div className="text-[10px] opacity-70 mt-0.5">
+                          F: {xpPerLevelInTier(1, activeCfg)} XP/Lv → A: {xpPerLevelInTier(6, activeCfg)} XP/Lv
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl bg-white dark:bg-[#141923] border border-[#C6C6C6] dark:border-[#343E52] p-2.5">
+                        <label className="block text-[10.5px] font-extrabold uppercase tracking-wider text-[#555] dark:text-[#9CA3AF]">
+                          Max. XP pro Doku-Einheit
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={250}
+                          step={1}
+                          value={activeCfg.maxXpPerSession}
+                          onChange={(e) =>
+                            updateDraftCurveField('maxXpPerSession', Number(e.target.value))
+                          }
+                          className="mt-1 w-full rounded-lg border border-[#B8B8B8] dark:border-[#3D4658] bg-[#F8F8F8] dark:bg-[#1D2330] px-2.5 py-1.5 text-sm font-black outline-none focus:border-[#1473e6]"
+                        />
+                        <div className="text-[10px] opacity-70 mt-0.5">
+                          Verhindert XP-Inflation (0 = kein Limit)
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
+                  {/* Aufgaben-XP-Liste (für Admin direkt editierbar) */}
+                  <div className="lg:col-span-8 rounded-2xl bg-[#EDEDED] dark:bg-[#1B202A] border border-[#BCBCBC] dark:border-[#323A4A] p-4 space-y-3 shadow-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-extrabold text-[#141414] dark:text-white flex items-center gap-2">
+                          <Award className="h-4 w-4 text-amber-500" />
+                          XP-Punkte pro Aufgabe (nach Schwierigkeitsgrad)
+                        </h3>
+                        <p className="text-xs text-[#666] dark:text-[#9CA3AF] mt-0.5">
+                          Je anspruchsvoller die Übung in der Pony-Plan Doku, desto mehr XP sammelt das Pferd.
+                          {activeCfg.maxXpPerSession > 0
+                            ? ` Pro Doku-Einheit sind maximal ${activeCfg.maxXpPerSession} XP anrechenbar.`
+                            : ''}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {[...data.xpRules]
+                        .map((r) => ({
+                          ...r,
+                          xp: activeCfg.activityXp[r.key] ?? r.xp,
+                        }))
+                        .sort((a, b) => b.xp - a.xp)
+                        .map((rule) => {
+                          const dm = DIFFICULTY_META[rule.difficulty];
+                          return (
+                            <div
+                              key={rule.key}
+                              className="rounded-xl bg-white dark:bg-[#161B24] border border-[#CCCCCC] dark:border-[#2E3647] px-3 py-2.5 flex items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-extrabold truncate text-[#141414] dark:text-white">
+                                  {rule.label}
+                                </div>
+                                <div className="flex items-center gap-1.5 mt-0.5">
+                                  <span
+                                    className="h-2 w-2 rounded-full"
+                                    style={{ backgroundColor: rule.colorHex }}
+                                  />
+                                  <span className="text-[10.5px] text-[#666] dark:text-[#9CA3AF]">
+                                    {rule.categoryLabel}
+                                  </span>
+                                  <span
+                                    className={`text-[9.5px] font-extrabold px-1.5 py-0.5 rounded border leading-none ${dm.badgeCls}`}
+                                  >
+                                    {dm.label}
+                                  </span>
+                                </div>
+                              </div>
+
+                              {isAdmin ? (
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={250}
+                                    value={rule.xp}
+                                    onChange={(e) =>
+                                      updateDraftActivityXp(rule.key, Number(e.target.value))
+                                    }
+                                    className="w-16 rounded-lg border border-[#B8B8B8] dark:border-[#3D4658] bg-[#F5F5F5] dark:bg-[#1F2633] px-2 py-1 text-right text-xs font-black text-amber-600 dark:text-amber-300 outline-none focus:border-[#1473e6]"
+                                    aria-label={`XP für ${rule.label}`}
+                                  />
+                                  <span className="text-[11px] font-bold opacity-70">XP</span>
+                                </div>
+                              ) : (
+                                <span className="text-sm font-black text-amber-600 dark:text-amber-300 shrink-0">
+                                  +{rule.xp} XP
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })}
+                    </div>
+                  </div>
+
+                  {/* Rechte Spalte: Wohlfühl-Bonus + Live Stufen-Meilensteine (G -> A) */}
+                  <div className="lg:col-span-4 space-y-3.5">
+                    <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#1B202A] border border-[#BCBCBC] dark:border-[#323A4A] p-4 space-y-2.5 shadow-sm text-xs">
+                      <h4 className="font-extrabold uppercase tracking-wider text-[#333] dark:text-[#D5DCE6] flex items-center gap-1.5">
+                        <Info className="h-4 w-4 text-emerald-500" />
+                        Wohlfühl-Bonus
+                      </h4>
+                      <p className="text-[11px] text-[#666] dark:text-[#9CA3AF]">
+                        Zusätzliche Bonus-XP je nach dokumentierter Stimmung des Pferdes:
+                      </p>
+                      <div className="space-y-1.5">
+                        {PONY_CARE_MOODS.map((m) => {
+                          const moodVal = activeCfg.moodBonusXp[m.key] ?? 0;
+                          return (
+                            <div
+                              key={m.key}
+                              className="flex items-center justify-between rounded-lg bg-white dark:bg-[#161B24] border border-[#CCCCCC] dark:border-[#2E3647] px-3 py-1.5"
+                            >
+                              <span className="font-bold">
+                                {m.emoji} {m.label}
+                              </span>
+                              {isAdmin ? (
+                                <div className="flex items-center gap-1">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={50}
+                                    value={moodVal}
+                                    onChange={(e) =>
+                                      updateDraftMoodXp(m.key, Number(e.target.value))
+                                    }
+                                    className="w-14 rounded-md border border-[#B8B8B8] dark:border-[#3D4658] bg-[#F5F5F5] dark:bg-[#1F2633] px-1.5 py-0.5 text-right text-xs font-black text-emerald-600 dark:text-emerald-400 outline-none focus:border-[#1473e6]"
+                                    aria-label={`Wohlfühl-Bonus für ${m.label}`}
+                                  />
+                                  <span className="text-[10.5px] font-bold opacity-70">XP</span>
+                                </div>
+                              ) : (
+                                <span className="font-black text-emerald-600 dark:text-emerald-400">
+                                  +{moodVal} XP
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#1B202A] border border-[#BCBCBC] dark:border-[#323A4A] p-4 space-y-2 shadow-sm text-xs">
+                      <h4 className="font-extrabold uppercase tracking-wider text-[#333] dark:text-[#D5DCE6] flex items-center gap-1.5">
+                        <ShieldCheck className="h-4 w-4 text-violet-500" />
+                        Stufen-Meilensteine G → A {configDirty ? '(Vorschau)' : ''}
+                      </h4>
+                      <div className="space-y-1.5 text-[11px]">
+                        {tierMilestones.map((ms) => {
+                          const tierObj =
+                            HORSE_SKILL_TIERS.find((t) => t.code === ms.tier) ||
+                            HORSE_SKILL_TIERS[0];
+                          const threshold = xpThresholdForTierLevel(ms.tier, ms.level, activeCfg);
+                          return (
+                            <div
+                              key={ms.label}
+                              className="flex items-center justify-between gap-2"
+                            >
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  style={{ backgroundColor: tierObj.colorHex }}
+                                  className="inline-flex items-center justify-center px-1.5 py-0.5 rounded text-[9.5px] font-black text-white leading-none min-w-[44px]"
+                                >
+                                  {ms.label}
+                                </span>
+                                {ms.level === 1 && ms.tier !== 'G' && (
+                                  <span className="text-[10px] opacity-70 truncate max-w-[78px]">
+                                    {tierObj.title}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono font-bold">
+                                  {formatNumberDe(threshold)} XP
+                                </span>
+                                <span className="text-[10px] text-[#666] dark:text-[#9CA3AF] w-14 text-right">
+                                  {estimateDuration(threshold)}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <p className="text-[10.5px] text-[#666] dark:text-[#9CA3AF] pt-2 border-t border-[#CCCCCC] dark:border-[#303746]">
+                        Jede Stufe (G → F → E → D → C → B → A) umfasst Level 1 bis 100. Zeit-Richtwert
+                        bei ~4–5 Einheiten/Woche (~{avgXpPerWeek} XP/Woche).
+                      </p>
+                    </div>
                   </div>
                 </div>
-
-                <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#1B202A] border border-[#BCBCBC] dark:border-[#323A4A] p-4 space-y-2 shadow-sm text-xs">
-                  <h4 className="font-extrabold uppercase tracking-wider text-[#333] dark:text-[#D5DCE6] flex items-center gap-1.5">
-                    <ShieldCheck className="h-4 w-4 text-violet-500" />
-                    Level-Stufen &amp; Rechte
-                  </h4>
-                  <div className="space-y-1 text-[11px]">
-                    {[1, 2, 3, 5, 8, 12, 15, 20].map((lv) => (
-                      <div key={lv} className="flex justify-between opacity-85">
-                        <span className="font-bold">Level {lv}</span>
-                        <span className="font-mono font-bold">
-                          ab {formatNumberDe(xpThresholdForLevel(lv))} XP
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                  <p className="text-[11px] text-[#666] dark:text-[#9CA3AF] pt-2 border-t border-[#CCCCCC] dark:border-[#303746]">
-                    Alle Benutzer können das Skill Board ansehen, analysieren und Pferde vergleichen.
-                    Das Hochladen und Ändern von Pferdebildern ist exklusiv für Administratoren freigeschaltet.
-                  </p>
-                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
         </>
       )}
     </div>

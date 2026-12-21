@@ -6,8 +6,10 @@ import {
   HorseSkillProfile,
   HorseSkillRecommendation,
   HorseSkillSessionItem,
+  HorseSkillTierCode,
   HorseSkillTimeRange,
   HorseSkillTrendPoint,
+  HorseSkillXpConfig,
   HorseSkillXpRule,
   PonyAssignmentRecord,
   PonyCareActivityKey,
@@ -15,6 +17,26 @@ import {
   PonyHorseRecord,
 } from '@/types';
 import { formatDateYmd, parseYmd } from '@/lib/shifts';
+
+export const HORSE_SKILL_CONFIG_SCHEMA_VERSION = 2;
+export const LEVELS_PER_TIER = 100;
+
+export const HORSE_SKILL_TIERS: Array<{
+  code: HorseSkillTierCode;
+  index: number;
+  title: string;
+  colorHex: string;
+}> = [
+  { code: 'G', index: 0, title: 'Grundlage', colorHex: '#64748B' },
+  { code: 'F', index: 1, title: 'Fundament', colorHex: '#10B981' },
+  { code: 'E', index: 2, title: 'Entwicklung', colorHex: '#0EA5E9' },
+  { code: 'D', index: 3, title: 'Disziplin', colorHex: '#3B82F6' },
+  { code: 'C', index: 4, title: 'Charakter', colorHex: '#8B5CF6' },
+  { code: 'B', index: 5, title: 'Brillant', colorHex: '#F59E0B' },
+  { code: 'A', index: 6, title: 'A-Klasse Meister', colorHex: '#E11D48' },
+];
+
+export const MAX_OVERALL_HORSE_LEVEL = HORSE_SKILL_TIERS.length * LEVELS_PER_TIER; // 700 (G-1 .. A-100)
 
 export const HORSE_SKILL_CATEGORIES: Array<{
   id: HorseSkillCategoryId;
@@ -92,6 +114,11 @@ export const DIFFICULTY_META: Record<
   },
 };
 
+/**
+ * Halbierte, langfristige Standard-XP pro Aufgabe:
+ * - Anspruchsvolle Aufgaben wie Dressur / Springen / Doppellonge bringen deutlich mehr XP
+ * - Jede Stufe (G -> F -> E -> D -> C -> B -> A) geht von Level 1 bis Level 100
+ */
 export const HORSE_SKILL_XP_RULES: HorseSkillXpRule[] = [
   // Reiten (höchste Schwierigkeit -> höchste XP)
   {
@@ -99,7 +126,7 @@ export const HORSE_SKILL_XP_RULES: HorseSkillXpRule[] = [
     label: 'Dressur reiten',
     category: 'reiten',
     categoryLabel: 'Reiten',
-    xp: 90,
+    xp: 18,
     difficulty: 'schwer',
     colorHex: '#6366F1',
   },
@@ -108,7 +135,7 @@ export const HORSE_SKILL_XP_RULES: HorseSkillXpRule[] = [
     label: 'Springen / Cavaletti',
     category: 'reiten',
     categoryLabel: 'Reiten',
-    xp: 85,
+    xp: 16,
     difficulty: 'schwer',
     colorHex: '#0EA5E9',
   },
@@ -117,7 +144,7 @@ export const HORSE_SKILL_XP_RULES: HorseSkillXpRule[] = [
     label: 'Ausritt',
     category: 'reiten',
     categoryLabel: 'Reiten',
-    xp: 65,
+    xp: 11,
     difficulty: 'mittel',
     colorHex: '#38BDF8',
   },
@@ -127,7 +154,7 @@ export const HORSE_SKILL_XP_RULES: HorseSkillXpRule[] = [
     label: 'Doppellonge',
     category: 'longieren',
     categoryLabel: 'Longieren',
-    xp: 75,
+    xp: 14,
     difficulty: 'anspruchsvoll',
     colorHex: '#9333EA',
   },
@@ -136,7 +163,7 @@ export const HORSE_SKILL_XP_RULES: HorseSkillXpRule[] = [
     label: 'Longieren (Einfach)',
     category: 'longieren',
     categoryLabel: 'Longieren',
-    xp: 45,
+    xp: 8,
     difficulty: 'mittel',
     colorHex: '#C084FC',
   },
@@ -146,7 +173,7 @@ export const HORSE_SKILL_XP_RULES: HorseSkillXpRule[] = [
     label: 'Stangenarbeit',
     category: 'bodenarbeit',
     categoryLabel: 'Bodenarbeit',
-    xp: 60,
+    xp: 10,
     difficulty: 'mittel',
     colorHex: '#F59E0B',
   },
@@ -155,7 +182,7 @@ export const HORSE_SKILL_XP_RULES: HorseSkillXpRule[] = [
     label: 'Führtraining / Horsemanship',
     category: 'bodenarbeit',
     categoryLabel: 'Bodenarbeit',
-    xp: 55,
+    xp: 9,
     difficulty: 'mittel',
     colorHex: '#EAB308',
   },
@@ -164,7 +191,7 @@ export const HORSE_SKILL_XP_RULES: HorseSkillXpRule[] = [
     label: 'Gelassenheitstraining',
     category: 'bodenarbeit',
     categoryLabel: 'Bodenarbeit',
-    xp: 50,
+    xp: 8,
     difficulty: 'mittel',
     colorHex: '#FB923C',
   },
@@ -174,7 +201,7 @@ export const HORSE_SKILL_XP_RULES: HorseSkillXpRule[] = [
     label: 'Freispringen',
     category: 'freie_bewegung',
     categoryLabel: 'Freie Bewegung',
-    xp: 55,
+    xp: 9,
     difficulty: 'mittel',
     colorHex: '#10B981',
   },
@@ -183,7 +210,7 @@ export const HORSE_SKILL_XP_RULES: HorseSkillXpRule[] = [
     label: 'Freilaufen',
     category: 'freie_bewegung',
     categoryLabel: 'Freie Bewegung',
-    xp: 35,
+    xp: 5,
     difficulty: 'leicht',
     colorHex: '#22C55E',
   },
@@ -192,7 +219,7 @@ export const HORSE_SKILL_XP_RULES: HorseSkillXpRule[] = [
     label: 'Weide / Paddock',
     category: 'freie_bewegung',
     categoryLabel: 'Freie Bewegung',
-    xp: 15,
+    xp: 3,
     difficulty: 'basis',
     colorHex: '#84CC16',
   },
@@ -202,7 +229,7 @@ export const HORSE_SKILL_XP_RULES: HorseSkillXpRule[] = [
     label: 'Spaziergang an der Hand',
     category: 'regeneration',
     categoryLabel: 'Regeneration',
-    xp: 30,
+    xp: 5,
     difficulty: 'leicht',
     colorHex: '#14B8A6',
   },
@@ -211,7 +238,7 @@ export const HORSE_SKILL_XP_RULES: HorseSkillXpRule[] = [
     label: 'Putzen / Massage / Dehnen',
     category: 'regeneration',
     categoryLabel: 'Regeneration',
-    xp: 25,
+    xp: 4,
     difficulty: 'leicht',
     colorHex: '#EC4899',
   },
@@ -223,7 +250,7 @@ const LEGACY_XP_MAP: Partial<Record<PonyCareActivityKey, HorseSkillXpRule>> = {
     label: 'Bewegt (Legacy)',
     category: 'freie_bewegung',
     categoryLabel: 'Freie Bewegung',
-    xp: 35,
+    xp: 7,
     difficulty: 'leicht',
     colorHex: '#22C55E',
   },
@@ -232,7 +259,7 @@ const LEGACY_XP_MAP: Partial<Record<PonyCareActivityKey, HorseSkillXpRule>> = {
     label: 'Geputzt (Legacy)',
     category: 'regeneration',
     categoryLabel: 'Regeneration',
-    xp: 20,
+    xp: 4,
     difficulty: 'basis',
     colorHex: '#EC4899',
   },
@@ -241,7 +268,7 @@ const LEGACY_XP_MAP: Partial<Record<PonyCareActivityKey, HorseSkillXpRule>> = {
     label: 'Hufpflege (Legacy)',
     category: 'regeneration',
     categoryLabel: 'Regeneration',
-    xp: 20,
+    xp: 4,
     difficulty: 'basis',
     colorHex: '#F472B6',
   },
@@ -250,7 +277,7 @@ const LEGACY_XP_MAP: Partial<Record<PonyCareActivityKey, HorseSkillXpRule>> = {
     label: 'Gemistet (Legacy)',
     category: 'legacy',
     categoryLabel: 'Stall',
-    xp: 15,
+    xp: 3,
     difficulty: 'basis',
     colorHex: '#64748B',
   },
@@ -259,7 +286,7 @@ const LEGACY_XP_MAP: Partial<Record<PonyCareActivityKey, HorseSkillXpRule>> = {
     label: 'Gefüttert (Legacy)',
     category: 'legacy',
     categoryLabel: 'Stall',
-    xp: 15,
+    xp: 3,
     difficulty: 'basis',
     colorHex: '#64748B',
   },
@@ -268,7 +295,7 @@ const LEGACY_XP_MAP: Partial<Record<PonyCareActivityKey, HorseSkillXpRule>> = {
     label: 'Wasser geprüft (Legacy)',
     category: 'legacy',
     categoryLabel: 'Stall',
-    xp: 10,
+    xp: 2,
     difficulty: 'basis',
     colorHex: '#64748B',
   },
@@ -277,27 +304,148 @@ const LEGACY_XP_MAP: Partial<Record<PonyCareActivityKey, HorseSkillXpRule>> = {
     label: 'Gesundheit OK (Legacy)',
     category: 'regeneration',
     categoryLabel: 'Regeneration',
-    xp: 10,
+    xp: 2,
     difficulty: 'basis',
     colorHex: '#10B981',
   },
 };
 
-export const HORSE_SKILL_RULE_MAP: Partial<Record<PonyCareActivityKey, HorseSkillXpRule>> = {
-  ...LEGACY_XP_MAP,
-  ...HORSE_SKILL_XP_RULES.reduce((acc, r) => {
-    acc[r.key] = r;
-    return acc;
-  }, {} as Partial<Record<PonyCareActivityKey, HorseSkillXpRule>>),
-};
-
 export const MOOD_BONUS_XP: Record<PonyCareMood, number> = {
-  sehr_gut: 10,
-  gut: 5,
+  sehr_gut: 2,
+  gut: 1,
   mittel: 0,
   nicht_gut: 0,
   unzufrieden: 0,
 };
+
+export const DEFAULT_HORSE_SKILL_CONFIG: HorseSkillXpConfig = {
+  schemaVersion: HORSE_SKILL_CONFIG_SCHEMA_VERSION,
+  activityXp: HORSE_SKILL_XP_RULES.reduce((acc, r) => {
+    acc[r.key] = r.xp;
+    return acc;
+  }, {} as Record<string, number>),
+  moodBonusXp: { ...MOOD_BONUS_XP },
+  levelBaseXp: 15,
+  levelStepXp: 5,
+  maxXpPerSession: 25,
+  updatedAt: null,
+  updatedBy: null,
+};
+
+export const HORSE_SKILL_PACING_PRESETS: Array<{
+  id: 'fast' | 'balanced' | 'slow' | 'hardcore';
+  label: string;
+  desc: string;
+  levelBaseXp: number;
+  levelStepXp: number;
+  maxXpPerSession: number;
+}> = [
+  {
+    id: 'fast',
+    label: 'Locker',
+    desc: 'G: 12 XP/Lv • F-1 ab 1.200 XP • A-1 ab 13.200 XP',
+    levelBaseXp: 12,
+    levelStepXp: 4,
+    maxXpPerSession: 28,
+  },
+  {
+    id: 'balanced',
+    label: 'Ausgewogen (Standard)',
+    desc: 'G: 15 XP/Lv • F-1 ab 1.500 XP • A-1 ab 16.500 XP',
+    levelBaseXp: 15,
+    levelStepXp: 5,
+    maxXpPerSession: 25,
+  },
+  {
+    id: 'slow',
+    label: 'Langsam (Langzeit)',
+    desc: 'G: 25 XP/Lv • F-1 ab 2.500 XP • A-1 ab 30.000 XP',
+    levelBaseXp: 25,
+    levelStepXp: 10,
+    maxXpPerSession: 22,
+  },
+  {
+    id: 'hardcore',
+    label: 'Sehr langsam',
+    desc: 'G: 40 XP/Lv • F-1 ab 4.000 XP • A-1 ab 46.500 XP',
+    levelBaseXp: 40,
+    levelStepXp: 15,
+    maxXpPerSession: 20,
+  },
+];
+
+export function normalizeHorseSkillConfig(
+  partial?: Partial<HorseSkillXpConfig> | null
+): HorseSkillXpConfig {
+  const activityXp: Record<string, number> = { ...DEFAULT_HORSE_SKILL_CONFIG.activityXp };
+  if (partial?.activityXp && typeof partial.activityXp === 'object') {
+    for (const rule of HORSE_SKILL_XP_RULES) {
+      const raw = partial.activityXp[rule.key];
+      if (typeof raw === 'number' && Number.isFinite(raw)) {
+        activityXp[rule.key] = Math.max(0, Math.min(250, Math.round(raw)));
+      }
+    }
+  }
+
+  const moodBonusXp: Record<PonyCareMood, number> = { ...DEFAULT_HORSE_SKILL_CONFIG.moodBonusXp };
+  if (partial?.moodBonusXp && typeof partial.moodBonusXp === 'object') {
+    for (const k of Object.keys(moodBonusXp) as PonyCareMood[]) {
+      const raw = partial.moodBonusXp[k];
+      if (typeof raw === 'number' && Number.isFinite(raw)) {
+        moodBonusXp[k] = Math.max(0, Math.min(50, Math.round(raw)));
+      }
+    }
+  }
+
+  const levelBaseXp =
+    typeof partial?.levelBaseXp === 'number' && Number.isFinite(partial.levelBaseXp)
+      ? Math.max(5, Math.min(500, Math.round(partial.levelBaseXp)))
+      : DEFAULT_HORSE_SKILL_CONFIG.levelBaseXp;
+
+  const levelStepXp =
+    typeof partial?.levelStepXp === 'number' && Number.isFinite(partial.levelStepXp)
+      ? Math.max(0, Math.min(500, Math.round(partial.levelStepXp)))
+      : DEFAULT_HORSE_SKILL_CONFIG.levelStepXp;
+
+  const maxXpPerSession =
+    typeof partial?.maxXpPerSession === 'number' && Number.isFinite(partial.maxXpPerSession)
+      ? Math.max(0, Math.min(250, Math.round(partial.maxXpPerSession)))
+      : DEFAULT_HORSE_SKILL_CONFIG.maxXpPerSession;
+
+  return {
+    schemaVersion: HORSE_SKILL_CONFIG_SCHEMA_VERSION,
+    activityXp,
+    moodBonusXp,
+    levelBaseXp,
+    levelStepXp,
+    maxXpPerSession,
+    updatedAt: partial?.updatedAt ?? null,
+    updatedBy: partial?.updatedBy ?? null,
+  };
+}
+
+export function getEffectiveXpRules(
+  config?: Partial<HorseSkillXpConfig> | null
+): HorseSkillXpRule[] {
+  const cfg = normalizeHorseSkillConfig(config);
+  return HORSE_SKILL_XP_RULES.map((r) => ({
+    ...r,
+    xp: cfg.activityXp[r.key] ?? r.xp,
+  }));
+}
+
+function buildEffectiveRuleMap(
+  config?: Partial<HorseSkillXpConfig> | null
+): Partial<Record<PonyCareActivityKey, HorseSkillXpRule>> {
+  const effectiveRules = getEffectiveXpRules(config);
+  return {
+    ...LEGACY_XP_MAP,
+    ...effectiveRules.reduce((acc, r) => {
+      acc[r.key] = r;
+      return acc;
+    }, {} as Partial<Record<PonyCareActivityKey, HorseSkillXpRule>>),
+  };
+}
 
 const MOOD_NUMERIC_SCORE: Record<PonyCareMood, number> = {
   sehr_gut: 100,
@@ -307,61 +455,146 @@ const MOOD_NUMERIC_SCORE: Record<PonyCareMood, number> = {
   unzufrieden: 15,
 };
 
-const LEVEL_RANK_TITLES: Array<{ minLevel: number; title: string }> = [
-  { minLevel: 20, title: 'Grand-Prix-Legende' },
-  { minLevel: 15, title: 'Stall-Champion' },
-  { minLevel: 12, title: 'Dressur-Virtuose' },
-  { minLevel: 9, title: 'Turnier-Ass' },
-  { minLevel: 7, title: 'Harmonie-Meister' },
-  { minLevel: 5, title: 'Gelände-Profi' },
-  { minLevel: 4, title: 'Cavaletti-Springer' },
-  { minLevel: 3, title: 'Bodenarbeits-Fuchs' },
-  { minLevel: 2, title: 'Trab-Talent' },
-  { minLevel: 1, title: 'Koppel-Starter' },
-];
-
-/** Progressive XP-Kurve: Lv 1=0, Lv 2=250, Lv 3=600, Lv 4=1050, Lv 5=1600 ... */
-export function xpThresholdForLevel(level: number): number {
-  if (level <= 1) return 0;
-  const n = level - 1;
-  return 200 * n + 50 * n * n;
+export function xpPerLevelInTier(
+  tierIndex: number,
+  config?: Partial<HorseSkillXpConfig> | null
+): number {
+  const base = config?.levelBaseXp ?? DEFAULT_HORSE_SKILL_CONFIG.levelBaseXp;
+  const step = config?.levelStepXp ?? DEFAULT_HORSE_SKILL_CONFIG.levelStepXp;
+  const clampedTier = Math.max(0, Math.min(HORSE_SKILL_TIERS.length - 1, tierIndex));
+  return Math.max(1, Math.round(base + clampedTier * step));
 }
 
-export function computeHorseLevel(totalXp: number): {
+/**
+ * Gesamt-XP fuer ein bestimmtes Gesamt-Level (1..700):
+ * - 1..100   = Stufe G (G - 1 .. G - 100)
+ * - 101..200 = Stufe F (F - 1 .. F - 100)
+ * - ...
+ * - 601..700 = Stufe A (A - 1 .. A - 100)
+ */
+export function xpThresholdForOverallLevel(
+  overallLevel: number,
+  config?: Partial<HorseSkillXpConfig> | null
+): number {
+  if (overallLevel <= 1) return 0;
+  const clamped = Math.min(MAX_OVERALL_HORSE_LEVEL, Math.floor(overallLevel));
+  const tierIdx = Math.floor((clamped - 1) / LEVELS_PER_TIER);
+  const levelInTier = ((clamped - 1) % LEVELS_PER_TIER) + 1;
+
+  let total = 0;
+  for (let t = 0; t < tierIdx; t++) {
+    total += LEVELS_PER_TIER * xpPerLevelInTier(t, config);
+  }
+  total += (levelInTier - 1) * xpPerLevelInTier(tierIdx, config);
+  return total;
+}
+
+export function xpThresholdForTierLevel(
+  tierCode: HorseSkillTierCode,
+  tierLevel: number,
+  config?: Partial<HorseSkillXpConfig> | null
+): number {
+  const tierObj = HORSE_SKILL_TIERS.find((t) => t.code === tierCode) || HORSE_SKILL_TIERS[0];
+  const lv = Math.max(1, Math.min(LEVELS_PER_TIER, Math.floor(tierLevel)));
+  const overall = tierObj.index * LEVELS_PER_TIER + lv;
+  return xpThresholdForOverallLevel(overall, config);
+}
+
+/** Abwaertskompatibler Alias fuer Gesamt-Level-Schwelle */
+export function xpThresholdForLevel(
+  overallLevel: number,
+  config?: Partial<HorseSkillXpConfig> | null
+): number {
+  return xpThresholdForOverallLevel(overallLevel, config);
+}
+
+export function computeHorseLevel(
+  totalXp: number,
+  config?: Partial<HorseSkillXpConfig> | null
+): {
+  tier: HorseSkillTierCode;
+  tierIndex: number;
+  tierTitle: string;
+  tierColorHex: string;
+  tierLevel: number;
+  tierBadgeLabel: string;
+  overallLevel: number;
+  maxOverallLevel: number;
   level: number;
   rankTitle: string;
   currentLevelXp: number;
   nextLevelXp: number;
   levelProgressPct: number;
 } {
-  let level = 1;
-  while (level < 30 && totalXp >= xpThresholdForLevel(level + 1)) {
-    level += 1;
-  }
-  const currentLevelXp = xpThresholdForLevel(level);
-  const nextLevelXp = xpThresholdForLevel(level + 1);
-  const span = Math.max(1, nextLevelXp - currentLevelXp);
-  const levelProgressPct =
-    level >= 30
-      ? 100
-      : Math.max(0, Math.min(100, Math.round(((totalXp - currentLevelXp) / span) * 100)));
-  const rankTitle =
-    LEVEL_RANK_TITLES.find((r) => level >= r.minLevel)?.title || 'Koppel-Starter';
+  const safeXp = Math.max(0, Math.floor(totalXp));
+  let remaining = safeXp;
+  let tierIndex = 0;
 
-  return { level, rankTitle, currentLevelXp, nextLevelXp, levelProgressPct };
+  while (tierIndex < HORSE_SKILL_TIERS.length - 1) {
+    const tierTotalXp = LEVELS_PER_TIER * xpPerLevelInTier(tierIndex, config);
+    if (remaining >= tierTotalXp) {
+      remaining -= tierTotalXp;
+      tierIndex += 1;
+    } else {
+      break;
+    }
+  }
+
+  const perLevel = xpPerLevelInTier(tierIndex, config);
+  const tierObj = HORSE_SKILL_TIERS[tierIndex];
+  const rawSteps = Math.floor(remaining / perLevel);
+  const tierLevel = Math.min(LEVELS_PER_TIER, rawSteps + 1);
+  const overallLevel = tierIndex * LEVELS_PER_TIER + tierLevel;
+
+  const isAbsoluteMax = overallLevel >= MAX_OVERALL_HORSE_LEVEL;
+  const currentLevelXp = xpThresholdForOverallLevel(overallLevel, config);
+  const nextLevelXp = isAbsoluteMax
+    ? currentLevelXp
+    : xpThresholdForOverallLevel(overallLevel + 1, config);
+
+  const span = Math.max(1, nextLevelXp - currentLevelXp);
+  const levelProgressPct = isAbsoluteMax
+    ? 100
+    : Math.max(0, Math.min(100, Math.round(((safeXp - currentLevelXp) / span) * 100)));
+
+  const tierBadgeLabel = `${tierObj.code} - ${tierLevel}`;
+  const rankTitle = `Stufe ${tierObj.code} · ${tierObj.title}`;
+
+  return {
+    tier: tierObj.code,
+    tierIndex: tierObj.index,
+    tierTitle: tierObj.title,
+    tierColorHex: tierObj.colorHex,
+    tierLevel,
+    tierBadgeLabel,
+    overallLevel,
+    maxOverallLevel: MAX_OVERALL_HORSE_LEVEL,
+    level: tierLevel,
+    rankTitle,
+    currentLevelXp,
+    nextLevelXp,
+    levelProgressPct,
+  };
 }
 
-export function computeEntryXp(entry: Pick<PonyAssignmentRecord, 'careActivities' | 'careMood' | 'careCompleted'>): {
+export function computeEntryXp(
+  entry: Pick<PonyAssignmentRecord, 'careActivities' | 'careMood' | 'careCompleted'>,
+  config?: Partial<HorseSkillXpConfig> | null
+): {
   activities: HorseSkillSessionItem['activities'];
   moodBonusXp: number;
+  rawXp: number;
+  capped: boolean;
   totalXp: number;
 } {
+  const cfg = normalizeHorseSkillConfig(config);
+  const ruleMap = buildEffectiveRuleMap(cfg);
   const uniqueKeys = Array.from(new Set(entry.careActivities || []));
   const activities: HorseSkillSessionItem['activities'] = [];
   let baseXp = 0;
 
   for (const k of uniqueKeys) {
-    const rule = HORSE_SKILL_RULE_MAP[k];
+    const rule = ruleMap[k];
     if (!rule) continue;
     baseXp += rule.xp;
     activities.push({
@@ -373,16 +606,45 @@ export function computeEntryXp(entry: Pick<PonyAssignmentRecord, 'careActivities
     });
   }
 
-  // Fallback wenn Doku als erledigt abgehakt wurde, aber keine Einzelaktivitaet ausgewaehlt war
   if (activities.length === 0 && entry.careCompleted) {
-    baseXp = 20;
+    baseXp = 4;
   }
 
-  const moodBonusXp = entry.careMood ? MOOD_BONUS_XP[entry.careMood] || 0 : 0;
+  const moodBonusXp = entry.careMood ? cfg.moodBonusXp[entry.careMood] ?? 0 : 0;
+  const rawXp = baseXp + moodBonusXp;
+  const cap = cfg.maxXpPerSession;
+
+  if (cap > 0 && rawXp > cap) {
+    const ratio = cap / rawXp;
+    const scaledMood = Math.round(moodBonusXp * ratio);
+    const scaledActivities = activities.map((a) => ({
+      ...a,
+      xp: Math.max(1, Math.round(a.xp * ratio)),
+    }));
+    const currentSum =
+      scaledActivities.reduce((s, a) => s + a.xp, 0) + scaledMood;
+    const diff = cap - currentSum;
+    if (diff !== 0 && scaledActivities.length > 0) {
+      scaledActivities[0] = {
+        ...scaledActivities[0],
+        xp: Math.max(0, scaledActivities[0].xp + diff),
+      };
+    }
+    return {
+      activities: scaledActivities,
+      moodBonusXp: scaledMood,
+      rawXp,
+      capped: true,
+      totalXp: cap,
+    };
+  }
+
   return {
     activities,
     moodBonusXp,
-    totalXp: baseXp + moodBonusXp,
+    rawXp,
+    capped: false,
+    totalXp: rawXp,
   };
 }
 
@@ -406,11 +668,9 @@ function buildTrendBuckets(
 ): Array<{ key: string; label: string; startYmd: string; endYmd: string }> {
   const today = parseYmd(todayYmd);
 
-  // Bei 30d oder 90d: Wochen-Balken (8 bzw. 10 Wochen)
   if (range === '30d' || range === '90d') {
     const numWeeks = range === '30d' ? 6 : 10;
     const buckets: Array<{ key: string; label: string; startYmd: string; endYmd: string }> = [];
-    // Montag der aktuellen Woche
     const dayOfWeek = (today.getDay() + 6) % 7;
     const curMon = new Date(today);
     curMon.setDate(today.getDate() - dayOfWeek);
@@ -431,7 +691,6 @@ function buildTrendBuckets(
     return buckets;
   }
 
-  // Bei 365d oder all: Monats-Balken (letzte 8 Monate)
   const numMonths = 8;
   const buckets: Array<{ key: string; label: string; startYmd: string; endYmd: string }> = [];
   for (let i = numMonths - 1; i >= 0; i--) {
@@ -454,33 +713,32 @@ export function buildHorseSkillProfile(params: {
   allEntriesForHorse: PonyAssignmentRecord[];
   range: HorseSkillTimeRange;
   todayYmd: string;
+  config?: Partial<HorseSkillXpConfig> | null;
 }): HorseSkillProfile {
   const { horse, allEntriesForHorse, range, todayYmd } = params;
+  const cfg = normalizeHorseSkillConfig(params.config);
+  const effectiveRules = getEffectiveXpRules(cfg);
+  const effectiveRuleMap = buildEffectiveRuleMap(cfg);
 
-  // Nur dokumentierte Eintraege zaehlen fuer XP & Skill Board
   const documentedAll = allEntriesForHorse.filter(
     (e) => Boolean(e.careCompleted) || (Array.isArray(e.careActivities) && e.careActivities.length > 0)
   );
 
-  // All-Time XP berechnen
   let allTimeXp = 0;
   for (const e of documentedAll) {
-    allTimeXp += computeEntryXp(e).totalXp;
+    allTimeXp += computeEntryXp(e, cfg).totalXp;
   }
-  const lvl = computeHorseLevel(allTimeXp);
+  const lvl = computeHorseLevel(allTimeXp, cfg);
 
-  // Zeitraum-Filter anwenden
   const cutoffYmd = getRangeCutoffYmd(range, todayYmd);
   const inRange = cutoffYmd
     ? documentedAll.filter((e) => e.date >= cutoffYmd)
     : documentedAll;
 
-  // Sortiert neueste zuerst
   const sortedRange = [...inRange].sort((a, b) => b.date.localeCompare(a.date));
 
-  // Aktivitaeten- & Kategorie-Aggregation
   const actMap = new Map<PonyCareActivityKey, HorseSkillActivityStat>();
-  for (const rule of HORSE_SKILL_XP_RULES) {
+  for (const rule of effectiveRules) {
     actMap.set(rule.key, {
       key: rule.key,
       label: rule.label,
@@ -547,7 +805,7 @@ export function buildHorseSkillProfile(params: {
   const recentSessions: HorseSkillSessionItem[] = [];
 
   for (const entry of sortedRange) {
-    const calc = computeEntryXp(entry);
+    const calc = computeEntryXp(entry, cfg);
     rangeXp += calc.totalXp;
 
     if (entry.careHasIssue) issueCount += 1;
@@ -569,7 +827,6 @@ export function buildHorseSkillProfile(params: {
     prevCarer.xp += calc.totalXp;
     carerMap.set(carerKey, prevCarer);
 
-    // Bucket-Zuordnung fuer Zeitverlauf
     const bucketIdx = buckets.findIndex(
       (b) => entry.date >= b.startYmd && entry.date <= b.endYmd
     );
@@ -581,14 +838,14 @@ export function buildHorseSkillProfile(params: {
     for (const act of calc.activities) {
       let existing = actMap.get(act.key);
       if (!existing) {
-        const rule = HORSE_SKILL_RULE_MAP[act.key];
+        const rule = effectiveRuleMap[act.key];
         existing = {
           key: act.key,
           label: act.label,
           category: act.category,
           categoryLabel: rule?.categoryLabel || 'Sonstiges',
           difficulty: rule?.difficulty || 'basis',
-          xpPerSession: act.xp,
+          xpPerSession: rule?.xp ?? act.xp,
           count: 0,
           totalXp: 0,
           lastDate: null,
@@ -628,6 +885,8 @@ export function buildHorseSkillProfile(params: {
         activities: calc.activities,
         mood: entry.careMood || null,
         moodBonusXp: calc.moodBonusXp,
+        rawXp: calc.rawXp,
+        capped: calc.capped,
         totalXp: calc.totalXp,
         note: entry.careNote || null,
         hasIssue: Boolean(entry.careHasIssue),
@@ -635,7 +894,6 @@ export function buildHorseSkillProfile(params: {
     }
   }
 
-  // Finalize category stats & radar scores
   const categories: HorseSkillCategoryStat[] = HORSE_SKILL_CATEGORIES.map((meta) => {
     const stat = catStatsMap.get(meta.id)!;
     stat.sessionsCount = catSessionSets.get(meta.id)?.size || 0;
@@ -648,7 +906,6 @@ export function buildHorseSkillProfile(params: {
 
   for (const c of categories) {
     c.sharePct = totalCatXp > 0 ? Math.round((c.totalXp / totalCatXp) * 100) : 0;
-    // Radar-Score kombiniert relativen Anteil + absolute Aktivitaet (mind. 12 wenn geuebt, max 100)
     if (c.totalXp === 0) {
       c.radarScore = 0;
     } else {
@@ -658,7 +915,6 @@ export function buildHorseSkillProfile(params: {
     }
   }
 
-  // Ausgeglichenheits-Score (wie gut sind die 5 Kategorien abgedeckt?)
   let balanceScorePct = 0;
   if (totalCatXp > 0) {
     const coveredCategories = categories.filter((c) => c.totalXp > 0).length;
@@ -666,13 +922,11 @@ export function buildHorseSkillProfile(params: {
       const actual = categories[idx].sharePct;
       return sum + Math.abs(actual - meta.targetSharePct);
     }, 0);
-    // Max moegliche Abweichung ist ~160; perfekte Verteilung -> 100%
     const distributionScore = Math.max(0, 100 - totalDeviation * 0.65);
     const coverageRatio = coveredCategories / HORSE_SKILL_CATEGORIES.length;
     balanceScorePct = Math.round(distributionScore * 0.65 + coverageRatio * 100 * 0.35);
   }
 
-  // Finalize activity stats (sortiert nach XP, dann nach Schwierigkeits-XP)
   const activities = Array.from(actMap.values())
     .map((a) => ({
       ...a,
@@ -683,7 +937,6 @@ export function buildHorseSkillProfile(params: {
       return b.xpPerSession - a.xpPerSession;
     });
 
-  // Staerkster & schwaechster Skill
   const nonZeroCats = categories.filter((c) => c.totalXp > 0);
   const sortedByScoreDesc = [...nonZeroCats].sort((a, b) => b.totalXp - a.totalXp);
   const strongestCategory =
@@ -710,10 +963,9 @@ export function buildHorseSkillProfile(params: {
         }
       : null;
 
-  // Trainings-Empfehlungen ("Wo wird mehr Uebung benoetigt?")
   const recommendations: HorseSkillRecommendation[] = HORSE_SKILL_CATEGORIES.map((meta, idx) => {
     const c = categories[idx];
-    const catRules = HORSE_SKILL_XP_RULES.filter((r) => r.category === meta.id);
+    const catRules = effectiveRules.filter((r) => r.category === meta.id);
     const leastUsedRules = [...catRules].sort((a, b) => {
       const ca = actMap.get(a.key)?.count || 0;
       const cb = actMap.get(b.key)?.count || 0;
@@ -732,14 +984,20 @@ export function buildHorseSkillProfile(params: {
         documentedAll.length === 0
           ? `Noch keine Doku-Einträge vorhanden — starte mit ${leastUsedRules[0]?.label || meta.title}.`
           : `Im gewählten Zeitraum 0 Einheiten. Ideal für mehr Abwechslung & Balance!`;
-    } else if ((c.daysSinceLast !== null && c.daysSinceLast >= 18) || c.sharePct < Math.round(meta.targetSharePct * 0.45)) {
+    } else if (
+      (c.daysSinceLast !== null && c.daysSinceLast >= 18) ||
+      c.sharePct < Math.round(meta.targetSharePct * 0.45)
+    ) {
       priority = 'hoch';
       headline = `${meta.title} braucht wieder mehr Übung`;
       detail =
         c.daysSinceLast !== null && c.daysSinceLast >= 18
           ? `Zuletzt vor ${c.daysSinceLast} Tagen trainiert (${c.sharePct}% Anteil).`
           : `Aktuell nur ${c.sharePct}% Trainingsanteil (Ziel ~${meta.targetSharePct}%).`;
-    } else if ((c.daysSinceLast !== null && c.daysSinceLast >= 10) || c.sharePct < Math.round(meta.targetSharePct * 0.75)) {
+    } else if (
+      (c.daysSinceLast !== null && c.daysSinceLast >= 10) ||
+      c.sharePct < Math.round(meta.targetSharePct * 0.75)
+    ) {
       priority = 'mittel';
       headline = `${meta.title} bald wieder einplanen`;
       detail =
@@ -778,8 +1036,16 @@ export function buildHorseSkillProfile(params: {
 
   return {
     horse,
-    rankPosition: 1, // wird nach Sortierung ueber alle Pferde gesetzt
+    rankPosition: 1,
     allTimeXp,
+    tier: lvl.tier,
+    tierIndex: lvl.tierIndex,
+    tierTitle: lvl.tierTitle,
+    tierColorHex: lvl.tierColorHex,
+    tierLevel: lvl.tierLevel,
+    tierBadgeLabel: lvl.tierBadgeLabel,
+    overallLevel: lvl.overallLevel,
+    maxOverallLevel: lvl.maxOverallLevel,
     level: lvl.level,
     rankTitle: lvl.rankTitle,
     currentLevelXp: lvl.currentLevelXp,

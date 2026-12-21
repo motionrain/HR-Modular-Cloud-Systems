@@ -8,9 +8,10 @@ import {
 } from '@/lib/pony';
 import {
   buildHorseSkillProfile,
+  getEffectiveXpRules,
   HORSE_SKILL_CATEGORIES,
-  HORSE_SKILL_XP_RULES,
 } from '@/lib/horse-skills';
+import { getHorseSkillConfig } from '@/lib/horse-skill-settings';
 import { formatDateYmd } from '@/lib/shifts';
 import { HorseSkillBoardResponse, HorseSkillTimeRange, PonyHorseRecord } from '@/types';
 
@@ -38,7 +39,10 @@ export async function GET(req: NextRequest) {
       rawRange === '30d' || rawRange === '90d' || rawRange === '365d' ? rawRange : 'all';
 
     const todayYmd = formatDateYmd(new Date());
-    const horses = await getActiveSkillHorses();
+    const [horses, config] = await Promise.all([
+      getActiveSkillHorses(),
+      getHorseSkillConfig(),
+    ]);
     const horseIds = horses.map((h) => h._id);
 
     const { ponyAssignments } = await getCollections();
@@ -67,10 +71,10 @@ export async function GET(req: NextRequest) {
         allEntriesForHorse: entriesByHorse.get(horse._id) || [],
         range,
         todayYmd,
+        config,
       })
     );
 
-    // Ranglisten-Position anhand der Gesamt-XP (All-Time) vergeben
     const rankedOrder = [...profiles].sort(
       (a, b) => b.allTimeXp - a.allTimeXp || b.allTimeSessionsCount - a.allTimeSessionsCount
     );
@@ -80,7 +84,6 @@ export async function GET(req: NextRequest) {
       p.rankPosition = rankMap.get(p.horse._id) || 1;
     }
 
-    // Stall-Gesamtuebersicht
     const totalAllTimeXp = profiles.reduce((s, p) => s + p.allTimeXp, 0);
     const totalRangeXp = profiles.reduce((s, p) => s + p.rangeXp, 0);
     const totalSessions = profiles.reduce((s, p) => s + p.sessionsCount, 0);
@@ -118,6 +121,8 @@ export async function GET(req: NextRequest) {
       range,
       today: todayYmd,
       canUploadImage: user.role === 'admin',
+      canEditConfig: user.role === 'admin',
+      config,
       horses: profiles,
       stallSummary: {
         totalAllTimeXp,
@@ -127,7 +132,7 @@ export async function GET(req: NextRequest) {
         avgBalanceScorePct,
         categoryTotals: catXpTotals,
       },
-      xpRules: HORSE_SKILL_XP_RULES,
+      xpRules: getEffectiveXpRules(config),
     };
 
     return NextResponse.json(payload, {
