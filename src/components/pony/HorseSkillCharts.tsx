@@ -61,8 +61,8 @@ export function HorseRadarChart({
   return (
     <div className="w-full flex flex-col items-center">
       <svg
-        viewBox={`0 0 ${size} ${size}`}
-        className="w-full max-w-[295px] h-auto select-none overflow-visible"
+        viewBox="-38 -10 356 300"
+        className="w-full max-w-[320px] h-auto select-none"
         role="img"
         aria-label={`Skill-Radar für ${primaryName}`}
       >
@@ -159,6 +159,7 @@ export function HorseRadarChart({
             className="cursor-pointer transition-all"
             onMouseEnter={() => setHoveredIdx(i)}
             onMouseLeave={() => setHoveredIdx(null)}
+            onClick={() => setHoveredIdx((cur) => (cur === i ? null : i))}
           />
         ))}
 
@@ -183,6 +184,7 @@ export function HorseRadarChart({
               className="cursor-pointer"
               onMouseEnter={() => setHoveredIdx(i)}
               onMouseLeave={() => setHoveredIdx(null)}
+              onClick={() => setHoveredIdx((cur) => (cur === i ? null : i))}
             >
               <text
                 x={labelPos.x}
@@ -360,6 +362,7 @@ export function HorseTrendChart({
               className="cursor-pointer"
               onMouseEnter={() => setActiveIdx(i)}
               onMouseLeave={() => setActiveIdx(null)}
+              onClick={() => setActiveIdx((cur) => (cur === i ? null : i))}
             >
               <rect
                 x={cx - barW / 2}
