@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { Clock, Search, X } from 'lucide-react';
+import { DiscordEmoji } from '@/components/chat/DiscordEmoji';
 
 interface EmojiEntry {
   e: string;
@@ -434,9 +435,10 @@ export function EmojiPickerPopover({
             <div className="inline-flex rounded-xl bg-[#CCCCCC] dark:bg-[#2A2E36] p-0.5">
               <button
                 type="button"
-                className="px-3 py-1 rounded-lg text-xs font-extrabold bg-[#1473e6] text-white shadow-sm"
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-extrabold bg-[#1473e6] text-white shadow-sm"
               >
-                😀 Emojis
+                <DiscordEmoji emoji="😀" className="h-4 w-4" />
+                <span>Discord Emojis</span>
               </button>
               {onSwitchToGif && (
                 <button
@@ -499,9 +501,9 @@ export function EmojiPickerPopover({
                       type="button"
                       onClick={() => handlePick(item.e)}
                       title={item.k}
-                      className="hr-emoji h-11 sm:h-10 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center text-[1.75rem] sm:text-2xl transition"
+                      className="h-11 sm:h-10 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center transition"
                     >
-                      {item.e}
+                      <DiscordEmoji emoji={item.e} className="h-7 w-7 sm:h-6 sm:w-6" title={item.k} />
                     </button>
                   ))}
                 </div>
@@ -525,9 +527,9 @@ export function EmojiPickerPopover({
                           key={emoji}
                           type="button"
                           onClick={() => handlePick(emoji)}
-                          className="hr-emoji h-11 sm:h-10 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center text-[1.75rem] sm:text-2xl transition"
+                          className="h-11 sm:h-10 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center transition"
                         >
-                          {emoji}
+                          <DiscordEmoji emoji={emoji} className="h-7 w-7 sm:h-6 sm:w-6" />
                         </button>
                       ))}
                     </div>
@@ -546,9 +548,9 @@ export function EmojiPickerPopover({
                             key={`rec_${emoji}`}
                             type="button"
                             onClick={() => handlePick(emoji)}
-                            className="hr-emoji h-11 sm:h-10 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center text-[1.75rem] sm:text-2xl transition"
+                            className="h-11 sm:h-10 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center transition"
                           >
-                            {emoji}
+                            <DiscordEmoji emoji={emoji} className="h-7 w-7 sm:h-6 sm:w-6" />
                           </button>
                         ))}
                       </div>
@@ -564,9 +566,9 @@ export function EmojiPickerPopover({
                         type="button"
                         onClick={() => handlePick(item.e)}
                         title={item.k}
-                        className="hr-emoji h-11 sm:h-10 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center text-[1.75rem] sm:text-2xl transition"
+                        className="h-11 sm:h-10 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center transition"
                       >
-                        {item.e}
+                        <DiscordEmoji emoji={item.e} className="h-7 w-7 sm:h-6 sm:w-6" title={item.k} />
                       </button>
                     ))}
                   </div>
@@ -597,13 +599,13 @@ export function EmojiPickerPopover({
                 type="button"
                 onClick={() => setGroupId(g.id)}
                 title={g.label}
-                className={`hr-emoji h-9 min-w-[36px] px-1.5 rounded-lg text-xl flex items-center justify-center transition ${
+                className={`h-9 min-w-[36px] px-1.5 rounded-lg flex items-center justify-center transition ${
                   g.id === groupId
                     ? 'bg-[#1473e6] text-white shadow-sm'
                     : 'hover:bg-black/10 dark:hover:bg-white/10'
                 }`}
               >
-                {g.icon}
+                <DiscordEmoji emoji={g.icon} className="h-5 w-5" title={g.label} />
               </button>
             ))}
           </div>

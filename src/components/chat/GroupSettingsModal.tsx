@@ -15,6 +15,7 @@ import {
 import { ChatChannel, PublicUser } from '@/types';
 import { getInitials, isUserOnline } from '@/lib/format';
 import { ChatUserItem, GROUP_ICON_PRESETS } from '@/components/chat/NewChannelModal';
+import { DiscordEmoji } from '@/components/chat/DiscordEmoji';
 
 export interface GroupMemberDetail {
   _id: string;
@@ -238,7 +239,7 @@ export function GroupSettingsModal({
         <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-[#BDBDBD] dark:border-[#424752] shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="hr-emoji h-10 w-10 rounded-xl bg-[#1473e6]/15 flex items-center justify-center text-xl shrink-0">
-              {groupIcon}
+              <DiscordEmoji emoji={groupIcon} className="h-6 w-6" />
             </div>
             <div className="min-w-0">
               <h3 className="font-extrabold text-sm sm:text-base truncate">{channel.name}</h3>

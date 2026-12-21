@@ -136,6 +136,13 @@ export interface ShareRecord {
   createdAt: string;
 }
 
+export interface ChatCategory {
+  id: string;
+  name: string;
+  order: number;
+  createdAt: string;
+}
+
 export interface ChatChannel {
   _id: string;
   name: string;
@@ -145,6 +152,9 @@ export interface ChatChannel {
   isGroup?: boolean;
   /** Optionales Emoji-Symbol fuer Gruppen-Chats (z. B. 🐴, ⭐, 👥) */
   groupIcon?: string | null;
+  /** Optionale Discord-Kategorie fuer oeffentliche Team-Kanaele */
+  categoryId?: string | null;
+  order?: number;
   members: string[];
   isPublic: boolean;
   createdBy: string;
@@ -190,6 +200,7 @@ export interface ChatMessage {
   pinnedAt?: string | null;
   pinnedBy?: string | null;
   pinnedByName?: string | null;
+  editedAt?: string | null;
   createdAt: string;
 }
 

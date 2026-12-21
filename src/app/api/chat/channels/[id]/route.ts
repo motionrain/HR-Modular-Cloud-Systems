@@ -6,10 +6,11 @@ import { getCollections } from '@/lib/db';
 import { publishRealtimeEvent } from '@/lib/realtime';
 import { sendWebPushToUsers } from '@/lib/web-push';
 
-const patchGroupSchema = z.object({
-  name: z.string().min(2, 'Gruppenname muss mindestens 2 Zeichen haben').max(50).optional(),
+const patchChannelSchema = z.object({
+  name: z.string().min(2, 'Name muss mindestens 2 Zeichen haben').max(50).optional(),
   description: z.string().max(160).optional(),
   groupIcon: z.string().max(12).optional(),
+  categoryId: z.string().nullable().optional(),
   addMemberIds: z.array(z.string().min(1)).max(50).optional(),
   removeMemberId: z.string().min(1).optional(),
   leave: z.boolean().optional(),
@@ -31,9 +32,56 @@ export async function PATCH(
     }
 
     const isPrivateGroup = Boolean(channel.isGroup) || (!channel.isDirect && !channel.isPublic);
+    const isPublicTeamChannel = !channel.isDirect && !isPrivateGroup && Boolean(channel.isPublic);
+
+    // Oeffentlichen Team-Kanal bearbeiten (Kategorie zuweisen, umbenennen, Beschreibung)
+    if (isPublicTeamChannel) {
+      const canEditTeamChannel = user.role === 'admin' || user.permissions.canCreateChannels;
+      if (!canEditTeamChannel) {
+        return NextResponse.json(
+          { error: 'Keine Berechtigung zum Bearbeiten von Team-Kanälen.' },
+          { status: 403 }
+        );
+      }
+      const body = await req.json();
+      const parsed = patchChannelSchema.safeParse(body);
+      if (!parsed.success) {
+        return NextResponse.json(
+          { error: parsed.error.issues[0]?.message || 'Ungültige Kanaldaten' },
+          { status: 400 }
+        );
+      }
+      const d = parsed.data;
+      const setPublic: Record<string, unknown> = {};
+      if (d.name !== undefined) {
+        const cleanName = d.name.trim().replace(/^#+/, '');
+        if (channel.name.toLowerCase() === 'allgemein' && cleanName.toLowerCase() !== 'allgemein') {
+          return NextResponse.json(
+            { error: 'Der Standard-Kanal #Allgemein kann nicht umbenannt werden.' },
+            { status: 400 }
+          );
+        }
+        setPublic.name = cleanName;
+      }
+      if (d.description !== undefined) setPublic.description = d.description.trim();
+      if (d.categoryId !== undefined) setPublic.categoryId = d.categoryId?.trim() || null;
+
+      if (Object.keys(setPublic).length > 0) {
+        await channels.updateOne({ _id: channel._id }, { $set: setPublic });
+      }
+      publishRealtimeEvent({
+        topic: 'chat',
+        action: 'channel_updated',
+        actorId: user._id,
+        channelId: channel._id,
+      });
+      const updated = await channels.findOne({ _id: channel._id });
+      return NextResponse.json({ ok: true, channel: updated });
+    }
+
     if (!isPrivateGroup) {
       return NextResponse.json(
-        { error: 'Nur private Gruppen-Chats können hier bearbeitet werden.' },
+        { error: 'Direktnachrichten können hier nicht bearbeitet werden.' },
         { status: 400 }
       );
     }
@@ -46,7 +94,7 @@ export async function PATCH(
     }
 
     const body = await req.json();
-    const parsed = patchGroupSchema.safeParse(body);
+    const parsed = patchChannelSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
         { error: parsed.error.issues[0]?.message || 'Ungültige Gruppendaten' },

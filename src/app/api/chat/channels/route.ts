@@ -7,12 +7,14 @@ import { ChatChannel } from '@/types';
 import { getUnreadChatSummary, markChatChannelRead } from '@/lib/notifications';
 import { publishRealtimeEvent } from '@/lib/realtime';
 import { sendWebPushToUsers } from '@/lib/web-push';
+import { getChatCategories } from '@/lib/chat-categories';
 
 const createChannelSchema = z.discriminatedUnion('mode', [
   z.object({
     mode: z.literal('channel'),
     name: z.string().min(2, 'Kanalname muss mindestens 2 Zeichen haben').max(50),
     description: z.string().max(160).optional().default(''),
+    categoryId: z.string().nullable().optional().default(null),
   }),
   z.object({
     mode: z.literal('direct'),
@@ -42,17 +44,18 @@ export async function GET() {
 
     const { channels, users, messages } = await getCollections();
 
-    const [visibleChannels, allActiveUsers] = await Promise.all([
+    const [visibleChannels, allActiveUsers, categories] = await Promise.all([
       channels
         .find({
           $or: [{ isPublic: true }, { members: user._id }],
         })
-        .sort({ isDirect: 1, createdAt: 1 })
+        .sort({ isDirect: 1, order: 1, createdAt: 1 })
         .toArray(),
       users
         .find({ active: true })
         .sort({ username: 1 })
         .toArray(),
+      getChatCategories(),
     ]);
 
     const userMap = new Map(allActiveUsers.map((u) => [u._id, u]));
@@ -192,6 +195,7 @@ export async function GET() {
     return NextResponse.json({
       channels: enrichedChannels,
       users: directory,
+      categories,
     });
   } catch (err) {
     console.error('GET /api/chat/channels error:', err);
@@ -385,6 +389,7 @@ export async function POST(req: NextRequest) {
       description: parsed.data.description.trim(),
       isDirect: false,
       isGroup: false,
+      categoryId: parsed.data.categoryId?.trim() || null,
       members: [],
       isPublic: true,
       createdBy: user._id,

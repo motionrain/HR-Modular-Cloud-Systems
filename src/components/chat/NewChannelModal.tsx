@@ -2,7 +2,9 @@
 
 import React, { useMemo, useState } from 'react';
 import { X, Hash, MessageSquarePlus, Users, UserPlus, Check, Search } from 'lucide-react';
+import { ChatCategory } from '@/types';
 import { getInitials, isUserOnline } from '@/lib/format';
+import { DiscordEmoji } from '@/components/chat/DiscordEmoji';
 
 export interface ChatUserItem {
   _id: string;
@@ -21,6 +23,8 @@ export const GROUP_ICON_PRESETS = ['👥', '🐴', '⭐', '🔥', '🎉', '💬'
 interface NewChannelModalProps {
   initialMode: 'channel' | 'group' | 'direct';
   initialSelectedMemberIds?: string[];
+  initialCategoryId?: string | null;
+  categories?: ChatCategory[];
   canCreateChannels: boolean;
   users: ChatUserItem[];
   onCreated: (channelId: string) => Promise<void>;
@@ -37,6 +41,8 @@ const STATUS_DOT: Record<string, string> = {
 export function NewChannelModal({
   initialMode,
   initialSelectedMemberIds,
+  initialCategoryId = null,
+  categories = [],
   canCreateChannels,
   users,
   onCreated,
@@ -47,6 +53,7 @@ export function NewChannelModal({
   );
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [categoryId, setCategoryId] = useState<string>(initialCategoryId || '');
   const [groupIcon, setGroupIcon] = useState<string>('🐴');
   const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>(() =>
     Array.from(new Set((initialSelectedMemberIds || []).filter(Boolean)))
@@ -88,6 +95,7 @@ export function NewChannelModal({
           mode: 'channel',
           name: name.trim(),
           description: description.trim(),
+          categoryId: categoryId || null,
         }),
       });
       const json = await res.json();
@@ -216,7 +224,7 @@ export function NewChannelModal({
             }`}
           >
             <Users className="h-3.5 w-3.5" />
-            <span>Gruppe</span>
+            <span>Private Gruppe</span>
           </button>
           <button
             type="button"
@@ -272,13 +280,13 @@ export function NewChannelModal({
                       key={em}
                       type="button"
                       onClick={() => setGroupIcon(em)}
-                      className={`hr-emoji h-9 w-9 rounded-xl text-lg flex items-center justify-center border transition ${
+                      className={`h-9 w-9 rounded-xl flex items-center justify-center border transition ${
                         groupIcon === em
                           ? 'bg-[#1473e6]/20 border-[#1473e6] scale-105 shadow-sm'
                           : 'bg-white dark:bg-[#202329] border-[#C4C4C4] dark:border-[#424752] hover:border-[#1473e6]/60'
                       }`}
                     >
-                      {em}
+                      <DiscordEmoji emoji={em} className="h-5 w-5" />
                     </button>
                   ))}
                 </div>
@@ -475,6 +483,26 @@ export function NewChannelModal({
                   className="w-full rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#202329] px-3 py-2 text-sm outline-none focus:border-[#1473e6]"
                 />
               </div>
+
+              {categories.length > 0 && (
+                <div>
+                  <label className="block text-xs font-bold text-[#4A4A4A] dark:text-[#CCCCCC] mb-1">
+                    Kategorie (optional)
+                  </label>
+                  <select
+                    value={categoryId}
+                    onChange={(e) => setCategoryId(e.target.value)}
+                    className="w-full rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#202329] px-3 py-2 text-sm font-semibold outline-none focus:border-[#1473e6]"
+                  >
+                    <option value="">— Ohne Kategorie (oben unter Team-Kanäle) —</option>
+                    {categories.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <button
                 type="submit"

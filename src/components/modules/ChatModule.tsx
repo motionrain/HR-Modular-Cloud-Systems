@@ -22,8 +22,14 @@ import {
   FolderOpen,
   MoreHorizontal,
   Info,
+  ChevronDown,
+  ChevronRight,
+  Lock,
+  Pencil,
+  FolderPlus,
+  Check,
 } from 'lucide-react';
-import { ChatChannel, ChatMessage, CloudNode, PublicUser, UserRole } from '@/types';
+import { ChatCategory, ChatChannel, ChatMessage, CloudNode, PublicUser, UserRole } from '@/types';
 import { subscribeRealtimeTopics } from '@/lib/realtime-client';
 import { playNotificationSound } from '@/lib/sound';
 import { getInitials, isUserOnline } from '@/lib/format';
@@ -35,6 +41,8 @@ import { ChatProfileSeed, ChatUserProfileModal } from '@/components/chat/ChatUse
 import { EmojiPickerPopover } from '@/components/chat/EmojiPickerPopover';
 import { GifPickerPopover } from '@/components/chat/GifPickerPopover';
 import { ChatMessageRichContent } from '@/components/chat/ChatMessageRichContent';
+import { DiscordEmoji } from '@/components/chat/DiscordEmoji';
+import { ChatCategoryManagerModal } from '@/components/chat/ChatCategoryManagerModal';
 import { ChatAttachmentCard, ChatAttachmentInfo } from '@/components/chat/ChatAttachmentCard';
 import { FilePreviewModal } from '@/components/files/FilePreviewModal';
 
@@ -102,6 +110,7 @@ function getSystemChatBadge(
 
 export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: ChatModuleProps) {
   const [channels, setChannels] = useState<EnrichedChannel[]>([]);
+  const [categories, setCategories] = useState<ChatCategory[]>([]);
   const [directoryUsers, setDirectoryUsers] = useState<ChatUserItem[]>([]);
   const [activeChannelId, setActiveChannelId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -127,6 +136,13 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
   const [pickerMode, setPickerMode] = useState<'none' | 'emoji' | 'gif'>('none');
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [newModalMode, setNewModalMode] = useState<'channel' | 'group' | 'direct' | null>(null);
+  const [newModalCategoryId, setNewModalCategoryId] = useState<string | null>(null);
+  const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
+  const [collapsedCatIds, setCollapsedCatIds] = useState<string[]>([]);
+  const [membersExpanded, setMembersExpanded] = useState<boolean>(false);
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<string>('');
+  const [savingEdit, setSavingEdit] = useState<boolean>(false);
   const [preselectedGroupMemberIds, setPreselectedGroupMemberIds] = useState<string[]>([]);
   const [groupSettingsOpen, setGroupSettingsOpen] = useState(false);
   const [profileCard, setProfileCard] = useState<{ userId: string; seed?: ChatProfileSeed } | null>(null);
@@ -158,6 +174,7 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
       const json = await res.json();
       const list: EnrichedChannel[] = json.channels || [];
       setChannels(list);
+      setCategories(Array.isArray(json.categories) ? json.categories : []);
       setDirectoryUsers(json.users || []);
       if (selectIfEmpty && list.length > 0) {
         setActiveChannelId((prev) =>
@@ -208,8 +225,43 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
   }, []);
 
   useEffect(() => {
+    try {
+      const savedCats = window.localStorage.getItem('hr_chat_collapsed_cats_v1');
+      if (savedCats) {
+        const parsed = JSON.parse(savedCats);
+        if (Array.isArray(parsed)) setCollapsedCatIds(parsed.filter((x) => typeof x === 'string'));
+      }
+      const savedMem = window.localStorage.getItem('hr_chat_members_expanded_v1');
+      if (savedMem === '1') setMembersExpanded(true);
+    } catch {
+      // ignorieren
+    }
     void loadChannels(true);
   }, [loadChannels]);
+
+  const toggleCategoryCollapse = (catId: string) => {
+    setCollapsedCatIds((prev) => {
+      const next = prev.includes(catId) ? prev.filter((id) => id !== catId) : [...prev, catId];
+      try {
+        window.localStorage.setItem('hr_chat_collapsed_cats_v1', JSON.stringify(next));
+      } catch {
+        // ignorieren
+      }
+      return next;
+    });
+  };
+
+  const toggleMembersExpanded = () => {
+    setMembersExpanded((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('hr_chat_members_expanded_v1', next ? '1' : '0');
+      } catch {
+        // ignorieren
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (initialChannelId) {
@@ -226,6 +278,8 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
     setPinnedMessages([]);
     setPinsOpen(false);
     setReplyTarget(null);
+    setEditingMsgId(null);
+    setEditDraft('');
     setChatSearchOpen(false);
     setChatSearchQuery('');
     void loadMessages(activeChannelId, false);
@@ -274,6 +328,28 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
               body: JSON.stringify({ action: 'mark_chat_channel', channelId: activeChannelId }),
             }).then(() => window.dispatchEvent(new Event('hr-notifications-changed')));
           }
+          return;
+        }
+        if (
+          ev.action === 'message_edited' &&
+          ev.channelId === activeChannelId &&
+          ev.message
+        ) {
+          const edited = ev.message;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m._id === edited._id
+                ? { ...m, content: edited.content, editedAt: edited.editedAt }
+                : m
+            )
+          );
+          setPinnedMessages((prev) =>
+            prev.map((m) =>
+              m._id === edited._id
+                ? { ...m, content: edited.content, editedAt: edited.editedAt }
+                : m
+            )
+          );
           return;
         }
         if (ev.channelId === activeChannelId || ev.topic === 'all' || !ev.channelId) {
@@ -538,12 +614,60 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
     }
   };
 
+  const startEditMessage = (msg: ChatMessage) => {
+    setMobileActionMsg(null);
+    setEditingMsgId(msg._id);
+    setEditDraft(msg.content || '');
+  };
+
+  const cancelEditMessage = () => {
+    setEditingMsgId(null);
+    setEditDraft('');
+  };
+
+  const handleSaveEdit = async (msgId: string) => {
+    const trimmed = editDraft.trim();
+    if (!trimmed) {
+      setError('Nachricht darf nicht leer sein — nutze stattdessen Löschen.');
+      return;
+    }
+    setSavingEdit(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/chat/messages/${encodeURIComponent(msgId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: trimmed }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error || 'Nachricht konnte nicht bearbeitet werden.');
+        return;
+      }
+      const editedAt = json.message?.editedAt || new Date().toISOString();
+      setMessages((prev) =>
+        prev.map((m) => (m._id === msgId ? { ...m, content: trimmed, editedAt } : m))
+      );
+      setPinnedMessages((prev) =>
+        prev.map((m) => (m._id === msgId ? { ...m, content: trimmed, editedAt } : m))
+      );
+      setEditingMsgId(null);
+      setEditDraft('');
+      void loadChannels(false);
+    } catch {
+      setError('Netzwerkfehler beim Speichern der Bearbeitung.');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
   const handleDeleteMessage = async (msgId: string) => {
     setMobileActionMsg(null);
     const res = await fetch(`/api/chat/messages/${encodeURIComponent(msgId)}`, {
       method: 'DELETE',
     });
     if (res.ok) {
+      if (editingMsgId === msgId) cancelEditMessage();
       setMessages((prev) => prev.filter((m) => m._id !== msgId));
       setPinnedMessages((prev) => prev.filter((m) => m._id !== msgId));
     }
@@ -645,6 +769,17 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
     isUserOnline(u.lastSeenAt, u.status, u.isLoggedIn)
   ).length;
 
+  const displayedMembers = useMemo(() => {
+    if (membersExpanded || sq) return filteredMembers;
+    return filteredMembers.filter((m) => isUserOnline(m.lastSeenAt, m.status, m.isLoggedIn));
+  }, [filteredMembers, membersExpanded, sq]);
+
+  const validCategoryIds = useMemo(() => new Set(categories.map((c) => c.id)), [categories]);
+  const uncategorizedPublicChannels = useMemo(
+    () => publicChannels.filter((ch) => !ch.categoryId || !validCategoryIds.has(ch.categoryId)),
+    [publicChannels, validCategoryIds]
+  );
+
   // In-Chat Suche + strikte Kanal-Isolierung & Duplikat-Schutz
   const visibleMessages = useMemo(() => {
     const seen = new Set<string>();
@@ -732,63 +867,182 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
       </div>
 
       <div className="flex-1 overflow-y-auto p-2.5 space-y-5">
-        {/* 1. TEAM-KANAELE */}
-        <div>
-          <div className="flex items-center justify-between px-2 mb-1.5">
+        {/* 1. TEAM-KANAELE MIT DISCORD-KATEGORIEN */}
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between px-2">
             <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#5A5A5A] dark:text-[#949BA4]">
               Team-Kanäle ({publicChannels.length})
             </span>
             {canCreateChannels && (
-              <button
-                type="button"
-                onClick={() => {
-                  setDrawerOpen(false);
-                  setNewModalMode('channel');
-                }}
-                className="text-[11px] font-bold text-[#1473e6] dark:text-[#60A5FA] hover:underline"
-              >
-                + Neu
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDrawerOpen(false);
+                    setCategoryManagerOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 text-[10.5px] font-bold text-[#555555] dark:text-[#9CA3AF] hover:text-[#1473e6] dark:hover:text-[#60A5FA] transition"
+                  title="Kanal-Kategorien anlegen & verwalten"
+                >
+                  <FolderPlus className="h-3.5 w-3.5" />
+                  <span>Kategorien</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDrawerOpen(false);
+                    setNewModalCategoryId(null);
+                    setNewModalMode('channel');
+                  }}
+                  className="text-[11px] font-bold text-[#1473e6] dark:text-[#60A5FA] hover:underline"
+                >
+                  + Neu
+                </button>
+              </div>
             )}
           </div>
 
           {loadingChannels ? (
             <div className="px-2 py-2 text-xs opacity-70">Lade Kanäle...</div>
           ) : (
-            <div className="space-y-0.5">
-              {publicChannels.map((ch) => {
-                const active = ch._id === activeChannelId;
+            <div className="space-y-3">
+              {/* Unkategorisierte Team-Kanaele ganz oben */}
+              {uncategorizedPublicChannels.length > 0 && (
+                <div className="space-y-0.5">
+                  {uncategorizedPublicChannels.map((ch) => {
+                    const active = ch._id === activeChannelId;
+                    return (
+                      <button
+                        key={ch._id}
+                        type="button"
+                        onClick={() => {
+                          setActiveChannelId(ch._id);
+                          setDrawerOpen(false);
+                        }}
+                        className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition min-h-[42px] ${
+                          active
+                            ? 'bg-[#1473e6] text-white shadow-sm'
+                            : 'text-[#242424] dark:text-[#DBDEE1] hover:bg-black/5 dark:hover:bg-white/10'
+                        }`}
+                      >
+                        <Hash className={`h-4 w-4 shrink-0 ${active ? 'text-white' : 'opacity-65'}`} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="font-bold text-sm truncate">{ch.displayName}</span>
+                            {!active && (ch.unreadCount || 0) > 0 && (
+                              <span className="rounded-full bg-rose-600 text-white text-[10px] font-extrabold px-1.5 py-0.5 shrink-0">
+                                {ch.unreadCount}
+                              </span>
+                            )}
+                          </div>
+                          {ch.lastMessage && (
+                            <div className={`text-[11px] truncate ${active ? 'text-white/80' : 'opacity-65'}`}>
+                              {ch.lastMessage}
+                            </div>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Discord-Style Kategorien (auf-/zuklappbar, Ungelesene bleiben sichtbar) */}
+              {categories.map((cat) => {
+                const catChannels = publicChannels.filter((c) => c.categoryId === cat.id);
+                if (sq && catChannels.length === 0) return null;
+                const isCollapsed = !sq && collapsedCatIds.includes(cat.id);
+                const visibleInCat = isCollapsed
+                  ? catChannels.filter(
+                      (c) => c._id === activeChannelId || (c.unreadCount || 0) > 0
+                    )
+                  : catChannels;
+                const unreadSum = catChannels.reduce(
+                  (sum, c) => sum + (c._id === activeChannelId ? 0 : c.unreadCount || 0),
+                  0
+                );
+
                 return (
-                  <button
-                    key={ch._id}
-                    type="button"
-                    onClick={() => {
-                      setActiveChannelId(ch._id);
-                      setDrawerOpen(false);
-                    }}
-                    className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-xl text-left transition min-h-[44px] ${
-                      active
-                        ? 'bg-[#1473e6] text-white shadow-sm'
-                        : 'text-[#242424] dark:text-[#DBDEE1] hover:bg-black/5 dark:hover:bg-white/10'
-                    }`}
-                  >
-                    <Hash className={`h-4 w-4 shrink-0 ${active ? 'text-white' : 'opacity-65'}`} />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span className="font-bold text-sm truncate">{ch.displayName}</span>
-                        {!active && (ch.unreadCount || 0) > 0 && (
-                          <span className="rounded-full bg-rose-600 text-white text-[10px] font-extrabold px-1.5 py-0.5 shrink-0">
-                            {ch.unreadCount}
+                  <div key={cat.id} className="space-y-0.5">
+                    <div className="flex items-center justify-between px-1.5 py-0.5 group/cat">
+                      <button
+                        type="button"
+                        onClick={() => toggleCategoryCollapse(cat.id)}
+                        className="flex items-center gap-1 min-w-0 text-[10.5px] font-extrabold uppercase tracking-wider text-[#5A5A5A] dark:text-[#949BA4] hover:text-[#1E1E1E] dark:hover:text-white transition"
+                      >
+                        {isCollapsed ? (
+                          <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <span className="truncate">{cat.name}</span>
+                        {isCollapsed && unreadSum > 0 && (
+                          <span className="ml-1 rounded-full bg-rose-600 text-white text-[9.5px] font-extrabold px-1.5 py-0.2">
+                            {unreadSum}
                           </span>
                         )}
-                      </div>
-                      {ch.lastMessage && (
-                        <div className={`text-[11px] truncate ${active ? 'text-white/80' : 'opacity-65'}`}>
-                          {ch.lastMessage}
-                        </div>
+                      </button>
+
+                      {canCreateChannels && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDrawerOpen(false);
+                            setNewModalCategoryId(cat.id);
+                            setNewModalMode('channel');
+                          }}
+                          className="p-0.5 rounded text-[#5A5A5A] dark:text-[#949BA4] hover:text-[#1473e6] dark:hover:text-[#60A5FA] hover:bg-black/5 dark:hover:bg-white/10 transition"
+                          title={`Neuen Kanal in „${cat.name}“ erstellen`}
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
                       )}
                     </div>
-                  </button>
+
+                    {visibleInCat.length > 0 ? (
+                      <div className="space-y-0.5 pl-1">
+                        {visibleInCat.map((ch) => {
+                          const active = ch._id === activeChannelId;
+                          return (
+                            <button
+                              key={ch._id}
+                              type="button"
+                              onClick={() => {
+                                setActiveChannelId(ch._id);
+                                setDrawerOpen(false);
+                              }}
+                              className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition min-h-[42px] ${
+                                active
+                                  ? 'bg-[#1473e6] text-white shadow-sm'
+                                  : 'text-[#242424] dark:text-[#DBDEE1] hover:bg-black/5 dark:hover:bg-white/10'
+                              }`}
+                            >
+                              <Hash className={`h-4 w-4 shrink-0 ${active ? 'text-white' : 'opacity-65'}`} />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <span className="font-bold text-sm truncate">{ch.displayName}</span>
+                                  {!active && (ch.unreadCount || 0) > 0 && (
+                                    <span className="rounded-full bg-rose-600 text-white text-[10px] font-extrabold px-1.5 py-0.5 shrink-0">
+                                      {ch.unreadCount}
+                                    </span>
+                                  )}
+                                </div>
+                                {ch.lastMessage && (
+                                  <div className={`text-[11px] truncate ${active ? 'text-white/80' : 'opacity-65'}`}>
+                                    {ch.lastMessage}
+                                  </div>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : !isCollapsed ? (
+                      <div className="px-3 py-1 text-[11px] opacity-55 italic">
+                        Noch keine Kanäle in dieser Kategorie
+                      </div>
+                    ) : null}
+                  </div>
                 );
               })}
             </div>
@@ -798,8 +1052,12 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
         {/* 2. PRIVATE GRUPPEN-CHATS (alle Mitglieder koennen Gruppen erstellen!) */}
         <div>
           <div className="flex items-center justify-between px-2 mb-1.5">
-            <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#5A5A5A] dark:text-[#949BA4]">
-              Gruppen ({groupChannels.length})
+            <span
+              className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#5A5A5A] dark:text-[#949BA4] flex items-center gap-1"
+              title="Nur du und eingeladene Mitglieder können diese privaten Gruppen sehen"
+            >
+              <Lock className="h-3 w-3 shrink-0 opacity-80" />
+              <span>Deine Privaten Gruppen ({groupChannels.length})</span>
             </span>
             <button
               type="button"
@@ -822,7 +1080,7 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
               }}
               className="w-full px-2.5 py-2 rounded-xl border border-dashed border-[#B0B0B0] dark:border-[#424752] text-left text-xs opacity-75 hover:opacity-100 hover:border-[#1473e6] transition"
             >
-              + Eigene Gruppe mit Freunden erstellen
+              + Eigene private Gruppe erstellen
             </button>
           ) : (
             <div className="space-y-0.5">
@@ -844,11 +1102,11 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                     }`}
                   >
                     <div
-                      className={`hr-emoji h-9 w-9 rounded-xl flex items-center justify-center text-lg shrink-0 ${
+                      className={`h-9 w-9 rounded-xl flex items-center justify-center shrink-0 ${
                         active ? 'bg-white/20' : 'bg-[#1473e6]/15'
                       }`}
                     >
-                      {ch.groupIcon || '👥'}
+                      <DiscordEmoji emoji={ch.groupIcon || '👥'} className="h-5 w-5" />
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-1.5">
@@ -965,16 +1223,49 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
           )}
         </div>
 
-        {/* 3. ALLE MITGLIEDER (1-KLICK DIREKT SCHREIBEN WIE IN DISCORD) */}
+        {/* 4. MITGLIEDER (AUF-/ZUKLAPPBAR — ZUGEKLAPPT NUR ONLINE-USER SICHTBAR) */}
         <div>
-          <div className="flex items-center justify-between px-2 mb-1.5">
-            <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#5A5A5A] dark:text-[#949BA4] flex items-center gap-1.5">
-              <Users className="h-3 w-3" />
-              Mitglieder — {onlineMembersCount} online
+          <button
+            type="button"
+            onClick={toggleMembersExpanded}
+            className="w-full flex items-center justify-between px-2 py-1 mb-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 transition text-left"
+            title={
+              membersExpanded
+                ? 'Zuklappen (nur Online-Mitglieder anzeigen)'
+                : 'Aufklappen (alle Mitglieder anzeigen)'
+            }
+          >
+            <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#5A5A5A] dark:text-[#949BA4] flex items-center gap-1">
+              {membersExpanded || sq ? (
+                <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <Users className="h-3 w-3 shrink-0" />
+              <span>Mitglieder — {onlineMembersCount} online</span>
             </span>
-          </div>
+            <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded-md bg-black/8 dark:bg-white/10 text-[#555555] dark:text-[#A3ABB5] shrink-0">
+              {membersExpanded || sq ? `Alle (${directoryUsers.length})` : 'Nur Online'}
+            </span>
+          </button>
+
+          {displayedMembers.length === 0 ? (
+            <div className="px-2.5 py-1.5 text-[11px] text-[#666666] dark:text-[#949BA4]">
+              {sq ? (
+                'Kein Mitglied gefunden.'
+              ) : (
+                <button
+                  type="button"
+                  onClick={toggleMembersExpanded}
+                  className="hover:underline text-left opacity-80"
+                >
+                  Aktuell niemand online • Alle {directoryUsers.length} anzeigen
+                </button>
+              )}
+            </div>
+          ) : (
           <div className="space-y-0.5">
-            {filteredMembers.map((member) => {
+            {displayedMembers.map((member) => {
               const online = isUserOnline(member.lastSeenAt, member.status, member.isLoggedIn);
               const busy = startingDmUserId === member._id;
               return (
@@ -1031,7 +1322,17 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                 </button>
               );
             })}
+            {!membersExpanded && !sq && filteredMembers.length > displayedMembers.length && (
+              <button
+                type="button"
+                onClick={toggleMembersExpanded}
+                className="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-[#5A5A5A] dark:text-[#949BA4] hover:text-[#1473e6] dark:hover:text-[#60A5FA] hover:bg-black/5 dark:hover:bg-white/5 text-left transition"
+              >
+                + {filteredMembers.length - displayedMembers.length} weitere (offline) anzeigen
+              </button>
+            )}
           </div>
+          )}
         </div>
       </div>
     </div>
@@ -1127,8 +1428,8 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                       />
                     </div>
                   ) : isActiveGroup ? (
-                    <div className="hr-emoji h-9 w-9 rounded-xl bg-[#1473e6]/15 flex items-center justify-center text-xl shrink-0">
-                      {activeChannel.groupIcon || '👥'}
+                    <div className="h-9 w-9 rounded-xl bg-[#1473e6]/15 flex items-center justify-center shrink-0">
+                      <DiscordEmoji emoji={activeChannel.groupIcon || '👥'} className="h-6 w-6" />
                     </div>
                   ) : (
                     <div className="h-9 w-9 rounded-xl bg-[#1473e6]/15 text-[#1473e6] dark:text-[#60A5FA] flex items-center justify-center shrink-0">
@@ -1455,10 +1756,10 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                                 e.stopPropagation();
                                 void handleToggleReaction(msg._id, em);
                               }}
-                              className="hr-emoji h-8 w-8 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 text-lg flex items-center justify-center"
+                              className="h-8 w-8 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 flex items-center justify-center"
                               title={`Mit ${em} reagieren`}
                             >
-                              {em}
+                              <DiscordEmoji emoji={em} className="h-5 w-5" />
                             </button>
                           ))}
                           <button
@@ -1497,6 +1798,19 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                           >
                             {msg.pinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
                           </button>
+                          {isMine && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                startEditMessage(msg);
+                              }}
+                              className="h-7 w-7 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 flex items-center justify-center text-[#555555] dark:text-[#B5BAC1] hover:text-[#1473e6]"
+                              title="Nachricht bearbeiten"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                           {canDelete && (
                             <button
                               type="button"
@@ -1634,8 +1948,66 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                               </div>
                             )}
 
-                            {msg.content && (
-                              <ChatMessageRichContent content={msg.content} isMine={isMine} />
+                            {editingMsgId === msg._id ? (
+                              <div
+                                className="space-y-1.5 pt-1"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <textarea
+                                  rows={2}
+                                  autoFocus
+                                  value={editDraft}
+                                  onChange={(e) => setEditDraft(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' && !e.shiftKey) {
+                                      e.preventDefault();
+                                      void handleSaveEdit(msg._id);
+                                    } else if (e.key === 'Escape') {
+                                      e.preventDefault();
+                                      cancelEditMessage();
+                                    }
+                                  }}
+                                  className="w-full rounded-xl border-2 border-[#1473e6] bg-white dark:bg-[#1B1E23] px-3 py-2 text-sm text-[#1E1E1E] dark:text-[#F0F2F5] outline-none resize-y max-h-48"
+                                />
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                  <span className="opacity-70 hidden sm:inline">
+                                    Enter zum Speichern • Esc zum Abbrechen
+                                  </span>
+                                  <div className="flex items-center gap-1.5 ml-auto">
+                                    <button
+                                      type="button"
+                                      disabled={savingEdit}
+                                      onClick={cancelEditMessage}
+                                      className="rounded-lg border border-[#B0B0B0] dark:border-[#4B505D] px-2.5 py-1 font-semibold hover:bg-black/5 dark:hover:bg-white/10"
+                                    >
+                                      Abbrechen
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={savingEdit || !editDraft.trim()}
+                                      onClick={() => void handleSaveEdit(msg._id)}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-[#1473e6] hover:bg-[#0d66d0] disabled:opacity-50 text-white px-3 py-1 font-extrabold shadow-sm"
+                                    >
+                                      <Check className="h-3.5 w-3.5" />
+                                      <span>{savingEdit ? 'Speichert...' : 'Speichern'}</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            ) : (
+                              msg.content && (
+                                <div>
+                                  <ChatMessageRichContent content={msg.content} isMine={isMine} />
+                                  {msg.editedAt && (
+                                    <span
+                                      title={`Bearbeitet am ${formatDiscordTimestamp(msg.editedAt)}`}
+                                      className="inline-block text-[10px] text-[#666666] dark:text-[#949BA4] italic mt-0.5 select-none"
+                                    >
+                                      (bearbeitet)
+                                    </span>
+                                  )}
+                                </div>
+                              )
                             )}
 
                             {/* GIF-Anzeige im Discord-Look */}
@@ -1697,7 +2069,7 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                                           : 'bg-black/5 dark:bg-[#22252B] border-black/10 dark:border-white/10 hover:border-[#1473e6]/60'
                                       }`}
                                     >
-                                      <span className="hr-emoji text-lg leading-none">{r.emoji}</span>
+                                      <DiscordEmoji emoji={r.emoji} className="h-[18px] w-[18px]" />
                                       <span>{r.userIds.length}</span>
                                     </button>
                                   );
@@ -1898,6 +2270,14 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                       if (e.key === 'Enter' && !e.shiftKey) {
                         e.preventDefault();
                         void handleSend();
+                      } else if (e.key === 'ArrowUp' && !draft.trim() && !editingMsgId) {
+                        const lastOwn = [...visibleMessages]
+                          .reverse()
+                          .find((m) => m.senderId === user._id && Boolean(m.content));
+                        if (lastOwn) {
+                          e.preventDefault();
+                          startEditMessage(lastOwn);
+                        }
                       }
                     }}
                     placeholder={
@@ -1996,9 +2376,9 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                   key={em}
                   type="button"
                   onClick={() => void handleToggleReaction(mobileActionMsg._id, em)}
-                  className="hr-emoji h-11 flex-1 rounded-xl bg-white dark:bg-[#2E323B] text-2xl flex items-center justify-center active:scale-90 transition shadow-sm"
+                  className="h-11 flex-1 rounded-xl bg-white dark:bg-[#2E323B] flex items-center justify-center active:scale-90 transition shadow-sm"
                 >
-                  {em}
+                  <DiscordEmoji emoji={em} className="h-6 w-6" />
                 </button>
               ))}
               <button
@@ -2055,6 +2435,16 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                   className="flex items-center justify-center gap-2 rounded-xl bg-white dark:bg-[#2E323B] py-3 px-3 min-h-[44px]"
                 >
                   <Copy className="h-4 w-4 text-emerald-500" /> Text kopieren
+                </button>
+              )}
+
+              {mobileActionMsg.senderId === user._id && (
+                <button
+                  type="button"
+                  onClick={() => startEditMessage(mobileActionMsg)}
+                  className="flex items-center justify-center gap-2 rounded-xl bg-[#1473e6]/15 text-[#1473e6] dark:text-[#60A5FA] py-3 px-3 min-h-[44px]"
+                >
+                  <Pencil className="h-4 w-4" /> Bearbeiten
                 </button>
               )}
 
@@ -2125,20 +2515,35 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
         />
       )}
 
+      {categoryManagerOpen && canCreateChannels && (
+        <ChatCategoryManagerModal
+          categories={categories}
+          publicChannels={channels.filter((c) => !c.isDirect && !c.isGroup && c.isPublic)}
+          onChanged={async () => {
+            await loadChannels(false);
+          }}
+          onClose={() => setCategoryManagerOpen(false)}
+        />
+      )}
+
       {newModalMode && (
         <NewChannelModal
           initialMode={newModalMode}
           initialSelectedMemberIds={preselectedGroupMemberIds}
+          initialCategoryId={newModalCategoryId}
+          categories={categories}
           canCreateChannels={canCreateChannels}
           users={directoryUsers}
           onCreated={async (channelId) => {
             setNewModalMode(null);
+            setNewModalCategoryId(null);
             setPreselectedGroupMemberIds([]);
             await loadChannels(false);
             setActiveChannelId(channelId);
           }}
           onClose={() => {
             setNewModalMode(null);
+            setNewModalCategoryId(null);
             setPreselectedGroupMemberIds([]);
           }}
         />

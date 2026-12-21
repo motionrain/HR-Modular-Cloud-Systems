@@ -2,41 +2,24 @@
 
 import React, { useEffect, useState } from 'react';
 import { ExternalLink, Play } from 'lucide-react';
+import { DISCORD_EMOJI_REGEX } from '@/lib/twemoji';
+import { DiscordEmoji, renderTextWithDiscordEmojis } from '@/components/chat/DiscordEmoji';
 
 const URL_REGEX = /(https?:\/\/[^\s<>"']+)/gi;
 const IMAGE_URL_REGEX = /\.(png|jpe?g|webp|gif)(\?.*)?$/i;
 const INLINE_MD_REGEX = /(\*\*[^*\n]+\*\*|~~[^~\n]+~~|`[^`\n]+`|\*[^*\n]+\*|@[a-zA-Z0-9äöüÄÖÜß._-]{2,32})/g;
 
-// Erkennt vollstaendige Emoji-Sequenzen (inkl. Hauttoenen, Flaggen, ZWJ-Kombis & Variationsselektoren)
-const EMOJI_SEQ_REGEX =
-  /((?:\p{Regional_Indicator}{2})|(?:\p{Extended_Pictographic}(?:\uFE0F|\uFE0E)?(?:\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\uFE0E)?(?:\p{Emoji_Modifier})?)*))/gu;
-
-function isEmojiOnlyMessage(text: string): boolean {
+function extractEmojiOnlyList(text: string): string[] | null {
   const trimmed = text.trim();
-  if (!trimmed) return false;
-  const matches = trimmed.match(EMOJI_SEQ_REGEX);
-  if (!matches || matches.length === 0 || matches.length > 6) return false;
-  const remainder = trimmed.replace(EMOJI_SEQ_REGEX, '').replace(/\s+/g, '');
-  return remainder.length === 0;
+  if (!trimmed) return null;
+  const matches = trimmed.match(DISCORD_EMOJI_REGEX);
+  if (!matches || matches.length === 0 || matches.length > 6) return null;
+  const remainder = trimmed.replace(DISCORD_EMOJI_REGEX, '').replace(/\s+/g, '');
+  return remainder.length === 0 ? matches : null;
 }
 
 function renderWithLargerEmojis(text: string, keyPrefix: string): React.ReactNode[] {
-  const pieces = text.split(EMOJI_SEQ_REGEX);
-  if (pieces.length <= 1) return [text];
-  return pieces.map((part, idx) => {
-    if (!part) return null;
-    if (idx % 2 === 1) {
-      return (
-        <span
-          key={`${keyPrefix}_em_${idx}`}
-          className="hr-emoji inline-block text-[1.42em] leading-none align-[-0.14em] mx-[0.04em]"
-        >
-          {part}
-        </span>
-      );
-    }
-    return <React.Fragment key={`${keyPrefix}_tx_${idx}`}>{part}</React.Fragment>;
-  });
+  return renderTextWithDiscordEmojis(text, keyPrefix, 'h-[1.42em] w-[1.42em] mx-[0.06em]');
 }
 
 function extractYouTubeId(rawUrl: string): string | null {
@@ -241,13 +224,18 @@ export function ChatMessageRichContent({
 }) {
   void _isMine;
 
-  // Jumbo-Emojis (wie bei Discord/WhatsApp), wenn eine Nachricht nur aus 1–6 Emojis besteht!
-  if (isEmojiOnlyMessage(content)) {
+  // Jumbo-Emojis im echten Discord-Look (Twemoji SVGs), wenn eine Nachricht nur aus 1–6 Emojis besteht!
+  const jumboEmojis = extractEmojiOnlyList(content);
+  if (jumboEmojis) {
     return (
-      <div className="py-1">
-        <span className="hr-emoji text-[2.5rem] sm:text-[2.75rem] leading-tight tracking-wider select-text">
-          {content.trim()}
-        </span>
+      <div className="py-1 flex flex-wrap items-center gap-1.5">
+        {jumboEmojis.map((em, idx) => (
+          <DiscordEmoji
+            key={`jumbo_${idx}`}
+            emoji={em}
+            className="h-11 w-11 sm:h-12 sm:w-12"
+          />
+        ))}
       </div>
     );
   }
