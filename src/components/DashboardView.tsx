@@ -49,7 +49,7 @@ export function DashboardView({
   const hasAdminPanel = canAccessAdminPanel(user.role);
   const hasFinanceAccess = canManageFinance(user.role);
 
-  const modules: Array<{
+  const allModules: Array<{
     id: ModuleId;
     title: string;
     desc: string;
@@ -140,7 +140,9 @@ export function DashboardView({
       desc: 'Avatar hochladen, Online-Status, Standort fürs Wetter, Design & Passwort verwalten.',
       icon: IconProfile,
     },
-  ].filter((m) => getMenuConfigForModule(wsCfg, m.id).visible);
+  ];
+
+  const modules = allModules.filter((m) => getMenuConfigForModule(wsCfg, m.id).visible);
 
   return (
     <div className="w-full space-y-5">
