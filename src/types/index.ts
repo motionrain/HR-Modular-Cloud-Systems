@@ -1326,6 +1326,7 @@ export type FinanceOcrMode = 'hybrid' | 'local' | 'vision';
 export type FinanceVisionProvider = 'none' | 'gemini' | 'openai';
 
 export type FinanceOcrEngineUsed =
+  | 'zugferd'
   | 'pdftotext'
   | 'tesseract'
   | 'gemini'
@@ -1350,13 +1351,43 @@ export interface FinanceOcrSettingsPublic {
   updatedBy?: string | null;
 }
 
+export interface FinanceOcrVatSplitItem {
+  rate: number;
+  net: number;
+  tax: number;
+  gross: number;
+}
+
+export interface FinanceOcrMathCheck {
+  status: 'ok' | 'mismatch' | 'unknown';
+  note: string | null;
+  expectedGross?: number | null;
+}
+
+export interface FinanceOcrDuplicateMatch {
+  _id: string;
+  receiptNumber: string;
+  title: string;
+  counterparty: string;
+  date: string;
+  amountGross: number;
+  reason: string;
+}
+
 export interface FinanceOcrExtractedData {
   engine: FinanceOcrEngineUsed;
   confidence: 'hoch' | 'mittel' | 'niedrig';
   type: FinanceEntryType;
   status: FinanceEntryStatus;
   amountGross: number | null;
+  amountNet?: number | null;
+  taxAmount?: number | null;
   vatRate: number | null;
+  vatBreakdown?: FinanceOcrVatSplitItem[];
+  mathCheck?: FinanceOcrMathCheck;
+  duplicateMatch?: FinanceOcrDuplicateMatch | null;
+  usedThinkingRetry?: boolean;
+  processingMs?: number;
   date: string | null;
   dueDate: string | null;
   counterparty: string;

@@ -22,7 +22,7 @@ const putOcrSettingsSchema = z.object({
   testConnection: z.boolean().optional().default(false),
 });
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
@@ -30,7 +30,8 @@ export async function GET() {
       return NextResponse.json({ error: 'Keine Berechtigung.' }, { status: 403 });
     }
 
-    const settings = await getFinanceOcrPublicSettings();
+    const forceRefresh = new URL(req.url).searchParams.get('refresh') === '1';
+    const settings = await getFinanceOcrPublicSettings(forceRefresh);
     return NextResponse.json(
       { settings, canEdit: user.role === 'admin' },
       { headers: { 'Cache-Control': 'no-store, must-revalidate' } }

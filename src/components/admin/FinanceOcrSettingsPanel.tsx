@@ -93,10 +93,13 @@ export function FinanceOcrSettingsPanel({ onToast }: Props) {
   const [showKey, setShowKey] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
 
-  const loadSettings = useCallback(async () => {
+  const loadSettings = useCallback(async (forceRefresh = false) => {
     setLoading(true);
     try {
-      const res = await fetch('/api/admin/finance-ocr', { cache: 'no-store' });
+      const res = await fetch(
+        forceRefresh ? '/api/admin/finance-ocr?refresh=1' : '/api/admin/finance-ocr',
+        { cache: 'no-store' }
+      );
       const json = await res.json();
       if (!res.ok) {
         onToast('err', json.error || 'Beleg-OCR Einstellungen konnten nicht geladen werden.');
@@ -230,7 +233,7 @@ export function FinanceOcrSettingsPanel({ onToast }: Props) {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => void loadSettings()}
+            onClick={() => void loadSettings(true)}
             className="p-2 rounded-xl border border-[#A8A8A8] dark:border-[#4B5568] bg-white dark:bg-[#252D3D] hover:border-[#1473e6]"
             title="Server-Status neu prüfen"
           >

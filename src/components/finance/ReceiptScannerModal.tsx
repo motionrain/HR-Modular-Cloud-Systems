@@ -65,17 +65,21 @@ export interface ReceiptScanResult {
   title: string;
   category: ScanVaultCategory;
   openBookingAfter?: boolean;
-  /** Vollstaendig ausgelesene & ggf. im Scanner kurz gepruefte Buchungsdaten */
   extracted?: FinanceOcrExtractedData | null;
-  /** true wenn der Benutzer direkt im Scanner per 1-Klick verbucht hat */
   bookedDirectly?: boolean;
   createdEntryId?: string | null;
+  /** Anzahl angelegter Buchungen (z. B. 2 bei automatischem 7%/19% MwSt.-Split) */
+  createdCount?: number;
+  /** Stapel-Scan: Scanner bleibt fuer den naechsten Beleg geoeffnet */
+  keepScannerOpen?: boolean;
 }
 
 interface ScannedPage {
   id: string;
   sourceUrl: string;
   previewUrl: string;
+  /** Gecachte Archiv-JPEG-Bytes (spart erneutes Canvas-Rendering beim Speichern!) */
+  archiveJpegBytes: Uint8Array;
   rotation: 0 | 90 | 180 | 270;
   filter: ScanFilterMode;
   width: number;
@@ -86,11 +90,8 @@ interface ReceiptScannerModalProps {
   defaultCategory?: ScanVaultCategory;
   defaultDate?: string;
   defaultTitle?: string;
-  /** Zeigt zusaetzlich "Speichern & sofort verbuchen" / "In Buchungsmaske pruefen" (im Finanzplaner) */
   allowDirectBooking?: boolean;
-  /** Optionale Buchungs-ID, an die der Beleg serverseitig direkt angehaengt wird */
   linkToEntryId?: string | null;
-  /** Optionale Konten, Kostenstellen & Pferdenamen fuer 1-Klick-Sofortverbuchung */
   accounts?: ScannerAccountOption[];
   costCenters?: ScannerCostCenterOption[];
   horseNames?: string[];
@@ -99,13 +100,14 @@ interface ReceiptScannerModalProps {
 }
 
 const FILTER_OPTIONS: Array<{ id: ScanFilterMode; label: string; desc: string }> = [
-  { id: 'thermobon', label: 'Thermobon S/W', desc: 'Maximaler Kontrast für Kassenbons' },
-  { id: 'klar', label: 'Beleg Klar', desc: 'Farbe behalten, Text & Stempel schärfen' },
+  { id: 'klar', label: 'Beleg Klar', desc: 'Farbe behalten, Text & Stempel schärfen (optimal für KI)' },
+  { id: 'thermobon', label: 'Thermobon S/W', desc: 'Maximaler Schwarz-Weiß-Kontrast für Kassenbons' },
   { id: 'grau', label: 'Graustufen', desc: 'Sauber für A4-Rechnungen' },
   { id: 'original', label: 'Original', desc: 'Unverändert, nur platzsparend komprimiert' },
 ];
 
 const ENGINE_LABELS: Record<FinanceOcrEngineUsed, string> = {
+  zugferd: 'ZUGFeRD / XRechnung (100 % exakt)',
   gemini: 'KI-Vision (Gemini)',
   openai: 'KI-Vision',
   pdftotext: 'PDF-Text (Lokal)',
@@ -131,15 +133,24 @@ function clampByte(v: number): number {
   return v < 0 ? 0 : v > 255 ? 255 : v;
 }
 
+/**
+ * Rendert eine Seite exakt einmal auf dem Canvas (Vorschau + Archiv-Bytes in einem Durchgang).
+ * Bei langen schmalen Kassenbons (Seitenverhaeltnis > 1.75) erhoeht sich die Kantenlaenge
+ * automatisch auf bis zu 2048 px, damit auch kleine Ziffern scharf lesbar bleiben.
+ */
 async function renderProcessedPage(
   sourceUrl: string,
   rotation: 0 | 90 | 180 | 270,
   filter: ScanFilterMode,
-  maxLongEdge = 1650
+  baseMaxEdge = 1750,
+  qualityOverride?: number
 ): Promise<{ previewUrl: string; jpegBytes: Uint8Array; width: number; height: number }> {
   const img = await loadHtmlImage(sourceUrl);
   const srcW = img.naturalWidth || img.width;
   const srcH = img.naturalHeight || img.height;
+
+  const aspect = Math.max(srcW, srcH) / Math.max(1, Math.min(srcW, srcH));
+  const maxLongEdge = aspect > 1.75 ? Math.max(baseMaxEdge, 2048) : baseMaxEdge;
 
   const scale = Math.min(1, maxLongEdge / Math.max(srcW, srcH, 1));
   const drawW = Math.max(1, Math.round(srcW * scale));
@@ -170,17 +181,18 @@ async function renderProcessedPage(
     if (filter === 'grau') {
       for (let i = 0; i < data.length; i += 4) {
         const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-        const boosted = clampByte((lum - 128) * 1.28 + 136);
+        const boosted = clampByte((lum - 128) * 1.24 + 134);
         data[i] = boosted;
         data[i + 1] = boosted;
         data[i + 2] = boosted;
       }
     } else if (filter === 'klar') {
-      const contrast = 1.32;
+      // Natuerliche Kontrastanhebung ohne Abschneiden feiner Ziffernkanten (ideal fuer Vision-KI)
+      const contrast = 1.22;
       for (let i = 0; i < data.length; i += 4) {
-        const r = clampByte((data[i] - 120) * contrast + 134);
-        const g = clampByte((data[i + 1] - 120) * contrast + 134);
-        const b = clampByte((data[i + 2] - 120) * contrast + 134);
+        const r = clampByte((data[i] - 122) * contrast + 132);
+        const g = clampByte((data[i + 1] - 122) * contrast + 132);
+        const b = clampByte((data[i + 2] - 122) * contrast + 132);
         data[i] = r;
         data[i + 1] = g;
         data[i + 2] = b;
@@ -212,7 +224,7 @@ async function renderProcessedPage(
     ctx.putImageData(imgData, 0, 0);
   }
 
-  const quality = filter === 'thermobon' ? 0.82 : 0.84;
+  const quality = qualityOverride ?? (filter === 'thermobon' ? 0.82 : 0.84);
   const blob: Blob = await new Promise((resolve, reject) => {
     canvas.toBlob(
       (b) => (b ? resolve(b) : reject(new Error('JPEG-Export fehlgeschlagen.'))),
@@ -246,7 +258,7 @@ export function ReceiptScannerModal({
   onClose,
 }: ReceiptScannerModalProps) {
   const [pages, setPages] = useState<ScannedPage[]>([]);
-  const [uploadedPdf, setUploadedPdf] = useState<File | null>(null);
+  const [uploadedDocFile, setUploadedDocFile] = useState<File | null>(null);
   const [activeIdx, setActiveIdx] = useState<number>(0);
   const [globalFilter, setGlobalFilter] = useState<ScanFilterMode>('klar');
   const [format, setFormat] = useState<ScanOutputFormat>('pdf');
@@ -256,6 +268,8 @@ export function ReceiptScannerModal({
   const [processing, setProcessing] = useState<boolean>(false);
   const [uploading, setUploading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [batchSuccessNote, setBatchSuccessNote] = useState<string | null>(null);
+  const [batchBookedCount, setBatchBookedCount] = useState<number>(0);
 
   // Hybrid-OCR State & bearbeitbare Vorschau-Felder
   const [ocrSettings, setOcrSettings] = useState<FinanceOcrSettingsPublic | null>(null);
@@ -277,6 +291,7 @@ export function ReceiptScannerModal({
   );
   const [ocrPaymentMethod, setOcrPaymentMethod] = useState<FinancePaymentMethod>('ueberweisung');
   const [ocrHorseName, setOcrHorseName] = useState<string>('');
+  const [splitMixedVat, setSplitMixedVat] = useState<boolean>(false);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
@@ -285,7 +300,6 @@ export function ReceiptScannerModal({
 
   const effectiveHorseOptions = horseNames && horseNames.length > 0 ? horseNames : DEFAULT_PONY_NAMES;
 
-  // OCR-Status laden
   useEffect(() => {
     fetch('/api/admin/finance-ocr', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
@@ -295,7 +309,6 @@ export function ReceiptScannerModal({
       .catch(() => {});
   }, []);
 
-  // Object-URLs beim Schliessen freigeben
   useEffect(() => {
     const urls = createdUrlsRef.current;
     return () => {
@@ -316,38 +329,56 @@ export function ReceiptScannerModal({
   }, [pages.length, format]);
 
   const activePage = pages[activeIdx] || null;
-  const hasDocument = pages.length > 0 || uploadedPdf !== null;
+  const hasDocument = pages.length > 0 || uploadedDocFile !== null;
 
-  const applyExtractedToState = useCallback(
-    (ex: FinanceOcrExtractedData) => {
-      setOcrData(ex);
-      if (ex.amountGross !== null) {
-        setOcrAmount(ex.amountGross.toFixed(2).replace('.', ','));
-      }
-      if (ex.vatRate !== null) setOcrVatRate(ex.vatRate);
-      setOcrType(ex.type);
-      setOcrStatus(ex.status);
-      if (ex.date) setDate(ex.date);
-      if (ex.dueDate) setOcrDueDate(ex.dueDate);
-      if (ex.counterparty) setOcrCounterparty(ex.counterparty);
-      if (ex.title) setTitle(ex.title);
-      if (ex.description) setOcrDescription(ex.description);
-      if (ex.sphere) setOcrSphere(ex.sphere);
-      if (ex.accountCode) setOcrAccountCode(ex.accountCode);
-      if (ex.categoryName) setOcrCategoryName(ex.categoryName);
-      if (ex.costCenterId) setOcrCostCenterId(ex.costCenterId);
-      if (ex.accountId) setOcrAccountId(ex.accountId);
-      if (ex.paymentMethod) setOcrPaymentMethod(ex.paymentMethod);
-      if (ex.horseName) setOcrHorseName(ex.horseName);
-    },
-    []
+  const validVatSplits = (ocrData?.vatBreakdown || []).filter(
+    (v) => Number.isFinite(v.gross) && v.gross > 0
   );
+  const hasMixedVatSplit = validVatSplits.length >= 2;
+
+  const resetForNextReceipt = useCallback(() => {
+    setPages([]);
+    setUploadedDocFile(null);
+    setActiveIdx(0);
+    setOcrData(null);
+    setOcrAmount('');
+    setOcrDueDate('');
+    setOcrCounterparty('');
+    setTitle('');
+    setOcrDescription('');
+    setOcrHorseName('');
+    setDate(todayYmd());
+    setSplitMixedVat(false);
+    setError(null);
+  }, []);
+
+  const applyExtractedToState = useCallback((ex: FinanceOcrExtractedData) => {
+    setOcrData(ex);
+    if (ex.amountGross !== null) {
+      setOcrAmount(ex.amountGross.toFixed(2).replace('.', ','));
+    }
+    if (ex.vatRate !== null) setOcrVatRate(ex.vatRate);
+    setOcrType(ex.type);
+    setOcrStatus(ex.status);
+    if (ex.date) setDate(ex.date);
+    if (ex.dueDate) setOcrDueDate(ex.dueDate);
+    if (ex.counterparty) setOcrCounterparty(ex.counterparty);
+    if (ex.title) setTitle(ex.title);
+    if (ex.description) setOcrDescription(ex.description);
+    if (ex.sphere) setOcrSphere(ex.sphere);
+    if (ex.accountCode) setOcrAccountCode(ex.accountCode);
+    if (ex.categoryName) setOcrCategoryName(ex.categoryName);
+    if (ex.costCenterId) setOcrCostCenterId(ex.costCenterId);
+    if (ex.accountId) setOcrAccountId(ex.accountId);
+    if (ex.paymentMethod) setOcrPaymentMethod(ex.paymentMethod);
+    if (ex.horseName) setOcrHorseName(ex.horseName);
+
+    const splits = (ex.vatBreakdown || []).filter((v) => v.gross > 0);
+    setSplitMixedVat(splits.length >= 2);
+  }, []);
 
   const runOcrAnalysis = useCallback(
-    async (
-      targetFile: File,
-      forceEngine: 'auto' | 'local' | 'vision' = 'auto'
-    ) => {
+    async (targetFile: File, forceEngine: 'auto' | 'local' | 'vision' = 'auto') => {
       setOcrRunning(true);
       setError(null);
       try {
@@ -378,76 +409,115 @@ export function ReceiptScannerModal({
 
   const runOcrOnCurrentDocument = useCallback(
     async (forceEngine: 'auto' | 'local' | 'vision' = 'auto') => {
-      if (uploadedPdf) {
-        await runOcrAnalysis(uploadedPdf, forceEngine);
+      if (uploadedDocFile) {
+        await runOcrAnalysis(uploadedDocFile, forceEngine);
         return;
       }
       const page = pages[activeIdx] || pages[0];
       if (!page) return;
       try {
-        // Fuer beste OCR-Ergebnisse das gedrehte Bild in sauberer Aufloesung senden
-        const rendered = await renderProcessedPage(
-          page.sourceUrl,
-          page.rotation,
-          page.filter === 'thermobon' ? 'klar' : page.filter,
-          1700
-        );
-        createdUrlsRef.current.push(rendered.previewUrl);
-        const blob = new Blob([new Uint8Array(rendered.jpegBytes)], { type: 'image/jpeg' });
+        // Quality-First: Vision-KI erhaelt natuerlichen Kontrast ('klar') in hoher Aufloesung (1800-2048px);
+        // nur explizit lokales Tesseract nutzt den harten Thermobon-Kontrast
+        const wantLocalTesseract = forceEngine === 'local';
+        const ocrFilter: ScanFilterMode = wantLocalTesseract
+          ? page.filter
+          : page.filter === 'thermobon'
+          ? 'klar'
+          : page.filter;
+
+        let jpegBytes = page.archiveJpegBytes;
+        if (ocrFilter !== page.filter) {
+          const rendered = await renderProcessedPage(
+            page.sourceUrl,
+            page.rotation,
+            ocrFilter,
+            1800,
+            0.83
+          );
+          createdUrlsRef.current.push(rendered.previewUrl);
+          jpegBytes = rendered.jpegBytes;
+        }
+
+        const blob = new Blob([new Uint8Array(jpegBytes)], { type: 'image/jpeg' });
         const f = new File([blob], 'beleg_scan.jpg', { type: 'image/jpeg' });
         await runOcrAnalysis(f, forceEngine);
       } catch {
         setError('Bild konnte für die Texterkennung nicht vorbereitet werden.');
       }
     },
-    [activeIdx, pages, runOcrAnalysis, uploadedPdf]
+    [activeIdx, pages, runOcrAnalysis, uploadedDocFile]
   );
 
   const handleFilesAdded = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
     setProcessing(true);
     setError(null);
+    setBatchSuccessNote(null);
     try {
       const allIncoming = Array.from(fileList);
-      const firstPdf = allIncoming.find(
-        (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')
-      );
+      const firstPdfOrXml = allIncoming.find((f) => {
+        const low = f.name.toLowerCase();
+        return (
+          f.type === 'application/pdf' ||
+          low.endsWith('.pdf') ||
+          f.type === 'application/xml' ||
+          f.type === 'text/xml' ||
+          low.endsWith('.xml')
+        );
+      });
 
-      // Direkter PDF-Rechnungs-Upload
-      if (firstPdf) {
+      // Direkter PDF- oder XRechnung-XML-Upload
+      if (firstPdfOrXml) {
         setPages([]);
-        setUploadedPdf(firstPdf);
+        setUploadedDocFile(firstPdfOrXml);
         setFormat('pdf');
         if (!title.trim()) {
-          setTitle(firstPdf.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').slice(0, 70));
+          setTitle(
+            firstPdfOrXml.name.replace(/\.(pdf|xml)$/i, '').replace(/[_-]+/g, ' ').slice(0, 70)
+          );
         }
         setProcessing(false);
         if (category === 'receipt' && ocrSettings?.autoScanOnCapture !== false) {
-          void runOcrAnalysis(firstPdf, 'auto');
+          void runOcrAnalysis(firstPdfOrXml, 'auto');
         }
         return;
       }
 
       const incoming = allIncoming.filter((f) => f.type.startsWith('image/'));
       if (incoming.length === 0) {
-        setError('Bitte ein Foto aufnehmen, ein Bild aus der Galerie oder eine PDF-Rechnung wählen.');
+        setError(
+          'Bitte ein Foto aufnehmen, ein Bild aus der Galerie oder eine PDF-/XRechnung-Datei wählen.'
+        );
         return;
       }
 
-      setUploadedPdf(null);
+      setUploadedDocFile(null);
       const added: ScannedPage[] = [];
       let firstOcrBytes: Uint8Array | null = null;
 
       for (const file of incoming) {
         const sourceUrl = URL.createObjectURL(file);
         createdUrlsRef.current.push(sourceUrl);
-        const rendered = await renderProcessedPage(sourceUrl, 0, globalFilter, 1500);
+        // Einmaliges Rendern (1800px / 2048px bei langen Bons) fuer Vorschau + Archiv + OCR!
+        const rendered = await renderProcessedPage(sourceUrl, 0, globalFilter, 1800, 0.83);
         createdUrlsRef.current.push(rendered.previewUrl);
-        if (!firstOcrBytes) firstOcrBytes = rendered.jpegBytes;
+
+        if (!firstOcrBytes) {
+          if (globalFilter === 'thermobon') {
+            // Fuer Vision-KI zusaetzlich scharfes Klar-Bild erzeugen (kein Ziffern-Verlust durch hartes S/W)
+            const klarRender = await renderProcessedPage(sourceUrl, 0, 'klar', 1800, 0.83);
+            createdUrlsRef.current.push(klarRender.previewUrl);
+            firstOcrBytes = klarRender.jpegBytes;
+          } else {
+            firstOcrBytes = rendered.jpegBytes;
+          }
+        }
+
         added.push({
           id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
           sourceUrl,
           previewUrl: rendered.previewUrl,
+          archiveJpegBytes: rendered.jpegBytes,
           rotation: 0,
           filter: globalFilter,
           width: rendered.width,
@@ -462,7 +532,6 @@ export function ReceiptScannerModal({
         return next;
       });
 
-      // Direkt nach dem ersten Foto automatisch auslesen (wenn Auto-Scan aktiv & Finanzbeleg)
       if (
         isFirstCapture &&
         firstOcrBytes &&
@@ -493,7 +562,8 @@ export function ReceiptScannerModal({
         activePage.sourceUrl,
         activePage.rotation,
         nextFilter,
-        1500
+        1800,
+        0.83
       );
       createdUrlsRef.current.push(rendered.previewUrl);
       setPages((prev) =>
@@ -503,6 +573,7 @@ export function ReceiptScannerModal({
                 ...p,
                 filter: nextFilter,
                 previewUrl: rendered.previewUrl,
+                archiveJpegBytes: rendered.jpegBytes,
                 width: rendered.width,
                 height: rendered.height,
               }
@@ -526,7 +597,8 @@ export function ReceiptScannerModal({
         activePage.sourceUrl,
         nextRot,
         activePage.filter,
-        1500
+        1800,
+        0.83
       );
       createdUrlsRef.current.push(rendered.previewUrl);
       setPages((prev) =>
@@ -536,6 +608,7 @@ export function ReceiptScannerModal({
                 ...p,
                 rotation: nextRot,
                 previewUrl: rendered.previewUrl,
+                archiveJpegBytes: rendered.jpegBytes,
                 width: rendered.width,
                 height: rendered.height,
               }
@@ -583,7 +656,14 @@ export function ReceiptScannerModal({
       type: ocrType,
       status: ocrStatus,
       amountGross: cleanAmt,
+      amountNet: ocrData?.amountNet ?? null,
+      taxAmount: ocrData?.taxAmount ?? null,
       vatRate: ocrVatRate,
+      vatBreakdown: ocrData?.vatBreakdown || [],
+      mathCheck: ocrData?.mathCheck,
+      duplicateMatch: ocrData?.duplicateMatch ?? null,
+      usedThinkingRetry: ocrData?.usedThinkingRetry,
+      processingMs: ocrData?.processingMs,
       date,
       dueDate: ocrDueDate || null,
       counterparty: ocrCounterparty.trim(),
@@ -606,20 +686,23 @@ export function ReceiptScannerModal({
     };
   };
 
-  const handleSaveToVault = async (mode: 'vault_only' | 'open_booking' | 'instant_book') => {
+  const handleSaveToVault = async (
+    mode: 'vault_only' | 'open_booking' | 'instant_book' | 'instant_book_next'
+  ) => {
     if (!hasDocument) {
-      setError('Bitte zuerst eine Seite abfotografieren oder eine PDF-Rechnung auswählen.');
+      setError('Bitte zuerst eine Seite abfotografieren oder eine PDF-/XML-Rechnung auswählen.');
       return;
     }
 
+    const isInstant = mode === 'instant_book' || mode === 'instant_book_next';
     const snapshot = buildCurrentExtractedSnapshot();
-    if (mode === 'instant_book') {
+    if (isInstant) {
       if (!snapshot?.amountGross || snapshot.amountGross <= 0) {
         setError('Für die Sofort-Verbuchung bitte zuerst einen gültigen Bruttobetrag prüfen/eingeben.');
         return;
       }
       if (!snapshot.accountId) {
-        setError('Für die Sofort-Verbuchung bitte ein Konto wählen (oder über „In Buchungsmaske prüfen“ gehen).');
+        setError('Für die Sofort-Verbuchung bitte ein Konto wählen (oder über „In Maske prüfen“ gehen).');
         return;
       }
     }
@@ -637,22 +720,19 @@ export function ReceiptScannerModal({
         .slice(0, 70);
 
       let uploadFile: File;
-      if (uploadedPdf) {
-        uploadFile = new File([uploadedPdf], `${date}_${safeBaseTitle}.pdf`, {
-          type: 'application/pdf',
-        });
+      if (uploadedDocFile) {
+        const isXmlFile = uploadedDocFile.name.toLowerCase().endsWith('.xml');
+        const ext = isXmlFile ? '.xml' : '.pdf';
+        const mime = isXmlFile ? 'application/xml' : 'application/pdf';
+        uploadFile = new File([uploadedDocFile], `${date}_${safeBaseTitle}${ext}`, { type: mime });
       } else {
         const effectiveFormat: ScanOutputFormat = pages.length > 1 ? 'pdf' : format;
-        const renderedPages: PdfJpegPage[] = [];
-
-        for (const page of pages) {
-          const res = await renderProcessedPage(page.sourceUrl, page.rotation, page.filter, 1700);
-          renderedPages.push({
-            jpegBytes: res.jpegBytes,
-            width: res.width,
-            height: res.height,
-          });
-        }
+        // Direkt aus den gecachten Archiv-Bytes erzeugen -> kein zweites Canvas-Rendering noetig!
+        const renderedPages: PdfJpegPage[] = pages.map((page) => ({
+          jpegBytes: page.archiveJpegBytes,
+          width: page.width,
+          height: page.height,
+        }));
 
         if (effectiveFormat === 'pdf') {
           const pdfBytes = buildPdfFromJpegs(renderedPages);
@@ -692,52 +772,93 @@ export function ReceiptScannerModal({
       const vaultNode: CloudNode = json.node;
       const vaultFolderPath: string = json.folderPath || 'Admin-Tresor';
 
-      // 1-Klick Sofort-Verbuchung direkt aus dem Scanner!
-      if (mode === 'instant_book' && snapshot && snapshot.amountGross && snapshot.accountId) {
-        const bookRes = await fetch('/api/finance', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            type: snapshot.type,
-            status: snapshot.status,
-            sphere: snapshot.sphere || 'zweckbetrieb',
-            accountCode: snapshot.accountCode || '61000',
-            categoryName: snapshot.categoryName || 'Futter, Heu, Stroh & Einstreu',
-            costCenterId: snapshot.costCenterId || null,
-            horseName: snapshot.horseName || null,
-            accountId: snapshot.accountId,
-            paymentMethod: snapshot.paymentMethod || 'ueberweisung',
-            counterparty: snapshot.counterparty || '',
-            title: snapshot.title || vaultNode.name.replace(/\.[^.]+$/, ''),
-            description: snapshot.description || '',
-            amountGross: snapshot.amountGross,
-            vatRate: snapshot.vatRate ?? 0,
-            date: snapshot.date || date,
-            dueDate: snapshot.dueDate || (snapshot.status === 'planned' ? date : null),
-            reminderDaysBefore: 7,
-            recurrence: 'none',
-            recurrenceCount: 1,
-            attachmentNodeId: vaultNode._id,
-            attachmentNodeName: vaultNode.name,
-            syncToCalendar: snapshot.status === 'planned',
-          }),
-        });
-        const bookJson = await bookRes.json();
-        if (!bookRes.ok) {
-          // Beleg ist bereits sicher im Tresor -> Fallback in die vorbefuellte Buchungsmaske
-          onComplete({
-            node: vaultNode,
-            folderPath: vaultFolderPath,
-            date,
-            title: title.trim() || vaultNode.name.replace(/\.[^.]+$/, ''),
-            category,
-            openBookingAfter: true,
-            extracted: snapshot,
-            bookedDirectly: false,
+      // 1-Klick Sofort-Verbuchung (inkl. optionalem Mischbon 7%/19% MwSt.-Split)
+      if (isInstant && snapshot && snapshot.amountGross && snapshot.accountId) {
+        const shouldSplit = splitMixedVat && hasMixedVatSplit;
+        const bookingPayloads = shouldSplit
+          ? validVatSplits.map((v) => ({
+              type: snapshot.type,
+              status: snapshot.status,
+              sphere: snapshot.sphere || 'zweckbetrieb',
+              accountCode: snapshot.accountCode || '61000',
+              categoryName: snapshot.categoryName || 'Futter, Heu, Stroh & Einstreu',
+              costCenterId: snapshot.costCenterId || null,
+              horseName: snapshot.horseName || null,
+              accountId: snapshot.accountId!,
+              paymentMethod: snapshot.paymentMethod || 'ueberweisung',
+              counterparty: snapshot.counterparty || '',
+              title: `${snapshot.title || vaultNode.name.replace(/\.[^.]+$/, '')} (${v.rate}% MwSt.)`,
+              description: snapshot.description
+                ? `${snapshot.description} • MwSt.-Split ${v.rate}%`
+                : `MwSt.-Split ${v.rate}%`,
+              amountGross: v.gross,
+              vatRate: v.rate,
+              date: snapshot.date || date,
+              dueDate: snapshot.dueDate || (snapshot.status === 'planned' ? date : null),
+              reminderDaysBefore: 7,
+              recurrence: 'none',
+              recurrenceCount: 1,
+              attachmentNodeId: vaultNode._id,
+              attachmentNodeName: vaultNode.name,
+              syncToCalendar: snapshot.status === 'planned',
+            }))
+          : [
+              {
+                type: snapshot.type,
+                status: snapshot.status,
+                sphere: snapshot.sphere || 'zweckbetrieb',
+                accountCode: snapshot.accountCode || '61000',
+                categoryName: snapshot.categoryName || 'Futter, Heu, Stroh & Einstreu',
+                costCenterId: snapshot.costCenterId || null,
+                horseName: snapshot.horseName || null,
+                accountId: snapshot.accountId,
+                paymentMethod: snapshot.paymentMethod || 'ueberweisung',
+                counterparty: snapshot.counterparty || '',
+                title: snapshot.title || vaultNode.name.replace(/\.[^.]+$/, ''),
+                description: snapshot.description || '',
+                amountGross: snapshot.amountGross,
+                vatRate: snapshot.vatRate ?? 0,
+                date: snapshot.date || date,
+                dueDate: snapshot.dueDate || (snapshot.status === 'planned' ? date : null),
+                reminderDaysBefore: 7,
+                recurrence: 'none',
+                recurrenceCount: 1,
+                attachmentNodeId: vaultNode._id,
+                attachmentNodeName: vaultNode.name,
+                syncToCalendar: snapshot.status === 'planned',
+              },
+            ];
+
+        let firstEntryId: string | null = null;
+        let createdCount = 0;
+
+        for (const payload of bookingPayloads) {
+          const bookRes = await fetch('/api/finance', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
           });
-          return;
+          const bookJson = await bookRes.json();
+          if (!bookRes.ok) {
+            onComplete({
+              node: vaultNode,
+              folderPath: vaultFolderPath,
+              date,
+              title: title.trim() || vaultNode.name.replace(/\.[^.]+$/, ''),
+              category,
+              openBookingAfter: true,
+              extracted: snapshot,
+              bookedDirectly: false,
+            });
+            return;
+          }
+          createdCount += 1;
+          if (!firstEntryId && bookJson.entry?._id) {
+            firstEntryId = bookJson.entry._id;
+          }
         }
 
+        const keepOpen = mode === 'instant_book_next';
         onComplete({
           node: vaultNode,
           folderPath: vaultFolderPath,
@@ -747,8 +868,23 @@ export function ReceiptScannerModal({
           openBookingAfter: false,
           extracted: snapshot,
           bookedDirectly: true,
-          createdEntryId: bookJson.entry?._id || null,
+          createdEntryId: firstEntryId,
+          createdCount,
+          keepScannerOpen: keepOpen,
         });
+
+        if (keepOpen) {
+          const nextTotal = batchBookedCount + createdCount;
+          setBatchBookedCount(nextTotal);
+          setBatchSuccessNote(
+            `„${snapshot.title || vaultNode.name}“ (${snapshot.amountGross
+              .toFixed(2)
+              .replace('.', ',')} €) verbucht${
+              createdCount > 1 ? ` (${createdCount} Split-Buchungen)` : ''
+            } — bereit für den nächsten Beleg!`
+          );
+          resetForNextReceipt();
+        }
         return;
       }
 
@@ -785,6 +921,9 @@ export function ReceiptScannerModal({
     ocrSettings.visionProvider !== 'none' &&
     ocrSettings.hasEffectiveKey;
 
+  const isMathMismatch = ocrData?.mathCheck?.status === 'mismatch';
+  const isMathOk = ocrData?.mathCheck?.status === 'ok';
+
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-[2px] flex flex-col sm:items-center sm:justify-center sm:p-4">
       <div className="w-full h-full sm:h-auto sm:max-h-[94vh] sm:max-w-2xl bg-[#EDEDED] dark:bg-[#222428] sm:rounded-2xl border-0 sm:border border-[#A8A8A8] dark:border-[#464A52] shadow-2xl flex flex-col overflow-hidden">
@@ -800,9 +939,14 @@ export function ReceiptScannerModal({
                 <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-violet-500/30 text-violet-200 border border-violet-400/40">
                   Smart OCR
                 </span>
+                {batchBookedCount > 0 && (
+                  <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-500/30 text-emerald-200 border border-emerald-400/40">
+                    {batchBookedCount} verbucht
+                  </span>
+                )}
               </h3>
               <p className="text-[11px] text-[#BDBDBD] truncate">
-                Automatische Belegerkennung + geschützte Ablage im Admin-Tresor
+                ZUGFeRD/XRechnung • High-Res Vision + Mathe-Check • Admin-Tresor
               </p>
             </div>
           </div>
@@ -816,7 +960,7 @@ export function ReceiptScannerModal({
           </button>
         </div>
 
-        {/* Versteckte Inputs: Kamera, Galerie & PDF-Rechnung */}
+        {/* Versteckte Inputs: Kamera, Galerie & PDF/XML */}
         <input
           ref={cameraInputRef}
           type="file"
@@ -828,7 +972,7 @@ export function ReceiptScannerModal({
         <input
           ref={galleryInputRef}
           type="file"
-          accept="image/*,application/pdf"
+          accept="image/*,application/pdf,application/xml,text/xml,.xml"
           multiple
           className="hidden"
           onChange={(e) => void handleFilesAdded(e.target.files)}
@@ -836,13 +980,20 @@ export function ReceiptScannerModal({
         <input
           ref={pdfInputRef}
           type="file"
-          accept="application/pdf"
+          accept="application/pdf,application/xml,text/xml,.pdf,.xml"
           className="hidden"
           onChange={(e) => void handleFilesAdded(e.target.files)}
         />
 
         {/* Hauptbereich */}
         <div className="flex-1 overflow-y-auto p-4 space-y-3.5 text-xs">
+          {batchSuccessNote && (
+            <div className="flex items-start gap-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-400 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 p-3 font-bold">
+              <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-emerald-500" />
+              <span>{batchSuccessNote}</span>
+            </div>
+          )}
+
           {error && (
             <div className="flex items-start gap-2 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200 p-3 font-medium">
               <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
@@ -858,11 +1009,11 @@ export function ReceiptScannerModal({
               </div>
               <div className="space-y-1">
                 <h4 className="font-bold text-sm text-[#1E1E1E] dark:text-[#F2F2F2]">
-                  Kassenbon, Rechnung oder PDF-Beleg erfassen
+                  Kassenbon, PDF-Rechnung oder E-Rechnung (ZUGFeRD/XML) erfassen
                 </h4>
                 <p className="text-xs text-[#5A5A5A] dark:text-[#A8A8A8] leading-relaxed">
-                  Nach dem Fotografieren oder Auswählen liest der Scanner Betrag, Datum, Lieferant,
-                  MwSt. und Kategorie automatisch aus.
+                  Liest Betrag, Netto/MwSt., Datum, Lieferant &amp; Kategorie sofort aus, prüft die
+                  Summe rechnerisch nach und warnt vor doppelten Buchungen.
                 </p>
               </div>
 
@@ -893,45 +1044,48 @@ export function ReceiptScannerModal({
                     className="py-2.5 px-3 rounded-xl border border-[#B0B0B0] dark:border-[#525660] bg-[#F4F4F4] dark:bg-[#343840] hover:bg-white dark:hover:bg-[#3C404A] text-[#1E1E1E] dark:text-[#EAEAEA] font-semibold text-xs flex items-center justify-center gap-1.5 transition"
                   >
                     <FileText className="h-4 w-4 text-emerald-600" />
-                    <span>PDF-Rechnung</span>
+                    <span>PDF / E-Rechnung</span>
                   </button>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center justify-center gap-3 text-[11px] text-emerald-700 dark:text-emerald-400 font-medium pt-1">
                 <span className="inline-flex items-center gap-1">
-                  <ShieldCheck className="h-3.5 w-3.5" /> Admin-Tresor geschützt
+                  <ShieldCheck className="h-3.5 w-3.5" /> ZUGFeRD / XRechnung &amp; Mathe-Check
                 </span>
                 <span className="inline-flex items-center gap-1 text-violet-600 dark:text-violet-300">
                   <Sparkles className="h-3.5 w-3.5" />
                   {hasVisionReady
-                    ? `Hybrid OCR (${ocrSettings?.visionProvider === 'gemini' ? 'Gemini' : 'Vision'} + Lokal)`
+                    ? `Quality-First Hybrid (${ocrSettings?.visionProvider === 'gemini' ? 'Gemini' : 'Vision'} + Lokal)`
                     : 'Lokale OCR & Lieferanten-Automatik'}
                 </span>
               </div>
             </div>
-          ) : uploadedPdf ? (
-            /* Zustand 2a: PDF-Rechnung direkt ausgewaehlt */
+          ) : uploadedDocFile ? (
+            /* Zustand 2a: PDF- oder XML-Rechnung */
             <div className="rounded-2xl bg-white dark:bg-[#2B2E34] border border-[#C0C0C0] dark:border-[#444852] p-3.5 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="h-11 w-11 rounded-xl bg-rose-500/15 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
                   <FileText className="h-6 w-6" />
                 </div>
                 <div className="min-w-0">
-                  <div className="font-extrabold text-sm truncate">{uploadedPdf.name}</div>
+                  <div className="font-extrabold text-sm truncate">{uploadedDocFile.name}</div>
                   <div className="text-[11px] opacity-75">
-                    Original-PDF • {(uploadedPdf.size / 1024).toFixed(0)} KB
+                    {uploadedDocFile.name.toLowerCase().endsWith('.xml')
+                      ? 'XRechnung XML'
+                      : 'Original-PDF'}{' '}
+                    • {(uploadedDocFile.size / 1024).toFixed(0)} KB
                   </div>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => {
-                  setUploadedPdf(null);
+                  setUploadedDocFile(null);
                   setOcrData(null);
                 }}
                 className="p-2 rounded-lg text-rose-500 hover:bg-rose-500/15 shrink-0"
-                title="PDF entfernen"
+                title="Datei entfernen"
               >
                 <Trash2 className="h-4 w-4" />
               </button>
@@ -985,7 +1139,7 @@ export function ReceiptScannerModal({
                   </div>
                 </div>
 
-                <div className="relative h-52 sm:h-60 flex items-center justify-center p-2 bg-[#111317]">
+                <div className="relative h-48 sm:h-56 flex items-center justify-center p-2 bg-[#111317]">
                   {activePage && (
                     /* eslint-disable-next-line @next/next/no-img-element */
                     <img
@@ -999,7 +1153,7 @@ export function ReceiptScannerModal({
                       <Loader2 className="h-6 w-6 animate-spin text-sky-400" />
                       <span>
                         {ocrRunning
-                          ? 'Lese Betrag, Datum, Lieferant & Kategorie aus...'
+                          ? 'Lese Beleg präzise aus & prüfe Summen...'
                           : 'Wende Dokumenten-Filter an...'}
                       </span>
                     </div>
@@ -1055,7 +1209,7 @@ export function ReceiptScannerModal({
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-[11px] font-bold text-[#2A2A2A] dark:text-[#E5E5E5]">
                   <span className="flex items-center gap-1">
-                    <SlidersHorizontal className="h-3.5 w-3.5 text-[#1473e6]" /> Filter
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-[#1473e6]" /> Archiv-Filter
                   </span>
                 </div>
                 <div className="grid grid-cols-4 gap-1">
@@ -1084,7 +1238,7 @@ export function ReceiptScannerModal({
           )}
 
           {/* ================================================================
-              SMART OCR ERKENNUNG & SCHNELLPRUEFUNG (bei Finanzbelegen)
+              SMART OCR ERKENNUNG, MATHE-CHECK & DUPLIKAT-SCHUTZ
              ================================================================ */}
           {hasDocument && category === 'receipt' && (
             <div className="rounded-2xl bg-[#E8EEF8] dark:bg-[#1D2432] border-2 border-[#1473e6]/45 p-3.5 space-y-3">
@@ -1092,15 +1246,34 @@ export function ReceiptScannerModal({
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-extrabold text-xs flex items-center gap-1.5 text-[#141414] dark:text-white">
                     <Sparkles className="h-4 w-4 text-violet-500" />
-                    Automatisch erkannte Buchungsdaten
+                    Erkannte Buchungsdaten
                   </span>
                   {ocrData && (
                     <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#1473e6]/15 text-[#1473e6] dark:text-[#7DD3FC] border border-[#1473e6]/35">
                       {ENGINE_LABELS[ocrData.engine]}
+                      {ocrData.processingMs
+                        ? ` · ${(ocrData.processingMs / 1000).toFixed(1).replace('.', ',')} s`
+                        : ''}
+                    </span>
+                  )}
+                  {isMathOk && (
+                    <span
+                      title={ocrData?.mathCheck?.note || 'Netto + MwSt. = Brutto'}
+                      className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40"
+                    >
+                      Summe geprüft ✓
+                    </span>
+                  )}
+                  {ocrData?.usedThinkingRetry && (
+                    <span
+                      title="Automatische Tiefenprüfung wurde zur Fehlervermeidung ausgeführt"
+                      className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/40"
+                    >
+                      Deep-Check
                     </span>
                   )}
                   {ocrData?.learnedFromHistory && (
-                    <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40">
+                    <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/40">
                       Lieferant gelernt ✓
                     </span>
                   )}
@@ -1147,6 +1320,25 @@ export function ReceiptScannerModal({
                 </div>
               </div>
 
+              {/* Duplikat-Warnung */}
+              {ocrData?.duplicateMatch && (
+                <div className="rounded-xl bg-rose-500/15 border-2 border-rose-500/70 px-3 py-2 text-[11px] text-rose-900 dark:text-rose-200 flex items-start gap-2 font-bold">
+                  <AlertTriangle className="h-4 w-4 text-rose-500 shrink-0 mt-0.5" />
+                  <div>
+                    <div>Mögliches Duplikat erkannt!</div>
+                    <div className="font-semibold opacity-90">{ocrData.duplicateMatch.reason}</div>
+                  </div>
+                </div>
+              )}
+
+              {/* Mathe-Pruefung Mismatch Warnung */}
+              {isMathMismatch && ocrData?.mathCheck?.note && (
+                <div className="rounded-xl bg-amber-500/15 border border-amber-500/60 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200 flex items-start gap-2 font-semibold">
+                  <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
+                  <span>{ocrData.mathCheck.note}</span>
+                </div>
+              )}
+
               {ocrData && ocrData.warnings.length > 0 && (
                 <div className="rounded-xl bg-amber-500/12 border border-amber-500/45 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200 space-y-0.5">
                   {ocrData.warnings.map((w, idx) => (
@@ -1158,7 +1350,34 @@ export function ReceiptScannerModal({
                 </div>
               )}
 
-              {/* Schnellpruefung: Betrag, MwSt, Datum, Lieferant, Kategorie, Konto */}
+              {/* Mischbon MwSt.-Split Option (z. B. 7 % + 19 % auf demselben Bon) */}
+              {hasMixedVatSplit && allowDirectBooking && (
+                <label className="flex items-start gap-2.5 rounded-xl bg-violet-500/12 border border-violet-500/45 px-3 py-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={splitMixedVat}
+                    onChange={(e) => setSplitMixedVat(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-violet-600 shrink-0"
+                  />
+                  <div className="text-[11px]">
+                    <div className="font-extrabold text-violet-900 dark:text-violet-200">
+                      Mischbon automatisch aufteilen ({validVatSplits.length} Buchungen mit demselben Beleg)
+                    </div>
+                    <div className="opacity-85 mt-0.5">
+                      {validVatSplits
+                        .map(
+                          (v) =>
+                            `${v.rate}% MwSt.: ${v.gross.toFixed(2).replace('.', ',')} € (Netto ${v.net
+                              .toFixed(2)
+                              .replace('.', ',')} €)`
+                        )
+                        .join('  •  ')}
+                    </div>
+                  </div>
+                </label>
+              )}
+
+              {/* Schnellpruefung: Betrag, MwSt, Datum, Status */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <div>
                   <label className="block text-[10.5px] font-bold mb-0.5">Bruttobetrag (€) *</label>
@@ -1168,7 +1387,11 @@ export function ReceiptScannerModal({
                     value={ocrAmount}
                     onChange={(e) => setOcrAmount(e.target.value)}
                     placeholder="0,00"
-                    className="w-full rounded-lg border-2 border-emerald-500/60 bg-white dark:bg-[#141820] px-2.5 py-1.5 text-sm font-black text-emerald-700 dark:text-emerald-300 outline-none focus:border-emerald-500"
+                    className={`w-full rounded-lg border-2 bg-white dark:bg-[#141820] px-2.5 py-1.5 text-sm font-black outline-none ${
+                      isMathMismatch
+                        ? 'border-amber-500 text-amber-700 dark:text-amber-300'
+                        : 'border-emerald-500/60 text-emerald-700 dark:text-emerald-300 focus:border-emerald-500'
+                    }`}
                   />
                 </div>
 
@@ -1338,7 +1561,7 @@ export function ReceiptScannerModal({
                 </button>
               </div>
 
-              {!uploadedPdf && (
+              {!uploadedDocFile && (
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
@@ -1385,7 +1608,7 @@ export function ReceiptScannerModal({
                     type="date"
                     value={date}
                     onChange={(e) => setDate(e.target.value)}
-                    className="w-full rounded-lg border border-[#B0B0B0] dark:border-[#50545E] bg-[#F8F8F8] dark:bg-[#202226] px-2 py-1.5 text-xs font-semibold"
+                    className="w-full rounded-lg border border-[#B0B0B0] dark:border-[#50545E] bg-[#F8F8F8] dark:bg-[#202226] px-2.5 py-1.5 text-xs font-semibold"
                   />
                 </div>
               </div>
@@ -1408,27 +1631,41 @@ export function ReceiptScannerModal({
           </div>
         </div>
 
-        {/* Fusszeile mit Speicher- & 1-Klick-Verbuchungs-Aktionen */}
+        {/* Fusszeile mit 1-Klick-Verbuchung & Stapel-Scan */}
         <div className="p-3.5 bg-[#E0E0E0] dark:bg-[#1B1D21] border-t border-[#BDBDBD] dark:border-[#3A3E46] shrink-0 space-y-2">
           {allowDirectBooking && category === 'receipt' ? (
             <div className="grid grid-cols-1 gap-2">
               {canInstantBook ? (
-                <button
-                  type="button"
-                  disabled={processing || uploading || ocrRunning}
-                  onClick={() => void handleSaveToVault('instant_book')}
-                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-extrabold text-sm shadow-md flex items-center justify-center gap-2 transition"
-                >
-                  <CheckCircle2 className="h-4 w-4" />
-                  <span>
-                    {uploading
-                      ? 'Speichert & verbucht...'
-                      : `Speichern & sofort verbuchen (${parsedPreviewAmount.toLocaleString('de-DE', {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        })} €)`}
-                  </span>
-                </button>
+                <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2">
+                  <button
+                    type="button"
+                    disabled={processing || uploading || ocrRunning}
+                    onClick={() => void handleSaveToVault('instant_book')}
+                    className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-extrabold text-sm shadow-md flex items-center justify-center gap-2 transition"
+                  >
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    <span>
+                      {uploading
+                        ? 'Speichert & verbucht...'
+                        : splitMixedVat && hasMixedVatSplit
+                        ? `Speichern & als ${validVatSplits.length} Split-Buchungen verbuchen`
+                        : `Speichern & verbuchen (${parsedPreviewAmount.toLocaleString('de-DE', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })} €)`}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={processing || uploading || ocrRunning}
+                    onClick={() => void handleSaveToVault('instant_book_next')}
+                    title="Aktuellen Beleg sofort verbuchen und direkt den nächsten Beleg scannen"
+                    className="py-3 px-3.5 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white font-extrabold text-xs shadow-md flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+                  >
+                    <Plus className="h-4 w-4 shrink-0" />
+                    <span>&amp; nächster Beleg</span>
+                  </button>
+                </div>
               ) : (
                 <button
                   type="button"
@@ -1471,7 +1708,7 @@ export function ReceiptScannerModal({
                   onClick={onClose}
                   className="py-2 rounded-xl border border-[#A8A8A8] dark:border-[#50545E] bg-white dark:bg-[#2B2E34] font-semibold text-[11px]"
                 >
-                  Abbrechen
+                  {batchBookedCount > 0 ? 'Fertig' : 'Abbrechen'}
                 </button>
               </div>
             </div>

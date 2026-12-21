@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
+import zlib from 'zlib';
 import { promisify } from 'util';
 import { getCollections } from '@/lib/db';
 import { DEFAULT_PONY_NAMES, SKR42_PONY_CATEGORIES } from '@/lib/finance';
@@ -18,8 +19,11 @@ import {
   FinanceEntryRecord,
   FinanceEntryStatus,
   FinanceEntryType,
+  FinanceOcrDuplicateMatch,
   FinanceOcrEngineUsed,
   FinanceOcrExtractedData,
+  FinanceOcrMathCheck,
+  FinanceOcrVatSplitItem,
   FinancePaymentMethod,
   FinanceSphere,
 } from '@/types';
@@ -36,6 +40,17 @@ function addDaysYmd(ymd: string, days: number): string {
   if (Number.isNaN(d.getTime())) return ymd;
   d.setDate(d.getDate() + days);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function diffDaysAbs(aYmd: string, bYmd: string): number {
+  const a = new Date(`${aYmd}T12:00:00`).getTime();
+  const b = new Date(`${bYmd}T12:00:00`).getTime();
+  if (Number.isNaN(a) || Number.isNaN(b)) return 9999;
+  return Math.abs(Math.round((a - b) / 86_400_000));
+}
+
+function roundMoney(n: number): number {
+  return Math.round(n * 100) / 100;
 }
 
 const GERMAN_MONTHS: Record<string, string> = {
@@ -76,6 +91,14 @@ function parseGermanDateString(raw: string): string | null {
       return `${y}-${mo}-${d}`;
     }
   }
+  // YYYYMMDD (ZUGFeRD format 102)
+  m = s.match(/^(20\d{2})(\d{2})(\d{2})$/);
+  if (m) {
+    const [, y, mo, d] = m;
+    if (Number(mo) >= 1 && Number(mo) <= 12 && Number(d) >= 1 && Number(d) <= 31) {
+      return `${y}-${mo}-${d}`;
+    }
+  }
   // DD.MM.YYYY or DD.MM.YY
   m = s.match(/\b(\d{1,2})\.(\d{1,2})\.(20\d{2}|\d{2})\b/);
   if (m) {
@@ -104,19 +127,18 @@ function parseGermanDateString(raw: string): string | null {
 function parseAmountToken(raw: string): number | null {
   let clean = raw.replace(/\s+/g, '').replace(/[€$]/g, '').replace(/EUR/gi, '').trim();
   if (!clean) return null;
-  // Deutsches Format 1.234,56 -> 1234.56
-  if (/^\d{1,3}(\.\d{3})+,\d{2}$/.test(clean)) {
+  if (/^-?\d{1,3}(\.\d{3})+,\d{2}$/.test(clean)) {
     clean = clean.replace(/\./g, '').replace(',', '.');
-  } else if (/^\d+,\d{2}$/.test(clean)) {
+  } else if (/^-?\d+,\d{1,2}$/.test(clean)) {
     clean = clean.replace(',', '.');
-  } else if (/^\d{1,3}(,\d{3})+\.\d{2}$/.test(clean)) {
+  } else if (/^-?\d{1,3}(,\d{3})+\.\d{2}$/.test(clean)) {
     clean = clean.replace(/,/g, '');
-  } else if (!/^\d+\.\d{2}$/.test(clean)) {
+  } else if (!/^-?\d+(\.\d{1,2})?$/.test(clean)) {
     return null;
   }
-  const n = Number(clean);
+  const n = Math.abs(Number(clean));
   if (!Number.isFinite(n) || n <= 0 || n > 1_000_000) return null;
-  return Math.round(n * 100) / 100;
+  return roundMoney(n);
 }
 
 function extractAmountsFromLine(line: string): number[] {
@@ -138,6 +160,18 @@ function normalizeVendorKey(name: string): string {
     .replace(/ß/g, 'ss')
     .replace(/\b(gmbh|ug|ag|kg|ohg|gbr|e\.?\s*v\.?|co\.?|inh\.?|dr\.?|med\.?|vet\.?)\b/g, ' ')
     .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function decodeXmlEntities(s: string): string {
+  return s
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)))
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
@@ -318,7 +352,6 @@ function extractCounterparty(lines: string[]): string {
   const skipPattern =
     /^(rechnung|kassenbon|quittung|beleg|gutschrift|lieferschein|datum|rechnungsdatum|rechnungs-?nr|kunden-?nr|seite\s+\d|tel\.?|fax|www\.|http|iban|bic|ust-?id|steuernummer|hrb|amtsgericht|sehr geehrte|herrn?|frau|verein|ponyhof)/i;
 
-  // Zuerst Zeilen mit typischen Firmen- oder Praxis-Endungen bevorzugen
   for (const raw of lines.slice(0, 14)) {
     const line = raw.replace(/\s+/g, ' ').trim();
     if (line.length < 3 || line.length > 70) continue;
@@ -329,12 +362,11 @@ function extractCounterparty(lines: string[]): string {
     }
   }
 
-  // Sonst erste sinnvolle Kopfzeile ohne reine Zahlen/Adressen
   for (const raw of lines.slice(0, 8)) {
     const line = raw.replace(/\s+/g, ' ').trim();
     if (line.length < 3 || line.length > 65) continue;
     if (skipPattern.test(line)) continue;
-    if (/^\d{5}\s+[A-ZÄÖÜ]/.test(line)) continue; // PLZ + Ort
+    if (/^\d{5}\s+[A-ZÄÖÜ]/.test(line)) continue;
     if (/\b(str\.|straße|strasse|weg\s+\d|platz\s+\d)\b/i.test(line)) continue;
     if (/^[\d\s.,:/+\-€$]+$/.test(line)) continue;
     if ((line.match(/[a-zA-ZÄÖÜäöüß]/g) || []).length >= 3) {
@@ -343,6 +375,413 @@ function extractCounterparty(lines: string[]): string {
   }
   return '';
 }
+
+/* ============================================================================
+   RECHNERISCHE PLAUSIBILITAETSPRUEFUNG (Netto + MwSt. = Brutto)
+   ============================================================================ */
+
+export function verifyReceiptMath(data: FinanceOcrExtractedData): FinanceOcrMathCheck {
+  const gross = data.amountGross;
+  if (gross === null || gross <= 0) {
+    return {
+      status: 'mismatch',
+      note: 'Kein Bruttobetrag erkannt — bitte Betrag prüfen.',
+      expectedGross: null,
+    };
+  }
+
+  // 1. Wenn MwSt.-Aufschluesselung (vatBreakdown) vorhanden ist -> Summe gegen Brutto pruefen
+  if (data.vatBreakdown && data.vatBreakdown.length > 0) {
+    const sumGross = roundMoney(data.vatBreakdown.reduce((s, item) => s + item.gross, 0));
+    const diff = Math.abs(sumGross - gross);
+    if (diff <= 0.04) {
+      return {
+        status: 'ok',
+        note:
+          data.vatBreakdown.length > 1
+            ? `Rechnerisch geprüft (${data.vatBreakdown.map((v) => `${v.rate}%`).join(' + ')} = ${gross.toFixed(2).replace('.', ',')} €)`
+            : `Netto + MwSt. = ${gross.toFixed(2).replace('.', ',')} €`,
+        expectedGross: sumGross,
+      };
+    }
+    return {
+      status: 'mismatch',
+      note: `MwSt.-Summe (${sumGross.toFixed(2).replace('.', ',')} €) weicht vom Bruttobetrag (${gross.toFixed(2).replace('.', ',')} €) ab — bitte kurz prüfen.`,
+      expectedGross: sumGross,
+    };
+  }
+
+  // 2. Wenn Netto & Steuerbetrag erkannt wurden -> Netto + MwSt. vs Brutto
+  if (
+    typeof data.amountNet === 'number' &&
+    data.amountNet > 0 &&
+    typeof data.taxAmount === 'number' &&
+    data.taxAmount >= 0
+  ) {
+    const expected = roundMoney(data.amountNet + data.taxAmount);
+    const diff = Math.abs(expected - gross);
+    if (diff <= 0.03) {
+      return {
+        status: 'ok',
+        note: `Netto (${data.amountNet.toFixed(2).replace('.', ',')} €) + MwSt. (${data.taxAmount.toFixed(2).replace('.', ',')} €) = Brutto`,
+        expectedGross: expected,
+      };
+    }
+    return {
+      status: 'mismatch',
+      note: `Netto + MwSt. ergibt ${expected.toFixed(2).replace('.', ',')} € statt ${gross.toFixed(2).replace('.', ',')} € — bitte prüfen.`,
+      expectedGross: expected,
+    };
+  }
+
+  // 3. Wenn Netto & MwSt.-Satz erkannt wurden
+  if (
+    typeof data.amountNet === 'number' &&
+    data.amountNet > 0 &&
+    typeof data.vatRate === 'number' &&
+    data.vatRate >= 0
+  ) {
+    const expected = roundMoney(data.amountNet * (1 + data.vatRate / 100));
+    const diff = Math.abs(expected - gross);
+    if (diff <= 0.04) {
+      return {
+        status: 'ok',
+        note: `Netto + ${data.vatRate}% MwSt. passt zum Bruttobetrag.`,
+        expectedGross: expected,
+      };
+    }
+    return {
+      status: 'mismatch',
+      note: `Netto + ${data.vatRate}% MwSt. wäre ${expected.toFixed(2).replace('.', ',')} € statt ${gross.toFixed(2).replace('.', ',')} € — ggf. Mischbon.`,
+      expectedGross: expected,
+    };
+  }
+
+  return { status: 'unknown', note: null, expectedGross: null };
+}
+
+/* ============================================================================
+   ZUGFeRD / Factur-X / XRechnung XML-PARSER (Millisekunden, 100% exakt!)
+   ============================================================================ */
+
+function extractFirstXmlTag(xml: string, localTagName: string): string | null {
+  const re = new RegExp(
+    `<(?:[A-Za-z0-9_.-]+:)?${localTagName}(?:\\s[^>]*)?>([^<]+)<\\/(?:[A-Za-z0-9_.-]+:)?${localTagName}>`,
+    'i'
+  );
+  const m = xml.match(re);
+  return m ? decodeXmlEntities(m[1]) : null;
+}
+
+function extractXmlBlock(xml: string, localTagName: string): string | null {
+  const re = new RegExp(
+    `<(?:[A-Za-z0-9_.-]+:)?${localTagName}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/(?:[A-Za-z0-9_.-]+:)?${localTagName}>`,
+    'i'
+  );
+  const m = xml.match(re);
+  return m ? m[1] : null;
+}
+
+function extractAllXmlBlocks(xml: string, localTagName: string): string[] {
+  const re = new RegExp(
+    `<(?:[A-Za-z0-9_.-]+:)?${localTagName}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/(?:[A-Za-z0-9_.-]+:)?${localTagName}>`,
+    'gi'
+  );
+  const out: string[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(xml)) !== null) {
+    out.push(m[1]);
+  }
+  return out;
+}
+
+function findEmbeddedInvoiceXmlInPdf(pdfBuffer: Buffer): string | null {
+  const isInvoiceXml = (txt: string): boolean =>
+    /<(?:[A-Za-z0-9_.-]+:)?(?:CrossIndustryInvoice|Invoice)\b/i.test(txt) &&
+    /(?:GrandTotalAmount|PayableAmount|DuePayableAmount|TaxInclusiveAmount)/i.test(txt);
+
+  // 1. Unkomprimierte XML-Einbettung direkt im PDF-Buffer pruefen
+  const latin = pdfBuffer.toString('latin1');
+  const rawMatch = latin.match(
+    /<(?:\?xml[\s\S]*?)?<(?:[A-Za-z0-9_.-]+:)?(?:CrossIndustryInvoice|Invoice)\b[\s\S]*?<\/(?:[A-Za-z0-9_.-]+:)?(?:CrossIndustryInvoice|Invoice)>/i
+  );
+  if (rawMatch && isInvoiceXml(rawMatch[0])) {
+    return Buffer.from(rawMatch[0], 'latin1').toString('utf8');
+  }
+
+  // 2. Komprimierte PDF-Streams (FlateDecode) mit nativem Node zlib pruefen
+  let searchPos = 0;
+  let inspectedStreams = 0;
+  const MAX_STREAMS = 120;
+  while (inspectedStreams < MAX_STREAMS) {
+    const streamIdx = pdfBuffer.indexOf('stream', searchPos, 'latin1');
+    if (streamIdx === -1) break;
+    const endStreamIdx = pdfBuffer.indexOf('endstream', streamIdx + 6, 'latin1');
+    if (endStreamIdx === -1) break;
+
+    inspectedStreams += 1;
+    let dataStart = streamIdx + 6;
+    if (pdfBuffer[dataStart] === 0x0d && pdfBuffer[dataStart + 1] === 0x0a) dataStart += 2;
+    else if (pdfBuffer[dataStart] === 0x0a || pdfBuffer[dataStart] === 0x0d) dataStart += 1;
+
+    let dataEnd = endStreamIdx;
+    while (dataEnd > dataStart && (pdfBuffer[dataEnd - 1] === 0x0a || pdfBuffer[dataEnd - 1] === 0x0d)) {
+      dataEnd -= 1;
+    }
+
+    const streamLen = dataEnd - dataStart;
+    if (streamLen > 30 && streamLen < 2_500_000) {
+      const slice = pdfBuffer.subarray(dataStart, dataEnd);
+      // Zlib header check (0x78) oder direkter XML-Anfang
+      if (slice[0] === 0x78) {
+        try {
+          const inflated = zlib.inflateSync(slice).toString('utf8');
+          if (isInvoiceXml(inflated)) {
+            return inflated;
+          }
+        } catch {
+          // kein gueltiger Flate-Stream oder kein XML
+        }
+      } else if (slice[0] === 0x3c) {
+        const txt = slice.toString('utf8');
+        if (isInvoiceXml(txt)) return txt;
+      }
+    }
+
+    searchPos = endStreamIdx + 9;
+  }
+
+  return null;
+}
+
+function parseInvoiceXmlString(
+  xml: string,
+  horseNames: string[]
+): FinanceOcrExtractedData | null {
+  const isCii = /CrossIndustryInvoice/i.test(xml);
+  const isUbl = /<(?:[A-Za-z0-9_.-]+:)?Invoice\b/i.test(xml) && /LegalMonetaryTotal/i.test(xml);
+  if (!isCii && !isUbl) return null;
+
+  let counterparty = '';
+  let invoiceNumber: string | null = null;
+  let date: string | null = null;
+  let dueDate: string | null = null;
+  let amountGross: number | null = null;
+  let amountNet: number | null = null;
+  let taxAmount: number | null = null;
+  let paymentMethod: FinancePaymentMethod | null = null;
+  let isCreditNote = false;
+  const vatBreakdown: FinanceOcrVatSplitItem[] = [];
+  const itemNames: string[] = [];
+
+  if (isCii) {
+    // ZUGFeRD / Factur-X (UN/CEFACT CrossIndustryInvoice)
+    const headerDoc = extractXmlBlock(xml, 'ExchangedDocument') || xml;
+    invoiceNumber = extractFirstXmlTag(headerDoc, 'ID');
+    const typeCode = extractFirstXmlTag(headerDoc, 'TypeCode');
+    if (typeCode === '381') isCreditNote = true;
+
+    const issueBlock = extractXmlBlock(headerDoc, 'IssueDateTime') || headerDoc;
+    const rawIssueDate = extractFirstXmlTag(issueBlock, 'DateTimeString');
+    if (rawIssueDate) date = parseGermanDateString(rawIssueDate);
+
+    const sellerBlock = extractXmlBlock(xml, 'SellerTradeParty') || '';
+    counterparty = extractFirstXmlTag(sellerBlock, 'Name') || '';
+
+    const paymentTerms = extractXmlBlock(xml, 'SpecifiedTradePaymentTerms') || '';
+    const rawDue = extractFirstXmlTag(paymentTerms, 'DateTimeString');
+    if (rawDue) dueDate = parseGermanDateString(rawDue);
+
+    const settlement = extractXmlBlock(xml, 'ApplicableHeaderTradeSettlement') || xml;
+    const payMeans = extractXmlBlock(settlement, 'SpecifiedTradeSettlementPaymentMeans') || '';
+    const payCode = extractFirstXmlTag(payMeans, 'TypeCode');
+    if (payCode === '59') paymentMethod = 'lastschrift';
+    else if (payCode === '10') paymentMethod = 'bar';
+    else if (payCode === '48' || payCode === '54' || payCode === '55') paymentMethod = 'karte';
+    else if (payCode === '30' || payCode === '58') paymentMethod = 'ueberweisung';
+
+    const monetary = extractXmlBlock(settlement, 'SpecifiedTradeSettlementHeaderMonetarySummation') || settlement;
+    const rawGross =
+      extractFirstXmlTag(monetary, 'DuePayableAmount') ||
+      extractFirstXmlTag(monetary, 'GrandTotalAmount');
+    const rawNet =
+      extractFirstXmlTag(monetary, 'TaxBasisTotalAmount') ||
+      extractFirstXmlTag(monetary, 'LineTotalAmount');
+    const rawTax = extractFirstXmlTag(monetary, 'TaxTotalAmount');
+
+    if (rawGross) amountGross = parseAmountToken(rawGross);
+    if (rawNet) amountNet = parseAmountToken(rawNet);
+    if (rawTax) taxAmount = parseAmountToken(rawTax);
+
+    // MwSt.-Aufschluesselung aus ApplicableTradeTax im Settlement
+    const taxBlocks = extractAllXmlBlocks(settlement, 'ApplicableTradeTax');
+    const byRate = new Map<number, { net: number; tax: number }>();
+    for (const tb of taxBlocks) {
+      const rateStr =
+        extractFirstXmlTag(tb, 'RateApplicablePercent') ||
+        extractFirstXmlTag(tb, 'ApplicablePercent');
+      const basisStr = extractFirstXmlTag(tb, 'BasisAmount');
+      const calcStr = extractFirstXmlTag(tb, 'CalculatedAmount');
+      const rate = rateStr !== null ? Math.round(Number(rateStr.replace(',', '.'))) : null;
+      const basis = basisStr ? parseAmountToken(basisStr) : null;
+      const calc = calcStr ? (Number(calcStr.replace(',', '.')) || 0) : 0;
+      if (rate !== null && Number.isFinite(rate) && basis !== null) {
+        const cur = byRate.get(rate) || { net: 0, tax: 0 };
+        cur.net = roundMoney(cur.net + basis);
+        cur.tax = roundMoney(cur.tax + Math.abs(calc));
+        byRate.set(rate, cur);
+      }
+    }
+    for (const [rate, vals] of byRate.entries()) {
+      vatBreakdown.push({
+        rate,
+        net: vals.net,
+        tax: vals.tax,
+        gross: roundMoney(vals.net + vals.tax),
+      });
+    }
+
+    // Positionen fuer Kategorie- & Pferde-Erkennung
+    const products = extractAllXmlBlocks(xml, 'SpecifiedTradeProduct');
+    for (const prod of products.slice(0, 12)) {
+      const nm = extractFirstXmlTag(prod, 'Name');
+      if (nm) itemNames.push(nm);
+    }
+  } else if (isUbl) {
+    // UBL 2.1 XRechnung
+    invoiceNumber = extractFirstXmlTag(xml, 'ID');
+    const rawDate = extractFirstXmlTag(xml, 'IssueDate');
+    if (rawDate) date = parseGermanDateString(rawDate);
+    const rawDue = extractFirstXmlTag(xml, 'DueDate');
+    if (rawDue) dueDate = parseGermanDateString(rawDue);
+
+    const supplier = extractXmlBlock(xml, 'AccountingSupplierParty') || '';
+    counterparty =
+      extractFirstXmlTag(supplier, 'RegistrationName') ||
+      extractFirstXmlTag(supplier, 'Name') ||
+      '';
+
+    const monetary = extractXmlBlock(xml, 'LegalMonetaryTotal') || xml;
+    const rawGross =
+      extractFirstXmlTag(monetary, 'PayableAmount') ||
+      extractFirstXmlTag(monetary, 'TaxInclusiveAmount');
+    const rawNet = extractFirstXmlTag(monetary, 'TaxExclusiveAmount');
+    if (rawGross) amountGross = parseAmountToken(rawGross);
+    if (rawNet) amountNet = parseAmountToken(rawNet);
+
+    const taxTotal = extractXmlBlock(xml, 'TaxTotal') || '';
+    const rawTax = extractFirstXmlTag(taxTotal, 'TaxAmount');
+    if (rawTax) taxAmount = parseAmountToken(rawTax);
+
+    const subtotals = extractAllXmlBlocks(taxTotal, 'TaxSubtotal');
+    const byRate = new Map<number, { net: number; tax: number }>();
+    for (const sb of subtotals) {
+      const rateStr = extractFirstXmlTag(sb, 'Percent');
+      const basisStr = extractFirstXmlTag(sb, 'TaxableAmount');
+      const calcStr = extractFirstXmlTag(sb, 'TaxAmount');
+      const rate = rateStr !== null ? Math.round(Number(rateStr.replace(',', '.'))) : null;
+      const basis = basisStr ? parseAmountToken(basisStr) : null;
+      const calc = calcStr ? (Number(calcStr.replace(',', '.')) || 0) : 0;
+      if (rate !== null && Number.isFinite(rate) && basis !== null) {
+        const cur = byRate.get(rate) || { net: 0, tax: 0 };
+        cur.net = roundMoney(cur.net + basis);
+        cur.tax = roundMoney(cur.tax + Math.abs(calc));
+        byRate.set(rate, cur);
+      }
+    }
+    for (const [rate, vals] of byRate.entries()) {
+      vatBreakdown.push({
+        rate,
+        net: vals.net,
+        tax: vals.tax,
+        gross: roundMoney(vals.net + vals.tax),
+      });
+    }
+
+    const items = extractAllXmlBlocks(xml, 'Item');
+    for (const it of items.slice(0, 12)) {
+      const nm = extractFirstXmlTag(it, 'Name');
+      if (nm) itemNames.push(nm);
+    }
+  }
+
+  if (amountGross === null && !counterparty) return null;
+
+  const combinedText = `${counterparty} ${itemNames.join(' ')}`;
+  const catGuess = guessCategoryFromText(combinedText.toLowerCase());
+  const horseName = detectHorseName(combinedText, horseNames);
+
+  // Haupt-MwSt-Satz bestimmen (der Anteil mit dem groessten Bruttobetrag)
+  let vatRate: number | null = null;
+  if (vatBreakdown.length > 0) {
+    const sortedVat = [...vatBreakdown].sort((a, b) => b.gross - a.gross);
+    vatRate = sortedVat[0].rate;
+  } else if (amountNet && amountGross && amountGross > amountNet) {
+    const pct = Math.round(((amountGross - amountNet) / amountNet) * 100);
+    if (Math.abs(pct - 19) <= 1) vatRate = 19;
+    else if (Math.abs(pct - 7) <= 1) vatRate = 7;
+    else vatRate = pct;
+  } else {
+    vatRate = catGuess?.defaultVat ?? 0;
+  }
+
+  const today = todayYmd();
+  const status: FinanceEntryStatus =
+    dueDate && dueDate > today && paymentMethod !== 'bar' && paymentMethod !== 'karte'
+      ? 'planned'
+      : 'paid';
+
+  const shortCat = catGuess ? catGuess.categoryName.split(',')[0].trim() : '';
+  const title = counterparty
+    ? horseName
+      ? `${counterparty} (${horseName})`
+      : shortCat
+      ? `${counterparty} – ${shortCat}`
+      : counterparty
+    : shortCat || 'E-Rechnung';
+
+  const descParts: string[] = [];
+  if (invoiceNumber) descParts.push(`Rechnungs-Nr.: ${invoiceNumber}`);
+  if (itemNames.length > 0) descParts.push(itemNames.slice(0, 3).join(', ').slice(0, 140));
+
+  const extracted: FinanceOcrExtractedData = {
+    engine: 'zugferd',
+    confidence: 'hoch',
+    type: isCreditNote ? 'income' : catGuess?.type || 'expense',
+    status,
+    amountGross,
+    amountNet,
+    taxAmount,
+    vatRate,
+    vatBreakdown,
+    date,
+    dueDate,
+    counterparty: counterparty.slice(0, 120),
+    title: title.slice(0, 140),
+    invoiceNumber: invoiceNumber ? invoiceNumber.slice(0, 40) : null,
+    description: descParts.join(' • '),
+    sphere: catGuess?.sphere || null,
+    accountCode: catGuess?.accountCode || null,
+    categoryName: catGuess?.categoryName || null,
+    costCenterId: null,
+    costCenterName: null,
+    accountId: null,
+    accountName: null,
+    paymentMethod: paymentMethod || 'ueberweisung',
+    horseName,
+    learnedFromHistory: false,
+    learnedMatchLabel: null,
+    rawTextPreview: `E-Rechnung (ZUGFeRD / XRechnung): ${counterparty} | ${itemNames.slice(0, 4).join(', ')}`.slice(0, 600),
+    warnings: [],
+  };
+
+  extracted.mathCheck = verifyReceiptMath(extracted);
+  return extracted;
+}
+
+/* ============================================================================
+   REGELBASIERTER DEUTSCHER TEXT-PARSER (fuer pdftotext & Tesseract)
+   ============================================================================ */
 
 export function parseGermanReceiptText(
   rawText: string,
@@ -357,8 +796,10 @@ export function parseGermanReceiptText(
     .filter((l) => l.length > 0);
   const textLower = normalizedText.toLowerCase();
 
-  // 1. Bruttobetrag extrahieren (gewichtete Zeilenanalyse)
+  // 1. Bruttobetrag, Netto & Steuer extrahieren
   let amountGross: number | null = null;
+  let amountNet: number | null = null;
+  let taxAmount: number | null = null;
   let bestAmountScore = -1;
 
   for (const line of lines) {
@@ -366,7 +807,19 @@ export function parseGermanReceiptText(
     if (amounts.length === 0) continue;
     const low = line.toLowerCase();
 
-    if (/(rückgeld|rueckgeld|wechselgeld|gegeben|rabatt|ersparnis|punkte|treuepunkte|mwst\s+betrag|ust\s+betrag|steuerbetrag|nettobetrag|netto\s*:|zwischensumme|subtotal|einzelpreis)/.test(low)) {
+    if (/(nettobetrag|nettosumme|summe\s+netto|^netto\b|zwischensumme\s+netto)/.test(low)) {
+      if (amountNet === null) amountNet = amounts[amounts.length - 1];
+      continue;
+    }
+    if (/(mwst\.?\s*(?:betrag|gesamt|summe)?|umsatzsteuer|ust\.?\s*\d{1,2}\s*%)/.test(low) && !/(brutto|gesamt|summe|zu\s+zahlen)/.test(low)) {
+      const candidateTax = amounts[amounts.length - 1];
+      if (taxAmount === null || candidateTax < (amountGross ?? 999999)) {
+        taxAmount = candidateTax;
+      }
+      continue;
+    }
+
+    if (/(rückgeld|rueckgeld|wechselgeld|gegeben|rabatt|ersparnis|punkte|treuepunkte|zwischensumme|subtotal|einzelpreis)/.test(low)) {
       continue;
     }
 
@@ -381,7 +834,6 @@ export function parseGermanReceiptText(
       score = 4;
     }
 
-    // Auf Gesamtzeilen steht der Endbetrag meist ganz rechts
     const candidate = amounts[amounts.length - 1];
     if (score > bestAmountScore || (score === bestAmountScore && amountGross !== null && candidate > amountGross)) {
       bestAmountScore = score;
@@ -389,7 +841,6 @@ export function parseGermanReceiptText(
     }
   }
 
-  // Fallback: groesster plausibler Betrag im Dokument
   if (amountGross === null) {
     const allAmounts: number[] = [];
     for (const line of lines) {
@@ -398,7 +849,7 @@ export function parseGermanReceiptText(
     }
     if (allAmounts.length > 0) {
       amountGross = Math.max(...allAmounts);
-      warnings.push('Gesamtbetrag wurde heuristisch geschaetzt — bitte kurz pruefen.');
+      warnings.push('Gesamtbetrag wurde heuristisch geschätzt — bitte kurz prüfen.');
     }
   }
 
@@ -409,11 +860,11 @@ export function parseGermanReceiptText(
   const has0 = /(0[,.]0*\s*%|steuerfrei|kleinunternehmer|§\s*19\s*ustg|umsatzsteuerfrei)/.test(textLower);
   if (has19 && !has7) vatRate = 19;
   else if (has7 && !has19) vatRate = 7;
-  else if (has19 && has7) vatRate = 19; // Mischbon -> hoeherer Satz als Vorschlag, Hinweis geben
+  else if (has19 && has7) vatRate = 19;
   else if (has0) vatRate = 0;
 
   if (has19 && has7) {
-    warnings.push('Beleg enthaelt 7 % und 19 % MwSt. — Steuersatz bei Bedarf anpassen.');
+    warnings.push('Beleg enthält 7 % und 19 % MwSt. — für exakten Split ggf. KI-Vision nutzen.');
   }
 
   // 3. Belegdatum & Faelligkeit
@@ -434,7 +885,6 @@ export function parseGermanReceiptText(
     }
   }
 
-  // Zahlungsziel in Tagen erkennen (z. B. "zahlbar innerhalb von 14 Tagen")
   if (!dueDate && date) {
     const daysMatch = textLower.match(/zahlbar\s+(?:innerhalb\s+(?:von\s+)?)?(\d{1,2})\s+tagen/);
     if (daysMatch) {
@@ -471,7 +921,6 @@ export function parseGermanReceiptText(
   const status: FinanceEntryStatus =
     dueDate && dueDate > today && !isPaidExplicit ? 'planned' : 'paid';
 
-  // Titel sinnvoll zusammensetzen
   const shortCat = catGuess ? catGuess.categoryName.split(',')[0].trim() : '';
   let title = '';
   if (counterparty && horseName) {
@@ -496,13 +945,16 @@ export function parseGermanReceiptText(
       ? 'mittel'
       : 'niedrig';
 
-  return {
+  const out: FinanceOcrExtractedData = {
     engine,
     confidence,
     type,
     status,
     amountGross,
+    amountNet,
+    taxAmount,
     vatRate: vatRate !== null ? vatRate : catGuess?.defaultVat ?? null,
+    vatBreakdown: [],
     date,
     dueDate,
     counterparty,
@@ -523,6 +975,9 @@ export function parseGermanReceiptText(
     rawTextPreview: normalizedText.slice(0, 1200),
     warnings,
   };
+
+  out.mathCheck = verifyReceiptMath(out);
+  return out;
 }
 
 /* ============================================================================
@@ -569,7 +1024,6 @@ async function extractTextViaTesseract(imgBuffer: Buffer, ext = '.jpg'): Promise
   const imgPath = path.join(tmpDir, `scan${ext}`);
   try {
     await fs.writeFile(imgPath, imgBuffer);
-    // Erst Deutsch + Englisch versuchen, dann Fallback auf Deutsch oder Standard
     const langTries = ['deu+eng', 'deu', ''];
     for (const lang of langTries) {
       const args = lang
@@ -593,13 +1047,23 @@ async function extractTextViaTesseract(imgBuffer: Buffer, ext = '.jpg'): Promise
 }
 
 /* ============================================================================
-   VISION-KI EXTRAKTION (Google Gemini oder OpenAI-kompatibel / Ollama)
+   VISION-KI EXTRAKTION (Gemini mit responseSchema + Adaptive Thinking / OpenAI)
    ============================================================================ */
+
+interface VisionVatRow {
+  rate?: number | string | null;
+  net?: number | string | null;
+  tax?: number | string | null;
+  gross?: number | string | null;
+}
 
 interface VisionJsonPayload {
   type?: string;
   amountGross?: number | string | null;
+  amountNet?: number | string | null;
+  taxAmount?: number | string | null;
   vatRate?: number | string | null;
+  vatBreakdown?: VisionVatRow[] | null;
   date?: string | null;
   dueDate?: string | null;
   counterparty?: string | null;
@@ -611,35 +1075,91 @@ interface VisionJsonPayload {
   summary?: string | null;
 }
 
-function buildVisionPrompt(horseNames: string[]): string {
+interface LiveBookingContext {
+  horseNames: string[];
+  costCenters: FinanceCostCenterRecord[];
+  accounts: FinanceAccountRecord[];
+  frequentSuppliers: Array<{ counterparty: string; accountCode: string; categoryName: string }>;
+}
+
+const GEMINI_RECEIPT_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    type: { type: 'STRING', enum: ['expense', 'income'] },
+    amountGross: { type: 'NUMBER', nullable: true },
+    amountNet: { type: 'NUMBER', nullable: true },
+    taxAmount: { type: 'NUMBER', nullable: true },
+    vatRate: { type: 'NUMBER', nullable: true },
+    vatBreakdown: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          rate: { type: 'NUMBER' },
+          net: { type: 'NUMBER' },
+          tax: { type: 'NUMBER' },
+          gross: { type: 'NUMBER' },
+        },
+        required: ['rate', 'net', 'tax', 'gross'],
+      },
+    },
+    date: { type: 'STRING', nullable: true },
+    dueDate: { type: 'STRING', nullable: true },
+    counterparty: { type: 'STRING', nullable: true },
+    title: { type: 'STRING', nullable: true },
+    invoiceNumber: { type: 'STRING', nullable: true },
+    accountCode: { type: 'STRING', nullable: true },
+    paymentMethod: {
+      type: 'STRING',
+      enum: ['bar', 'karte', 'ueberweisung', 'lastschrift', 'paypal'],
+      nullable: true,
+    },
+    horseName: { type: 'STRING', nullable: true },
+    summary: { type: 'STRING', nullable: true },
+  },
+  required: ['type', 'amountGross', 'counterparty', 'title'],
+};
+
+function buildVisionPrompt(ctx: LiveBookingContext, retryHint?: string | null): string {
   const catList = SKR42_PONY_CATEGORIES.map(
-    (c) => `${c.code}: ${c.name} (${c.type}, ${c.sphere}, ${c.defaultVat}% USt)`
+    (c) => `${c.code}: ${c.name} (${c.type}, ${c.defaultVat}% USt)`
   ).join('\n');
 
-  return [
-    'Du bist ein Buchhaltungs-Assistent fuer einen deutschen Verein/Betrieb (SKR 42).',
-    'Lies den angehaengten Kassenbon, die Rechnung oder den Beleg exakt aus und antworte AUSSCHLIESSLICH mit einem gueltigen JSON-Objekt (ohne Markdown-Codeblock, ohne Zusatztext).',
+  const supplierList =
+    ctx.frequentSuppliers.length > 0
+      ? ctx.frequentSuppliers
+          .slice(0, 20)
+          .map((s) => `- ${s.counterparty} -> ${s.accountCode} (${s.categoryName})`)
+          .join('\n')
+      : 'Noch keine bisherigen Lieferanten.';
+
+  const lines = [
+    'Du bist ein hochpraeziser deutscher Buchhaltungs-Assistent (SKR 42).',
+    'Lies den angehaengten Kassenbon oder die Rechnung exakt aus und gib ausschliesslich gueltiges JSON zurueck.',
     '',
-    'JSON-Schema:',
-    '{',
-    '  "type": "expense" oder "income",',
-    '  "amountGross": Brutto-Endbetrag als Zahl mit Punkt (z. B. 48.90) oder null,',
-    '  "vatRate": 0, 7 oder 19 (Zahl) oder null,',
-    '  "date": "YYYY-MM-DD" (Beleg-/Rechnungsdatum) oder null,',
-    '  "dueDate": "YYYY-MM-DD" (Faelligkeitsdatum falls vorhanden) oder null,',
-    '  "counterparty": "Name des Ausstellers / Geschaeftspartners" (kurz & sauber),',
-    '  "title": "Kurzer Verwendungszweck (z. B. Raiffeisen – Heu & Futter)",',
-    '  "invoiceNumber": "Rechnungs- oder Belegnummer" oder null,',
-    '  "accountCode": "Passender 5-stelliger SKR-42 Code aus der Liste unten" oder null,',
-    '  "paymentMethod": "bar" | "karte" | "ueberweisung" | "lastschrift" | "paypal" | null,',
-    '  "horseName": "Pferdename falls im Beleg erwaehnt" oder null,',
-    '  "summary": "Kurze Stichpunkte zu den wichtigsten Positionen (max. 160 Zeichen)"',
-    '}',
+    'WICHTIGE GENAUIGKEITSREGELN:',
+    '1. amountGross ist IMMER der finale zu zahlende Brutto-Endbetrag (nicht Rueckgeld, nicht Gegeben, nicht Zwischensumme).',
+    '2. Lies wenn sichtbar auch amountNet (Netto) und taxAmount (MwSt.-Summe) sowie bei Mischbons (7% und 19%) das Array vatBreakdown aus, sodass Netto + MwSt = Brutto exakt aufgeht.',
+    '3. Datumsformat strikt YYYY-MM-DD (bei 2-stelligem Jahr wie 21.12.26 -> 2026-12-21).',
+    '4. Waehle den am besten passenden 5-stelligen SKR-42 Code (bevorzuge bekannte Lieferanten-Zuordnungen unten).',
     '',
-    `Bekannte Pferde / Einheiten: ${horseNames.join(', ')}`,
+    `Bekannte Pferde / Einheiten: ${ctx.horseNames.join(', ')}`,
+    '',
+    'Bisherige Lieferanten in dieser Buchhaltung:',
+    supplierList,
+    '',
     'Verfuegbare SKR-42 Kategorien:',
     catList,
-  ].join('\n');
+  ];
+
+  if (retryHint) {
+    lines.push(
+      '',
+      `KORREKTUR-PRUEFUNG (2. Durchgang): ${retryHint} Pruefe alle Ziffern und die Steuerzeilen unten auf dem Beleg besonders sorgfaeltig!`
+    );
+  }
+
+  return lines.join('\n');
 }
 
 function parseJsonFromLlmOutput(raw: string): VisionJsonPayload | null {
@@ -658,11 +1178,18 @@ function parseJsonFromLlmOutput(raw: string): VisionJsonPayload | null {
   }
 }
 
-async function callGeminiVision(
+function supportsGeminiThinkingConfig(model: string): boolean {
+  const m = model.toLowerCase();
+  return m.includes('gemini-2.5') || m.includes('gemini-3');
+}
+
+async function callGeminiVisionOnce(
   cfg: EffectiveFinanceOcrRuntimeConfig,
   buffer: Buffer,
   mimeType: string,
-  horseNames: string[]
+  ctx: LiveBookingContext,
+  thinkingBudget: number | null,
+  retryHint?: string | null
 ): Promise<{ parsed: VisionJsonPayload; rawText: string }> {
   if (!cfg.apiKey) {
     throw new Error('Kein Gemini API-Key konfiguriert.');
@@ -671,11 +1198,18 @@ async function callGeminiVision(
   const model = (cfg.visionModel || 'gemini-2.5-flash').trim();
   const endpoint = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
 
-  const prompt = buildVisionPrompt(horseNames);
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  const prompt = buildVisionPrompt(ctx, retryHint);
+
+  const buildPayload = (includeThinking: boolean) => {
+    const generationConfig: Record<string, unknown> = {
+      temperature: 0.05,
+      responseMimeType: 'application/json',
+      responseSchema: GEMINI_RECEIPT_RESPONSE_SCHEMA,
+    };
+    if (includeThinking && thinkingBudget !== null && supportsGeminiThinkingConfig(model)) {
+      generationConfig.thinkingConfig = { thinkingBudget };
+    }
+    return {
       contents: [
         {
           parts: [
@@ -689,13 +1223,31 @@ async function callGeminiVision(
           ],
         },
       ],
-      generationConfig: {
-        temperature: 0.1,
-        responseMimeType: 'application/json',
-      },
-    }),
-    signal: AbortSignal.timeout(30_000),
+      generationConfig,
+    };
+  };
+
+  let res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(buildPayload(true)),
+    signal: AbortSignal.timeout(28_000),
   });
+
+  // Falls ein aelteres/anderes Gemini-Modell thinkingConfig ablehnt (HTTP 400), sofort ohne thinkingConfig wiederholen
+  if (res.status === 400 && thinkingBudget !== null && supportsGeminiThinkingConfig(model)) {
+    const errPreview = await res.text().catch(() => '');
+    if (errPreview.toLowerCase().includes('thinking')) {
+      res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildPayload(false)),
+        signal: AbortSignal.timeout(28_000),
+      });
+    } else {
+      throw new Error(`Gemini Vision HTTP 400: ${errPreview.slice(0, 180)}`);
+    }
+  }
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
@@ -718,7 +1270,8 @@ async function callOpenAiCompatibleVision(
   cfg: EffectiveFinanceOcrRuntimeConfig,
   imageBuffer: Buffer,
   mimeType: string,
-  horseNames: string[]
+  ctx: LiveBookingContext,
+  retryHint?: string | null
 ): Promise<{ parsed: VisionJsonPayload; rawText: string }> {
   const baseUrl = (cfg.visionBaseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
   if (!cfg.apiKey && !isLocalOpenAiBaseUrl(baseUrl)) {
@@ -737,13 +1290,14 @@ async function callOpenAiCompatibleVision(
     headers,
     body: JSON.stringify({
       model,
-      temperature: 0.1,
+      temperature: 0.05,
+      response_format: { type: 'json_object' },
       messages: [
         {
           role: 'user',
           content: [
-            { type: 'text', text: buildVisionPrompt(horseNames) },
-            { type: 'image_url', image_url: { url: dataUrl } },
+            { type: 'text', text: buildVisionPrompt(ctx, retryHint) },
+            { type: 'image_url', image_url: { url: dataUrl, detail: 'high' } },
           ],
         },
       ],
@@ -767,21 +1321,22 @@ async function callOpenAiCompatibleVision(
   return { parsed, rawText: textOut };
 }
 
+function toOptionalMoney(v: number | string | null | undefined): number | null {
+  if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1_000_000) {
+    return roundMoney(v);
+  }
+  if (typeof v === 'string') return parseAmountToken(v);
+  return null;
+}
+
 function visionPayloadToExtractedData(
   v: VisionJsonPayload,
   engine: 'gemini' | 'openai',
   horseNames: string[]
 ): FinanceOcrExtractedData {
-  const rawAmt =
-    typeof v.amountGross === 'number'
-      ? v.amountGross
-      : typeof v.amountGross === 'string'
-      ? parseAmountToken(v.amountGross)
-      : null;
-  const amountGross =
-    rawAmt !== null && Number.isFinite(rawAmt) && rawAmt > 0 && rawAmt < 1_000_000
-      ? Math.round(rawAmt * 100) / 100
-      : null;
+  const amountGross = toOptionalMoney(v.amountGross);
+  const amountNet = toOptionalMoney(v.amountNet);
+  const taxAmount = toOptionalMoney(v.taxAmount);
 
   const rawVat =
     typeof v.vatRate === 'number'
@@ -795,6 +1350,31 @@ function visionPayloadToExtractedData(
         ? rawVat
         : Math.round(rawVat)
       : null;
+
+  const vatBreakdown: FinanceOcrVatSplitItem[] = [];
+  if (Array.isArray(v.vatBreakdown)) {
+    for (const row of v.vatBreakdown) {
+      const rNum =
+        typeof row.rate === 'number'
+          ? Math.round(row.rate)
+          : typeof row.rate === 'string'
+          ? Math.round(Number(row.rate.replace(',', '.')))
+          : null;
+      const gNum = toOptionalMoney(row.gross);
+      const nNum = toOptionalMoney(row.net);
+      const tNum = toOptionalMoney(row.tax) ?? 0;
+      if (rNum !== null && Number.isFinite(rNum) && gNum !== null && gNum > 0) {
+        const computedNet = nNum !== null ? nNum : roundMoney(gNum / (1 + rNum / 100));
+        const computedTax = tNum > 0 ? tNum : roundMoney(gNum - computedNet);
+        vatBreakdown.push({
+          rate: rNum,
+          net: computedNet,
+          tax: computedTax,
+          gross: gNum,
+        });
+      }
+    }
+  }
 
   const date = v.date ? parseGermanDateString(String(v.date)) : null;
   const dueDate = v.dueDate ? parseGermanDateString(String(v.dueDate)) : null;
@@ -843,13 +1423,21 @@ function visionPayloadToExtractedData(
 
   const signals = [amountGross !== null, Boolean(date), Boolean(counterparty), Boolean(matchedCat)].filter(Boolean).length;
 
-  return {
+  const extracted: FinanceOcrExtractedData = {
     engine,
     confidence: signals >= 3 && amountGross !== null ? 'hoch' : amountGross !== null ? 'mittel' : 'niedrig',
     type,
     status,
     amountGross,
-    vatRate: vatRate !== null ? vatRate : matchedCat?.defaultVat ?? null,
+    amountNet,
+    taxAmount,
+    vatRate:
+      vatRate !== null
+        ? vatRate
+        : vatBreakdown.length > 0
+        ? [...vatBreakdown].sort((a, b) => b.gross - a.gross)[0].rate
+        : matchedCat?.defaultVat ?? null,
+    vatBreakdown,
     date,
     dueDate,
     counterparty,
@@ -870,11 +1458,69 @@ function visionPayloadToExtractedData(
     rawTextPreview: (v.summary || title || '').slice(0, 600),
     warnings: [],
   };
+
+  extracted.mathCheck = verifyReceiptMath(extracted);
+  return extracted;
 }
 
 /* ============================================================================
-   LIEFERANTEN-LERNAUTOMATIK AUS BISHERIGEN BUCHUNGEN (MongoDB)
+   DUPLIKAT-PRUEFUNG & LIEFERANTEN-LERNAUTOMATIK (MongoDB)
    ============================================================================ */
+
+function findDuplicateEntry(
+  extracted: FinanceOcrExtractedData,
+  recentEntries: FinanceEntryRecord[]
+): FinanceOcrDuplicateMatch | null {
+  const invClean = (extracted.invoiceNumber || '').trim().toLowerCase();
+  if (invClean.length >= 4) {
+    for (const e of recentEntries) {
+      const hay = `${e.receiptNumber || ''} ${e.title || ''} ${e.description || ''}`.toLowerCase();
+      if (hay.includes(invClean)) {
+        return {
+          _id: e._id,
+          receiptNumber: e.receiptNumber,
+          title: e.title,
+          counterparty: e.counterparty,
+          date: e.date,
+          amountGross: e.amountGross,
+          reason: `Rechnungsnummer „${extracted.invoiceNumber}“ wurde bereits bei ${e.receiptNumber} verbucht.`,
+        };
+      }
+    }
+  }
+
+  if (extracted.amountGross !== null && extracted.amountGross > 0 && extracted.date) {
+    const targetVendor = normalizeVendorKey(extracted.counterparty || extracted.title);
+    for (const e of recentEntries) {
+      if (Math.abs(e.amountGross - extracted.amountGross) > 0.02) continue;
+      const dayDelta = diffDaysAbs(e.date, extracted.date);
+      if (dayDelta > 3) continue;
+
+      const entryVendor = normalizeVendorKey(e.counterparty || e.title);
+      const vendorMatches =
+        targetVendor.length >= 3 &&
+        entryVendor.length >= 3 &&
+        (entryVendor.includes(targetVendor) || targetVendor.includes(entryVendor));
+
+      if (dayDelta === 0 || vendorMatches) {
+        return {
+          _id: e._id,
+          receiptNumber: e.receiptNumber,
+          title: e.title,
+          counterparty: e.counterparty,
+          date: e.date,
+          amountGross: e.amountGross,
+          reason:
+            dayDelta === 0
+              ? `Identischer Betrag (${e.amountGross.toFixed(2).replace('.', ',')} €) am selben Datum bereits vorhanden (${e.receiptNumber}).`
+              : `Gleicher Betrag & Lieferant vor ${dayDelta} Tag(en) bereits gebucht (${e.receiptNumber}).`,
+        };
+      }
+    }
+  }
+
+  return null;
+}
 
 function enrichWithSupplierHistoryAndDefaults(
   extracted: FinanceOcrExtractedData,
@@ -943,7 +1589,7 @@ function enrichWithSupplierHistoryAndDefaults(
     }
   }
 
-  // Kostenstelle automatisch anhand von SKR-42 Code oder Sphaere zuordnen (falls noch offen)
+  // Kostenstelle automatisch anhand von SKR-42 Code oder Sphaere zuordnen
   if (!result.costCenterId && costCenters.length > 0) {
     const byCode = result.accountCode
       ? costCenters.find((cc) => cc.active && cc.defaultAccountCode === result.accountCode)
@@ -958,7 +1604,7 @@ function enrichWithSupplierHistoryAndDefaults(
     }
   }
 
-  // Konto automatisch anhand der Zahlungsart zuordnen (Bar -> Barkasse, sonst Haupt-Bankkonto)
+  // Konto automatisch anhand der Zahlungsart zuordnen (Bar -> Barkasse, PayPal -> PayPal-Konto, sonst Hauptkonto)
   if (!result.accountId && accounts.length > 0) {
     let matchedAcc: FinanceAccountRecord | undefined;
     if (result.paymentMethod === 'bar') {
@@ -979,7 +1625,6 @@ function enrichWithSupplierHistoryAndDefaults(
     }
   }
 
-  // Wenn Kategorie noch fehlt, aber Standard-Ausgabe gesetzt ist -> Default SKR 42 nach Sphaere
   if (!result.categoryName && result.accountCode) {
     const preset = SKR42_PONY_CATEGORIES.find((c) => c.code === result.accountCode);
     if (preset) {
@@ -988,11 +1633,14 @@ function enrichWithSupplierHistoryAndDefaults(
     }
   }
 
+  // Duplikat-Pruefung gegen bestehende Buchungen
+  result.duplicateMatch = findDuplicateEntry(result, recentEntries);
+
   return result;
 }
 
 /* ============================================================================
-   HAUPTFUNKTION: HYBRID BELEG-ANALYSE
+   HAUPTFUNKTION: QUALITY-FIRST HYBRID BELEG-ANALYSE (v60)
    ============================================================================ */
 
 export async function analyzeFinanceDocument(params: {
@@ -1001,9 +1649,11 @@ export async function analyzeFinanceDocument(params: {
   filename?: string;
   forceEngine?: 'auto' | 'local' | 'vision';
 }): Promise<FinanceOcrExtractedData> {
+  const startedAt = Date.now();
+
   const [cfg, binaries, cols] = await Promise.all([
     getFinanceOcrRuntimeConfig(),
-    probeLocalOcrBinaries(),
+    probeLocalOcrBinaries(false),
     getCollections(),
   ]);
 
@@ -1021,9 +1671,40 @@ export async function analyzeFinanceDocument(params: {
     ])
   );
 
-  const isPdf =
-    params.mimeType === 'application/pdf' ||
-    (params.filename || '').toLowerCase().endsWith('.pdf');
+  // Top-Lieferanten fuer Live-Buchhaltungskontext im Vision-Prompt zusammenstellen
+  const supplierMap = new Map<string, { counterparty: string; accountCode: string; categoryName: string; count: number }>();
+  for (const e of recentEntries) {
+    const key = normalizeVendorKey(e.counterparty || '');
+    if (key.length < 3) continue;
+    const prev = supplierMap.get(key);
+    if (prev) {
+      prev.count += 1;
+    } else {
+      supplierMap.set(key, {
+        counterparty: e.counterparty,
+        accountCode: e.accountCode,
+        categoryName: e.categoryName,
+        count: 1,
+      });
+    }
+  }
+  const frequentSuppliers = Array.from(supplierMap.values())
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 25);
+
+  const liveCtx: LiveBookingContext = {
+    horseNames,
+    costCenters,
+    accounts,
+    frequentSuppliers,
+  };
+
+  const lowerName = (params.filename || '').toLowerCase();
+  const isXml =
+    params.mimeType === 'application/xml' ||
+    params.mimeType === 'text/xml' ||
+    lowerName.endsWith('.xml');
+  const isPdf = params.mimeType === 'application/pdf' || lowerName.endsWith('.pdf');
 
   const canUseVision =
     cfg.visionProvider !== 'none' &&
@@ -1038,13 +1719,39 @@ export async function analyzeFinanceDocument(params: {
   const warnings: string[] = [];
   let extracted: FinanceOcrExtractedData | null = null;
 
-  // 1. Digitale PDFs zuerst blitzschnell & 100% lokal per pdftotext lesen (ausser forceEngine === 'vision')
-  if (isPdf && effectiveMode !== 'vision' && binaries.pdftotextAvailable) {
+  // STUFE 0: E-Rechnung (XRechnung .xml oder ZUGFeRD/Factur-X eingebettet im PDF) -> < 10 ms, 100 % exakt!
+  if (isXml) {
+    const xmlStr = params.buffer.toString('utf8');
+    const parsedXml = parseInvoiceXmlString(xmlStr, horseNames);
+    if (parsedXml) {
+      extracted = parsedXml;
+    } else {
+      warnings.push('XML-Datei enthielt keine erkannte ZUGFeRD- oder XRechnung-Struktur.');
+    }
+  } else if (isPdf && effectiveMode !== 'vision') {
+    try {
+      const embeddedXml = findEmbeddedInvoiceXmlInPdf(params.buffer);
+      if (embeddedXml) {
+        const parsedXml = parseInvoiceXmlString(embeddedXml, horseNames);
+        if (parsedXml) {
+          extracted = parsedXml;
+        }
+      }
+    } catch {
+      // Weiter mit pdftotext / Vision
+    }
+  }
+
+  // STUFE 1: Digitale PDFs lokal via pdftotext (schnell & offline)
+  if (!extracted && isPdf && effectiveMode !== 'vision' && binaries.pdftotextAvailable) {
     try {
       const pdfText = await extractTextViaPdftotext(params.buffer);
       if (pdfText.replace(/\s+/g, '').length >= 25) {
         const parsed = parseGermanReceiptText(pdfText, horseNames, 'pdftotext');
-        if (parsed.amountGross !== null || effectiveMode === 'local' || !canUseVision) {
+        // Nur direkt uebernehmen, wenn Betrag klar erkannt UND kein Mathe-Widerspruch (oder kein Vision verfuegbar)
+        const strongLocal =
+          parsed.amountGross !== null && parsed.mathCheck?.status !== 'mismatch';
+        if (strongLocal || effectiveMode === 'local' || !canUseVision) {
           extracted = parsed;
         }
       }
@@ -1053,7 +1760,7 @@ export async function analyzeFinanceDocument(params: {
     }
   }
 
-  // 2. Vision-KI (bei Modus 'vision' oder 'hybrid' wenn Vision konfiguriert & noch kein starkes lokales Ergebnis)
+  // STUFE 2: KI-Vision (Fast-First mit thinkingBudget=0 + automatischer Deep-Thinking-Retry bei Mathe-Mismatch!)
   const shouldTryVision =
     !extracted &&
     canUseVision &&
@@ -1062,13 +1769,41 @@ export async function analyzeFinanceDocument(params: {
   if (shouldTryVision) {
     try {
       if (cfg.visionProvider === 'gemini') {
-        const { parsed } = await callGeminiVision(
-          cfg,
-          params.buffer,
-          isPdf ? 'application/pdf' : params.mimeType || 'image/jpeg',
-          horseNames
-        );
-        extracted = visionPayloadToExtractedData(parsed, 'gemini', horseNames);
+        const mime = isPdf ? 'application/pdf' : params.mimeType || 'image/jpeg';
+        // Pass 1: Schnell (thinkingBudget: 0)
+        const pass1 = await callGeminiVisionOnce(cfg, params.buffer, mime, liveCtx, 0, null);
+        let candidate = visionPayloadToExtractedData(pass1.parsed, 'gemini', horseNames);
+
+        // Pass 2 (Quality-First Safety Net): Bei fehlendem Betrag oder Mathe-Abweichung automatisch tiefer pruefen
+        const needsDeepRetry =
+          candidate.amountGross === null ||
+          candidate.mathCheck?.status === 'mismatch';
+
+        if (needsDeepRetry && supportsGeminiThinkingConfig(cfg.visionModel || 'gemini-2.5-flash')) {
+          try {
+            const hint =
+              candidate.amountGross === null
+                ? 'Im ersten Durchgang wurde kein eindeutiger Brutto-Endbetrag gefunden.'
+                : candidate.mathCheck?.note || 'Netto + MwSt. stimmten nicht mit dem Bruttobetrag ueberein.';
+            const pass2 = await callGeminiVisionOnce(cfg, params.buffer, mime, liveCtx, 512, hint);
+            const retryCandidate = visionPayloadToExtractedData(pass2.parsed, 'gemini', horseNames);
+            retryCandidate.usedThinkingRetry = true;
+
+            const scoreCandidate = (c: FinanceOcrExtractedData): number =>
+              (c.amountGross !== null ? 4 : 0) +
+              (c.mathCheck?.status === 'ok' ? 4 : c.mathCheck?.status === 'unknown' ? 1 : 0) +
+              (c.date ? 2 : 0) +
+              (c.counterparty ? 2 : 0);
+
+            if (scoreCandidate(retryCandidate) >= scoreCandidate(candidate)) {
+              candidate = retryCandidate;
+            }
+          } catch {
+            // Bei Retry-Fehler einfach Ergebnis aus Pass 1 behalten
+          }
+        }
+
+        extracted = candidate;
       } else if (cfg.visionProvider === 'openai') {
         let imgBuf = params.buffer;
         let imgMime = params.mimeType || 'image/jpeg';
@@ -1077,13 +1812,28 @@ export async function analyzeFinanceDocument(params: {
             ? await convertPdfFirstPageToPng(params.buffer)
             : null;
           if (!converted) {
-            throw new Error('Fuer PDF-Vision ueber OpenAI-API wird poppler-utils (pdftoppm) benoetigt.');
+            throw new Error('Für PDF-Vision über OpenAI-API wird poppler-utils (pdftoppm) benötigt.');
           }
           imgBuf = converted;
           imgMime = 'image/png';
         }
-        const { parsed } = await callOpenAiCompatibleVision(cfg, imgBuf, imgMime, horseNames);
-        extracted = visionPayloadToExtractedData(parsed, 'openai', horseNames);
+        const pass1 = await callOpenAiCompatibleVision(cfg, imgBuf, imgMime, liveCtx, null);
+        let candidate = visionPayloadToExtractedData(pass1.parsed, 'openai', horseNames);
+        if (candidate.amountGross === null || candidate.mathCheck?.status === 'mismatch') {
+          try {
+            const hint =
+              candidate.mathCheck?.note || 'Betrag oder Steueraufteilung bitte exakt nachrechnen.';
+            const pass2 = await callOpenAiCompatibleVision(cfg, imgBuf, imgMime, liveCtx, hint);
+            const retryCandidate = visionPayloadToExtractedData(pass2.parsed, 'openai', horseNames);
+            retryCandidate.usedThinkingRetry = true;
+            if (retryCandidate.amountGross !== null) {
+              candidate = retryCandidate;
+            }
+          } catch {
+            // Pass 1 behalten
+          }
+        }
+        extracted = candidate;
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Vision-KI nicht erreichbar';
@@ -1091,8 +1841,8 @@ export async function analyzeFinanceDocument(params: {
     }
   }
 
-  // 3. Lokales Tesseract OCR (Standard im Local-Modus oder Fallback im Hybrid-Modus)
-  if (!extracted) {
+  // STUFE 3: Lokales Tesseract OCR
+  if (!extracted && !isXml) {
     if (binaries.tesseractAvailable) {
       let ocrImg = params.buffer;
       let ext = params.mimeType === 'image/png' ? '.png' : '.jpg';
@@ -1103,10 +1853,10 @@ export async function analyzeFinanceDocument(params: {
             ocrImg = pngBuf;
             ext = '.png';
           } else {
-            warnings.push('PDF-Seite konnte nicht in ein Bild fuer Tesseract umgewandelt werden.');
+            warnings.push('PDF-Seite konnte nicht in ein Bild für Tesseract umgewandelt werden.');
           }
         } else {
-          warnings.push('Fuer gescannte PDFs bitte poppler-utils auf dem Server installieren.');
+          warnings.push('Für gescannte PDFs bitte poppler-utils auf dem Server installieren.');
         }
       }
 
@@ -1115,7 +1865,7 @@ export async function analyzeFinanceDocument(params: {
         if (tessText.length > 0) {
           extracted = parseGermanReceiptText(tessText, horseNames, 'tesseract');
         } else {
-          warnings.push('Tesseract konnte keinen Text im Bild erkennen — versuche den Thermobon-Filter oder bessere Beleuchtung.');
+          warnings.push('Tesseract konnte keinen Text im Bild erkennen — bitte gut beleuchtet fotografieren.');
         }
       }
     } else {
@@ -1125,7 +1875,7 @@ export async function analyzeFinanceDocument(params: {
     }
   }
 
-  // 4. Fallback falls weder lokal noch Vision Daten liefern konnte
+  // STUFE 4: Fallback
   if (!extracted) {
     extracted = {
       engine: 'fallback',
@@ -1133,7 +1883,12 @@ export async function analyzeFinanceDocument(params: {
       type: 'expense',
       status: 'paid',
       amountGross: null,
+      amountNet: null,
+      taxAmount: null,
       vatRate: null,
+      vatBreakdown: [],
+      mathCheck: { status: 'unknown', note: null, expectedGross: null },
+      duplicateMatch: null,
       date: todayYmd(),
       dueDate: null,
       counterparty: '',
@@ -1157,8 +1912,9 @@ export async function analyzeFinanceDocument(params: {
   }
 
   extracted.warnings = [...warnings, ...extracted.warnings];
+  extracted.processingMs = Math.max(1, Date.now() - startedAt);
 
-  // 5. Lieferanten-Lernautomatik & Standard-Konto/Kostenstelle anreichern
+  // STUFE 5: Lieferanten-Lernautomatik, Standardkonto & Duplikat-Pruefung
   return enrichWithSupplierHistoryAndDefaults(
     extracted,
     recentEntries,
@@ -1171,7 +1927,7 @@ export async function analyzeFinanceDocument(params: {
 export async function testFinanceVisionConnection(): Promise<{ ok: boolean; message: string }> {
   const cfg = await getFinanceOcrRuntimeConfig();
   if (cfg.visionProvider === 'none') {
-    return { ok: false, message: 'Kein Vision-Anbieter ausgewaehlt.' };
+    return { ok: false, message: 'Kein Vision-Anbieter ausgewählt.' };
   }
   if (cfg.visionProvider === 'gemini') {
     if (!cfg.apiKey) return { ok: false, message: 'Bitte zuerst einen Gemini API-Key speichern.' };
@@ -1193,7 +1949,6 @@ export async function testFinanceVisionConnection(): Promise<{ ok: boolean; mess
     return { ok: true, message: `Verbindung zu Gemini (${model}) erfolgreich!` };
   }
 
-  // OpenAI-kompatibel / Ollama
   const baseUrl = (cfg.visionBaseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
   if (!cfg.apiKey && !isLocalOpenAiBaseUrl(baseUrl)) {
     return { ok: false, message: 'Bitte zuerst einen API-Key speichern.' };

@@ -404,14 +404,20 @@ export function FinanceModule({ user }: { user: PublicUser }) {
 
   const handleScanCompleted = (res: ReceiptScanResult) => {
     const mode = scannerMode;
-    setScannerMode(null);
+    if (!res.keepScannerOpen) {
+      setScannerMode(null);
+    }
     void loadVault();
 
     if (res.bookedDirectly) {
       void loadFinance();
+      const splitInfo =
+        res.createdCount && res.createdCount > 1
+          ? ` (${res.createdCount} MwSt.-Split-Buchungen)`
+          : '';
       showToast(
         'ok',
-        `Beleg „${res.node.name}“ im Admin-Tresor abgelegt & sofort verbucht!`
+        `Beleg „${res.node.name}“ im Admin-Tresor abgelegt & sofort verbucht${splitInfo}!`
       );
       return;
     }

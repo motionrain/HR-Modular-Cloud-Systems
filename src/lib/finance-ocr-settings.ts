@@ -74,7 +74,23 @@ function getEnvKeyForProvider(provider: FinanceVisionProvider): string | null {
   return null;
 }
 
-export async function probeLocalOcrBinaries(): Promise<LocalOcrBinaryStatus> {
+const BINARY_PROBE_TTL_MS = 10 * 60 * 1000; // 10 Minuten Cache auf dem Server
+
+declare global {
+  // eslint-disable-next-line no-var
+  var _hrOcrBinaryProbeCache: { data: LocalOcrBinaryStatus; ts: number } | undefined;
+}
+
+export async function probeLocalOcrBinaries(forceRefresh = false): Promise<LocalOcrBinaryStatus> {
+  const now = Date.now();
+  if (
+    !forceRefresh &&
+    global._hrOcrBinaryProbeCache &&
+    now - global._hrOcrBinaryProbeCache.ts < BINARY_PROBE_TTL_MS
+  ) {
+    return global._hrOcrBinaryProbeCache.data;
+  }
+
   const checkCmd = async (bin: string, args: string[]): Promise<{ ok: boolean; firstLine: string | null }> => {
     try {
       const res = await execFileAsync(bin, args, { timeout: 3500 });
@@ -92,12 +108,15 @@ export async function probeLocalOcrBinaries(): Promise<LocalOcrBinaryStatus> {
     checkCmd('pdftoppm', ['-v']),
   ]);
 
-  return {
+  const status: LocalOcrBinaryStatus = {
     tesseractAvailable: tess.ok,
     tesseractVersion: tess.firstLine ? tess.firstLine.slice(0, 60) : null,
     pdftotextAvailable: pdfTxt.ok,
     pdftoppmAvailable: pdfPpm.ok,
   };
+
+  global._hrOcrBinaryProbeCache = { data: status, ts: now };
+  return status;
 }
 
 export async function getFinanceOcrRuntimeConfig(): Promise<EffectiveFinanceOcrRuntimeConfig> {
@@ -159,10 +178,12 @@ export async function getFinanceOcrRuntimeConfig(): Promise<EffectiveFinanceOcrR
   };
 }
 
-export async function getFinanceOcrPublicSettings(): Promise<FinanceOcrSettingsPublic> {
+export async function getFinanceOcrPublicSettings(
+  forceRefreshBinaries = false
+): Promise<FinanceOcrSettingsPublic> {
   const [runtime, binaries] = await Promise.all([
     getFinanceOcrRuntimeConfig(),
-    probeLocalOcrBinaries(),
+    probeLocalOcrBinaries(forceRefreshBinaries),
   ]);
 
   return {
