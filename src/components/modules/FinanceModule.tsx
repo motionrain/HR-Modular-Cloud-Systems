@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import {
   CloudNode, FinanceAccountKind, FinanceAccountRecord, FinanceCostCenterRecord,
-  FinanceEntryRecord, FinanceEntryStatus, FinanceEntryType,
+  FinanceEntryRecord, FinanceEntryStatus, FinanceEntryType, FinanceOcrExtractedData,
   FinancePaymentMethod, FinanceRecurrence, FinanceSphere, PublicUser,
 } from '@/types';
 import { canManageFinance } from '@/lib/roles';

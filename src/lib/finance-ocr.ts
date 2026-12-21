@@ -964,7 +964,11 @@ function enrichWithSupplierHistoryAndDefaults(
     if (result.paymentMethod === 'bar') {
       matchedAcc = accounts.find((a) => a.accountKind === 'cash');
     } else if (result.paymentMethod === 'paypal') {
-      matchedAcc = accounts.find((a) => a.accountKind === 'paypal');
+      matchedAcc = accounts.find(
+        (a) =>
+          a.name.toLowerCase().includes('paypal') ||
+          (a.bankName || '').toLowerCase().includes('paypal')
+      );
     }
     if (!matchedAcc) {
       matchedAcc = accounts.find((a) => a.isDefault) || accounts[0];
