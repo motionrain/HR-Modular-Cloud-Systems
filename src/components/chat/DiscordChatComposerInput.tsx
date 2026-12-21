@@ -148,8 +148,9 @@ function upgradeRawEmojisInDom(root: HTMLElement) {
     const pieces = txt.split(DISCORD_EMOJI_REGEX);
     const frag = document.createDocumentFragment();
     let lastInserted: Node | null = null;
-    pieces.forEach((part, idx) => {
-      if (!part) return;
+    for (let idx = 0; idx < pieces.length; idx += 1) {
+      const part = pieces[idx];
+      if (!part) continue;
       if (idx % 2 === 1 && getTwemojiSvgUrl(part)) {
         lastInserted = createEmojiImgElement(part);
         frag.appendChild(lastInserted);
@@ -157,7 +158,7 @@ function upgradeRawEmojisInDom(root: HTMLElement) {
         lastInserted = document.createTextNode(part);
         frag.appendChild(lastInserted);
       }
-    });
+    }
     parent.replaceChild(frag, tNode);
     if (isSelNode && lastInserted) {
       caretNodeToFocus = lastInserted;
