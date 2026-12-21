@@ -2,10 +2,12 @@ import { getCurrentUser, sanitizeUser } from '@/lib/auth';
 import { getSystemSummary } from '@/lib/summary';
 import { PublicUser, SystemSummary } from '@/types';
 import { AppEntry } from '@/components/AppEntry';
+import { ensureDeployMonitorStarted } from '@/lib/deploy-monitor';
 
 export const dynamic = 'force-dynamic';
 
 export default async function HomePage() {
+  ensureDeployMonitorStarted();
   let initialUser: PublicUser | null = null;
   let initialSummary: SystemSummary | null = null;
   let dbError: string | null = null;

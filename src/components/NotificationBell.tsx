@@ -15,6 +15,7 @@ import {
   Volume2,
   VolumeX,
   Send,
+  Terminal,
 } from 'lucide-react';
 import { ModuleId, NotificationSoundPreset, UserNotificationRecord } from '@/types';
 import { playNotificationSound, playTestSound } from '@/lib/sound';
@@ -240,7 +241,7 @@ export function NotificationBell({
       for (const n of nextNotifs) {
         if (!n.read && !seenNotifIdsRef.current.has(n._id)) {
           seenNotifIdsRef.current.add(n._id);
-          if (n.type === 'shift_absence' || n.type === 'absence_request' || n.type === 'chat_moderation') {
+          if (n.type === 'shift_absence' || n.type === 'absence_request' || n.type === 'chat_moderation' || (n.type === 'deploy_status' && /FEHLGESCHLAGEN|ROLLBACK|FEHLER/i.test(n.title))) {
             soundToPlay = 'urgent';
           } else if (soundToPlay !== 'urgent') {
             soundToPlay = 'notification';
@@ -464,6 +465,7 @@ export function NotificationBell({
       return <CalIcon className="h-4 w-4 text-emerald-500 shrink-0" />;
     }
     if (type === 'chat_message') return <MessageSquare className="h-4 w-4 text-[#1473e6] shrink-0" />;
+    if (type === 'deploy_status') return <Terminal className="h-4 w-4 text-sky-500 shrink-0" />;
     return <Sparkles className="h-4 w-4 text-violet-500 shrink-0" />;
   };
 

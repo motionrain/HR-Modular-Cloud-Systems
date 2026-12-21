@@ -28,6 +28,7 @@ import {
   SystemUpdateSettingsPublic,
   SystemUpdateSourceMode,
 } from '@/types';
+import { AutoDeployMonitorCard } from '@/components/admin/AutoDeployMonitorCard';
 
 interface UpdatesOverviewResponse {
   settings: SystemUpdateSettingsPublic;
@@ -335,6 +336,9 @@ export function SystemUpdatePanel({ onToast }: Props) {
 
   return (
     <div className="space-y-4 text-xs">
+      {/* 0. LIVE NUC AUTO-DEPLOY MONITOR (systemd auto-deploy.sh + Push/Chat-Alarme) */}
+      <AutoDeployMonitorCard onToast={onToast} />
+
       {/* 1. STATUS-BANNER & SCHNELLAKTIONEN */}
       <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] p-4 shadow-sm space-y-3.5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">

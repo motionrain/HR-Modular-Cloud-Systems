@@ -55,7 +55,7 @@ export async function createNotifications(
         title: doc.title,
         body: doc.body,
         tag: `hr-notif-${doc._id}`,
-        urgency: doc.type === 'shift_absence' || doc.type === 'absence_request' ? 'high' : 'normal',
+        urgency: doc.type === 'shift_absence' || doc.type === 'absence_request' || doc.type === 'chat_moderation' || (doc.type === 'deploy_status' && /FEHLGESCHLAGEN|ROLLBACK|FEHLER/i.test(doc.title)) ? 'high' : 'normal',
         data: {
           targetModule: doc.targetModule || 'shifts',
           targetEventId: doc.targetEventId || null,

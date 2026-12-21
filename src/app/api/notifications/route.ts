@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { getUnreadChatSummary, markChatChannelRead } from '@/lib/notifications';
+import { ensureDeployMonitorStarted } from '@/lib/deploy-monitor';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,6 +15,7 @@ const markReadSchema = z.object({
 
 export async function GET() {
   try {
+    ensureDeployMonitorStarted();
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
 

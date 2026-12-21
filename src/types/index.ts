@@ -1066,6 +1066,7 @@ export type NotificationType =
   | 'event_published'
   | 'chat_message'
   | 'chat_moderation'
+  | 'deploy_status'
   | 'account_welcome'
   | 'system';
 
@@ -1441,4 +1442,51 @@ export interface FinanceOcrExtractedData {
   learnedMatchLabel: string | null;
   rawTextPreview: string;
   warnings: string[];
+}
+
+/* ============================================================================
+   Live Auto-Deploy Monitor (systemd auto-deploy.sh Ueberwachung & Push/Chat)
+   ============================================================================ */
+
+export interface DeployMonitorSettings {
+  enabled: boolean;
+  notifyAdminsPush: boolean;
+  notifyOnStart: boolean;
+  notifyOnSuccess: boolean;
+  notifyOnError: boolean;
+  chatChannelId: string | null;
+  updatedAt?: string | null;
+  updatedBy?: string | null;
+}
+
+export interface DeployActiveInfo {
+  pid: number | null;
+  trigger: string;
+  startedAt: string;
+  phase: string;
+  target: string;
+  elapsedSeconds: number | null;
+  isAlive: boolean;
+}
+
+export interface DeployInstalledState {
+  installedSha: string | null;
+  installedTag: string | null;
+  installedVersion: string | null;
+  installedAt: string | null;
+}
+
+export interface DeployMonitorLiveStatus {
+  state: 'idle' | 'running' | 'failed';
+  serviceName: string;
+  timerServiceState: string;
+  activeDeploy: DeployActiveInfo | null;
+  installed: DeployInstalledState | null;
+  failedSha: string | null;
+  errorLines: string[];
+  recentLogs: string[];
+  logsAvailable: boolean;
+  logsHint: string | null;
+  checkedAt: string;
+  settings: DeployMonitorSettings;
 }
