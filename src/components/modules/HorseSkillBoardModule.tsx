@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   AlertTriangle,
-  ArrowLeftRight,
   Award,
   BarChart3,
   Calendar,
@@ -13,7 +12,6 @@ import {
   Clock,
   Info,
   Loader2,
-  Lock,
   RefreshCw,
   RotateCcw,
   Save,
@@ -52,7 +50,8 @@ import {
   HorseTrendChart,
 } from '@/components/pony/HorseSkillCharts';
 import { IconHorseSkills } from '@/components/icons/HRIcons';
-import { BoardViewTab, HorseSkillMobileView } from '@/components/pony/HorseSkillMobileView';
+
+type BoardViewTab = 'analyze' | 'compare' | 'xp-table';
 
 const RANGE_OPTIONS: Array<{ id: HorseSkillTimeRange; label: string }> = [
   { id: '30d', label: '30 Tage' },
@@ -66,7 +65,7 @@ function formatNumberDe(n: number): string {
 }
 
 export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
-  const isRoleAdmin = user.role === 'admin';
+  const isAdmin = user.role === 'admin';
 
   const [range, setRange] = useState<HorseSkillTimeRange>('all');
   const [boardTab, setBoardTab] = useState<BoardViewTab>('analyze');
@@ -136,7 +135,6 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
     return () => unsub();
   }, [loadBoard]);
 
-  const isAdmin = isRoleAdmin && (data ? Boolean(data.canEditConfig) : true);
   const horses = useMemo(() => data?.horses || [], [data?.horses]);
 
   const selectedProfile = useMemo(() => {
@@ -362,21 +360,6 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
     setCompareHorseId((prev) => (prev === horseId ? '' : horseId));
   };
 
-  const handleSwapCompare = () => {
-    if (!selectedProfile) return;
-    const other =
-      compareProfile || horses.find((h) => h.horse._id !== selectedProfile.horse._id) || null;
-    if (!other) return;
-    const prevA = selectedProfile.horse._id;
-    setSelectedHorseId(other.horse._id);
-    setCompareHorseId(prevA);
-  };
-
-  const activeCfg: HorseSkillXpConfig =
-    isAdmin && draftConfig
-      ? draftConfig
-      : data?.config || DEFAULT_HORSE_SKILL_CONFIG;
-
   return (
     <div className="w-full space-y-3.5 pb-4">
       {/* Verstecktes Upload-Feld (nur Admin) */}
@@ -391,9 +374,9 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
       )}
 
       {/* ====================================================================
-          DESKTOP KOPFLEISTE (nur >= md — Smartphone hat eigene native Ansicht)
+          KOPFLEISTE (Kompakt, Dark-Studio & Light-Studio kompatibel)
          ==================================================================== */}
-      <div className="hidden md:flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#E6E6E6] dark:bg-[#1E232D] border border-[#B8B8B8] dark:border-[#343C4C] px-4 py-3 shadow-sm">
+      <div className="rounded-2xl bg-[#E6E6E6] dark:bg-[#1E232D] border border-[#B8B8B8] dark:border-[#343C4C] px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-[#6366F1] to-[#862FE4] text-white flex items-center justify-center shadow shrink-0">
             <IconHorseSkills className="h-5 w-5" />
@@ -444,25 +427,23 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
             ))}
           </div>
 
-          {/* Zeitraum-Umschalter (bei Analyse & Vergleich) */}
-          {boardTab !== 'xp-table' && (
-            <div className="inline-flex rounded-xl bg-[#D4D4D4] dark:bg-[#141820] p-0.5 border border-[#B4B4B4] dark:border-[#323A4A]">
-              {RANGE_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setRange(opt.id)}
-                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition ${
-                    range === opt.id
-                      ? 'bg-[#1473e6] text-white shadow-sm'
-                      : 'text-[#3A3A3A] dark:text-[#B8C0CE] hover:bg-black/5 dark:hover:bg-white/5'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          )}
+          {/* Zeitraum-Umschalter */}
+          <div className="inline-flex rounded-xl bg-[#D4D4D4] dark:bg-[#141820] p-0.5 border border-[#B4B4B4] dark:border-[#323A4A]">
+            {RANGE_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setRange(opt.id)}
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition ${
+                  range === opt.id
+                    ? 'bg-[#1473e6] text-white shadow-sm'
+                    : 'text-[#3A3A3A] dark:text-[#B8C0CE] hover:bg-black/5 dark:hover:bg-white/5'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
 
           <button
             type="button"
@@ -507,43 +488,9 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
           <Loader2 className="h-4 w-4 animate-spin text-[#1473e6]" />
           <span>Berechne Pferde-XP &amp; Trainingsanalyse aus der Pony-Plan Doku...</span>
         </div>
-      ) : data ? (
+      ) : (
         <>
-          {/* DEDIZIERTE SMARTPHONE-ANSICHT (< md) */}
-          <HorseSkillMobileView
-            isAdmin={isAdmin}
-            data={data}
-            loading={loading}
-            range={range}
-            onRangeChange={setRange}
-            boardTab={boardTab}
-            onBoardTabChange={setBoardTab}
-            onRefresh={() => void loadBoard()}
-            horses={horses}
-            leaderboard={leaderboard}
-            selectedProfile={selectedProfile}
-            compareProfile={compareProfile}
-            onSelectHorse={setSelectedHorseId}
-            onCompareHorseChange={setCompareHorseId}
-            onSwapCompare={handleSwapCompare}
-            uploadingHorseId={uploadingHorseId}
-            onTriggerImageUpload={triggerAdminImageUpload}
-            onDeleteHorseImage={(id, name) => void handleDeleteHorseImage(id, name)}
-            activeCfg={activeCfg}
-            configDirty={configDirty}
-            savingConfig={savingConfig}
-            onUpdateActivityXp={updateDraftActivityXp}
-            onUpdateMoodXp={updateDraftMoodXp}
-            onUpdateCurveField={updateDraftCurveField}
-            onApplyPreset={applyPacingPreset}
-            onSaveConfig={() => void handleSaveXpConfig()}
-            onResetConfig={() => void handleResetXpConfig()}
-          />
-
-          {/* DESKTOP STUDIO-ANSICHT (>= md) */}
-          <div className="hidden md:block space-y-3.5">
-          {boardTab === 'analyze' && (
-          <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
             {horses.map((profile) => {
               const { horse } = profile;
               const isSelected = selectedProfile?.horse._id === horse._id;
@@ -766,8 +713,6 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
               );
             })}
           </div>
-
-          )}
 
           {/* ================================================================
               TAB 1: EINZEL-ANALYSE (mit optionalem 2. Pferd Vergleichs-Overlay)
@@ -1523,33 +1468,22 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
                     >
                       {horses.map((h) => (
                         <option key={h.horse._id} value={h.horse._id}>
-                          Pferd A: {h.horse.name} ({h.tierBadgeLabel} • {formatNumberDe(h.allTimeXp)} XP)
+                          Pferd A: {h.horse.name} ({formatNumberDe(h.allTimeXp)} XP)
                         </option>
                       ))}
                     </select>
-                    <button
-                      type="button"
-                      onClick={handleSwapCompare}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#2E3238] dark:bg-[#273042] hover:bg-[#1473e6] text-white px-2.5 py-1.5 font-black transition"
-                      title="Pferd A und Pferd B tauschen"
-                    >
-                      <ArrowLeftRight className="h-3.5 w-3.5" />
-                      <span>VS</span>
-                    </button>
+                    <span className="font-black text-pink-500">VS</span>
                     <select
-                      value={
-                        compareProfile?.horse._id ||
-                        horses.find((h) => h.horse._id !== selectedProfile.horse._id)?.horse._id ||
-                        ''
-                      }
+                      value={compareProfile?.horse._id || ''}
                       onChange={(e) => setCompareHorseId(e.target.value)}
                       className="rounded-lg border-2 border-pink-500 bg-white dark:bg-[#141820] px-3 py-1.5 font-bold"
                     >
+                      <option value="">— Pferd B wählen —</option>
                       {horses
                         .filter((h) => h.horse._id !== selectedProfile.horse._id)
                         .map((h) => (
                           <option key={h.horse._id} value={h.horse._id}>
-                            Pferd B: {h.horse.name} ({h.tierBadgeLabel} • {formatNumberDe(h.allTimeXp)} XP)
+                            Pferd B: {h.horse.name} ({formatNumberDe(h.allTimeXp)} XP)
                           </option>
                         ))}
                     </select>
@@ -1741,6 +1675,7 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
               TAB 3: XP-TABELLE & REGELN (Transparente Schwierigkeits-Gewichtung)
              ================================================================ */}
           {boardTab === 'xp-table' && data && (() => {
+            const activeCfg = isAdmin && draftConfig ? draftConfig : data.config;
             // Realistischer Richtwert bei ~4.5 dokumentierten Einheiten/Woche
             const rawSessionAvg =
               (activeCfg.activityXp['reiten_dressur'] ?? 18) * 0.35 +
@@ -1783,16 +1718,6 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
 
             return (
               <div className="space-y-3.5">
-                {/* Hinweis fuer normale Benutzer: XP-Werte sind schreibgeschuetzt */}
-                {!isAdmin && (
-                  <div className="rounded-xl bg-[#E6E6E6] dark:bg-[#1B202A] border border-[#BDBDBD] dark:border-[#323A4A] px-3.5 py-2.5 flex items-center gap-2 text-xs font-semibold text-[#555] dark:text-[#B5BDCB]">
-                    <Lock className="h-4 w-4 text-violet-500 shrink-0" />
-                    <span>
-                      Schreibgeschützte Übersicht der XP-Punkte &amp; Stufen-Kurve (G → A). Nur Administratoren können diese Werte ändern.
-                    </span>
-                  </div>
-                )}
-
                 {/* Admin-Steuerleiste fuer Level-Tempo & Stufen-Kurve */}
                 {isAdmin && (
                   <div className="rounded-2xl bg-[#E6ECF5] dark:bg-[#1C2433] border-2 border-[#1473e6]/50 p-4 space-y-3 shadow-sm">
@@ -2109,9 +2034,8 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
               </div>
             );
           })()}
-          </div>
         </>
-      ) : null}
+      )}
     </div>
   );
 }
