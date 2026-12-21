@@ -354,7 +354,8 @@ export type ActivityAction =
   | 'backup_restored'
   | 'backup_deleted'
   | 'gif_settings_updated'
-  | 'roles_updated';
+  | 'roles_updated'
+  | 'workspace_branding_updated';
 
 export interface ActivityLogRecord {
   _id: string;
@@ -1227,6 +1228,8 @@ export interface HorseSkillBoardResponse {
   canEditConfig: boolean;
   config: HorseSkillXpConfig;
   horses: HorseSkillProfile[];
+  /** Vollstaendige Pferdeliste (inkl. optionaler Fusszeile) fuer direkte Verwaltung im Skillboard */
+  allHorses?: PonyHorseRecord[];
   stallSummary: {
     totalAllTimeXp: number;
     totalRangeXp: number;
@@ -1242,4 +1245,73 @@ export interface HorseSkillBoardResponse {
     }>;
   };
   xpRules: HorseSkillXpRule[];
+}
+
+/* ============================================================================
+   Workspace-Anpassung (Interaktives Menue, Branding, Ueberschriften & Buttons)
+   ============================================================================ */
+
+export interface WorkspaceMenuItemConfig {
+  id: ModuleId;
+  /** Langer Name in der Desktop-Seitenleiste & 2xl-Topbar */
+  label: string;
+  /** Kurzer Name in der Topbar & Handy-Leiste */
+  shortLabel: string;
+  /** Titel in der mobilen Kopfleiste */
+  mobileTitle: string;
+  /** Modul ein- oder ausblenden (admin & profile bleiben immer geschuetzt aktiv) */
+  visible: boolean;
+  /** Sortierreihenfolge (0..n) */
+  order: number;
+  /** In der unteren 4-Button-Smartphone-Leiste anpinnen */
+  pinToMobileBar: boolean;
+}
+
+export interface WorkspaceTextOverrides {
+  // App-Branding & Login
+  appName: string;
+  appSubtitle: string;
+  loginTitle: string;
+  loginSubtitle: string;
+  sidebarHeader: string;
+  startPageSwitchHint: string;
+  // Einsatzplan / Wochenplan (Pony-Plan)
+  planTitle: string;
+  planSubtitle: string;
+  planResourceColumnLabel: string;
+  planEntitySingular: string;
+  planEntityPlural: string;
+  planManageBtn: string;
+  planAddBtn: string;
+  planAddSelfBtn: string;
+  planAbsentBtn: string;
+  planDocBtn: string;
+  planHistoryTab: string;
+  // Skill Board
+  skillboardTitle: string;
+  skillboardSubtitle: string;
+  skillboardLiveBadge: string;
+  skillboardAnalyzeTab: string;
+  skillboardCompareTab: string;
+  skillboardRulesTab: string;
+  skillboardManageBtn: string;
+  // Weitere Modul-Ueberschriften & Hauptbuttons
+  dashboardGreetingHint: string;
+  eventsTitle: string;
+  filesTitle: string;
+  filesUploadBtn: string;
+  chatTitle: string;
+  calendarTitle: string;
+  tasksTitle: string;
+  financeTitle: string;
+  teamTitle: string;
+}
+
+export interface WorkspaceCustomizationConfig {
+  presetId?: string | null;
+  defaultModule: ModuleId;
+  menuItems: WorkspaceMenuItemConfig[];
+  texts: WorkspaceTextOverrides;
+  updatedAt?: string | null;
+  updatedBy?: string | null;
 }

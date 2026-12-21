@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import {
   PonyAbsenceReason, PonyAssignmentRecord, PonyHorseRecord,
-  PonyRecurrenceMode, PublicUser, UserAbsenceRecord,
+  PonyRecurrenceMode, PublicUser, UserAbsenceRecord, WorkspaceCustomizationConfig,
 } from '@/types';
 import { canManagePonyPlan, canViewPonyHistory } from '@/lib/roles';
 import {
@@ -18,6 +18,7 @@ import {
 } from '@/lib/pony';
 import { formatDateYmd, getMondayOfWeek, hexToRgba, parseYmd } from '@/lib/shifts';
 import { IconPony } from '@/components/icons/HRIcons';
+import { DEFAULT_WORKSPACE_TEXTS } from '@/lib/workspace-config';
 import { subscribeRealtimeTopics } from '@/lib/realtime-client';
 import { PonyHorsesModal } from '@/components/pony/PonyHorsesModal';
 import { UserAbsenceModal } from '@/components/pony/UserAbsenceModal';
@@ -38,7 +39,14 @@ const WEEKDAYS_FULL = [
 ];
 const WEEKDAYS_SHORT = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 
-export function PonyPlanModule({ user }: { user: PublicUser }) {
+export function PonyPlanModule({
+  user,
+  workspaceConfig,
+}: {
+  user: PublicUser;
+  workspaceConfig?: WorkspaceCustomizationConfig;
+}) {
+  const wsTexts = workspaceConfig?.texts || DEFAULT_WORKSPACE_TEXTS;
   const [canManage, setCanManage] = useState<boolean>(() => canManagePonyPlan(user.role));
   const canViewHistory = canViewPonyHistory(user.role);
   const [activeTab, setActiveTab] = useState<'plan' | 'history'>('plan');
@@ -700,7 +708,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
               className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1473e6] active:bg-[#0d66d0] text-white px-3.5 py-2.5 text-sm font-extrabold shadow-sm min-h-[44px]"
             >
               <Plus className="h-4 w-4 shrink-0" />
-              <span>{canManage ? 'Eintragen' : 'Mich eintragen'}</span>
+              <span>{canManage ? wsTexts.planAddBtn : wsTexts.planAddSelfBtn}</span>
             </button>
           ) : (
             <button
@@ -819,7 +827,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                   }}
                   className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#B0B0B0] dark:border-[#505662] bg-white dark:bg-[#22262C] px-3 py-2 text-xs font-bold min-h-[40px]"
                 >
-                  <Settings2 className="h-4 w-4 text-[#1473e6]" /> Ponys verwalten
+                  <Settings2 className="h-4 w-4 text-[#1473e6]" /> {wsTexts.planManageBtn}
                 </button>
               )}
               <button
@@ -847,10 +855,10 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
             </div>
             <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
               <h1 className="text-base font-extrabold text-[#1E1E1E] dark:text-[#F4F4F4] leading-tight">
-                Pony- &amp; Pferde-Einteilungsplan
+                {wsTexts.planTitle}
               </h1>
               <span className="hidden xl:inline text-[11px] text-[#555555] dark:text-[#A8B0BC] truncate">
-                Tägliche Betreuung • Wiederholung • Pflege-Doku &amp; Vertretung
+                {wsTexts.planSubtitle}
               </span>
             </div>
           </div>
@@ -886,7 +894,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                       : 'text-[#3A3A3A] dark:text-[#CCCCCC] hover:bg-black/5 dark:hover:bg-white/5'
                   }`}
                 >
-                  <History className="h-3 w-3" /> Historie
+                  <History className="h-3 w-3" /> {wsTexts.planHistoryTab}
                 </button>
               </div>
             )}
@@ -961,7 +969,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                 title={canManage ? 'Termin eintragen oder Wiederholungs-Serie planen' : 'Mich in den Plan eintragen'}
               >
                 <Plus className="h-3.5 w-3.5" />
-                <span>{canManage ? 'Eintragen' : 'Mich eintragen'}</span>
+                <span>{canManage ? wsTexts.planAddBtn : wsTexts.planAddSelfBtn}</span>
               </button>
 
               {canManage && (
@@ -972,7 +980,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                   title="Pferdenamen umbenennen oder neue Pferde hinzufügen"
                 >
                   <Settings2 className="h-3.5 w-3.5 text-[#1473e6]" />
-                  <span>Ponys verwalten</span>
+                  <span>{wsTexts.planManageBtn}</span>
                 </button>
               )}
 
@@ -983,7 +991,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                 title="Krankheit, Urlaub oder Abwesenheit mit Zeitraum melden"
               >
                 <UserMinus className="h-3.5 w-3.5" />
-                <span>Abwesend melden</span>
+                <span>{wsTexts.planAbsentBtn}</span>
               </button>
 
               <button
@@ -1567,7 +1575,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                     >
                       <th className="w-[104px] xl:w-[116px] py-1.5 px-2 text-left border-r-2 border-[#6E6E6E] dark:border-[#8C8C8C]">
                         <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#333333] dark:text-[#E5E5E5]">
-                          Pferd / Pony
+                          {wsTexts.planResourceColumnLabel}
                         </div>
                         <div className="text-[10px] font-semibold opacity-70">
                           Woche {parity.code} • KW {parity.kw}
@@ -1831,7 +1839,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
                                                 ) : (
                                                   <>
                                                     <ClipboardCheck className="h-2.5 w-2.5 shrink-0" />
-                                                    <span>Doku</span>
+                                                    <span>{wsTexts.planDocBtn}</span>
                                                   </>
                                                 )}
                                               </button>
@@ -2137,7 +2145,7 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
               {/* Pferd / Pony + Datum */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold mb-1">Pferd / Pony *</label>
+                  <label className="block font-semibold mb-1">{wsTexts.planEntitySingular} *</label>
                   <select
                     disabled={editingEntry !== null && !canManage && !myChildIds.includes(editingEntry.userId)}
                     value={bHorseId}
@@ -2526,6 +2534,9 @@ export function PonyPlanModule({ user }: { user: PublicUser }) {
       {horsesModalOpen && canManage && (
         <PonyHorsesModal
           horses={horses}
+          titleLabel={wsTexts.planManageBtn}
+          entitySingular={wsTexts.planEntitySingular}
+          entityPlural={wsTexts.planEntityPlural}
           onChanged={() => loadPlan(true)}
           onClose={() => setHorsesModalOpen(false)}
         />

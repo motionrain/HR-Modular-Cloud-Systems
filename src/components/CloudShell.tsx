@@ -19,7 +19,7 @@ import {
   Smartphone,
   Eye,
 } from 'lucide-react';
-import { ModuleId, PublicUser, SystemSummary, UserAbsenceRecord } from '@/types';
+import { ModuleId, PublicUser, SystemSummary, UserAbsenceRecord, WorkspaceCustomizationConfig } from '@/types';
 import { formatBytesClient, getInitials, getQuotaPercent } from '@/lib/format';
 import { DashboardView } from '@/components/DashboardView';
 import { FilesModule } from '@/components/modules/FilesModule';
@@ -43,6 +43,7 @@ import { PushPermissionModal } from '@/components/PushPermissionModal';
 import { applyUserTypography } from '@/lib/fonts';
 import { setActiveSoundPrefs } from '@/lib/sound';
 import { scheduleCraftBackgroundPreload } from '@/lib/craft-preloader';
+import { DEFAULT_WORKSPACE_CONFIG, getMenuConfigForModule, WORKSPACE_CONFIG_CHANGED_EVENT } from '@/lib/workspace-config';
 import {
   ClientRealtimeEvent,
   emitClientRealtimeEvent,
@@ -144,6 +145,10 @@ export function CloudShell({
   const [globalSearch, setGlobalSearch] = useState('');
   const [installBannerDismissed, setInstallBannerDismissed] = useState(true);
   const [largeTextMode, setLargeTextMode] = useState(false);
+  const [workspaceConfig, setWorkspaceConfig] = useState<WorkspaceCustomizationConfig>(
+    DEFAULT_WORKSPACE_CONFIG
+  );
+  const initialDefaultAppliedRef = useRef(false);
 
   // Seitwaerts-Wischen fuer Handy-Seitenwechsel
   const [swipeDirAnim, setSwipeDirAnim] = useState<'left' | 'right' | null>(null);
@@ -168,6 +173,50 @@ export function CloudShell({
   useEffect(() => {
     return scheduleCraftBackgroundPreload(canUseOffice);
   }, [canUseOffice]);
+
+  // Interaktive Menue-, Ueberschriften- & Branding-Konfiguration laden & live synchronisieren
+  useEffect(() => {
+    let active = true;
+    const loadWorkspace = async () => {
+      try {
+        const res = await fetch('/api/admin/workspace', { cache: 'no-store' });
+        if (!res.ok) return;
+        const json = await res.json();
+        if (active && json?.config) {
+          const cfg: WorkspaceCustomizationConfig = json.config;
+          setWorkspaceConfig(cfg);
+          if (!initialDefaultAppliedRef.current) {
+            initialDefaultAppliedRef.current = true;
+            const hasDeepLink =
+              typeof window !== 'undefined' &&
+              new URLSearchParams(window.location.search).has('module');
+            if (!hasDeepLink && cfg.defaultModule) {
+              setActiveModule(cfg.defaultModule);
+              if (cfg.defaultModule === 'pony' || cfg.defaultModule === 'dashboard') {
+                setHomeTab(cfg.defaultModule);
+              }
+            }
+          }
+        }
+      } catch {
+        // Fallback auf Standard-Menue
+      }
+    };
+    void loadWorkspace();
+
+    const onLocalChange = (ev: Event) => {
+      const detail = (ev as CustomEvent<WorkspaceCustomizationConfig>).detail;
+      if (detail) setWorkspaceConfig(detail);
+      else void loadWorkspace();
+    };
+    window.addEventListener(WORKSPACE_CONFIG_CHANGED_EVENT, onLocalChange);
+    const unsubWs = subscribeRealtimeTopics(['workspace'], () => void loadWorkspace(), 180);
+    return () => {
+      active = false;
+      window.removeEventListener(WORKSPACE_CONFIG_CHANGED_EVENT, onLocalChange);
+      unsubWs();
+    };
+  }, []);
   const isDark = (user.profile.theme || 'dark') === 'dark';
 
   // Sehhilfe ("Grosse Schrift") + PWA-Banner-Status synchronisieren
@@ -386,34 +435,68 @@ export function CloudShell({
     }
   }, [navigateTo]);
 
-  const navItems: Array<{
+  const baseNavMeta: Array<{
     id: ModuleId;
     label: string;
     shortLabel: string;
     icon: React.ComponentType<{ className?: string }>;
-    visible: boolean;
+    roleVisible: boolean;
     tileAccent: string;
   }> = [
-    { id: 'pony', label: 'Start (Pony-Plan)', shortLabel: 'Ponys', icon: IconPony, visible: true, tileAccent: 'bg-amber-500/15 text-amber-500 border-amber-500/40' },
-    { id: 'shifts', label: 'Eventplaner', shortLabel: 'Events', icon: IconShifts, visible: true, tileAccent: 'bg-emerald-500/15 text-emerald-500 border-emerald-500/40' },
-    { id: 'dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: IconDashboard, visible: true, tileAccent: 'bg-sky-500/15 text-sky-500 border-sky-500/40' },
-    { id: 'calendar', label: 'Kalender', shortLabel: 'Termine', icon: IconCalendar, visible: true, tileAccent: 'bg-violet-500/15 text-violet-500 border-violet-500/40' },
-    { id: 'chat', label: 'Chat', shortLabel: 'Chat', icon: IconChat, visible: canChat, tileAccent: 'bg-indigo-500/15 text-indigo-500 border-indigo-500/40' },
-    { id: 'files', label: 'Dateien', shortLabel: 'Dateien', icon: IconFiles, visible: true, tileAccent: 'bg-blue-500/15 text-blue-500 border-blue-500/40' },
-    { id: 'tasks', label: 'Aufgaben', shortLabel: 'Aufgaben', icon: IconKanban, visible: true, tileAccent: 'bg-teal-500/15 text-teal-500 border-teal-500/40' },
-    { id: 'mail', label: 'Mail', shortLabel: 'Mail', icon: IconMail, visible: true, tileAccent: 'bg-cyan-500/15 text-cyan-500 border-cyan-500/40' },
-    { id: 'finance', label: 'Finanzen', shortLabel: 'Finanzen', icon: IconFinance, visible: hasFinanceAccess, tileAccent: 'bg-emerald-600/15 text-emerald-500 border-emerald-500/40' },
-    { id: 'team', label: 'Benutzer', shortLabel: 'Team', icon: IconTeam, visible: true, tileAccent: 'bg-sky-600/15 text-sky-500 border-sky-500/40' },
-    { id: 'manual', label: 'Anleitung', shortLabel: 'Hilfe', icon: IconManual, visible: true, tileAccent: 'bg-slate-500/15 text-slate-400 border-slate-500/40' },
-    { id: 'admin', label: 'Admin', shortLabel: 'Admin', icon: IconAdmin, visible: hasAdminPanel, tileAccent: 'bg-rose-500/15 text-rose-400 border-rose-500/40' },
-    { id: 'profile', label: 'Mein Profil', shortLabel: 'Profil', icon: IconProfile, visible: true, tileAccent: 'bg-blue-500/15 text-blue-400 border-blue-500/40' },
-    { id: 'horse-skills', label: 'Horse Skill Board', shortLabel: 'Skill Board', icon: IconHorseSkills, visible: true, tileAccent: 'bg-violet-500/15 text-violet-400 border-violet-500/40' },
+    { id: 'pony', label: 'Start (Pony-Plan)', shortLabel: 'Ponys', icon: IconPony, roleVisible: true, tileAccent: 'bg-amber-500/15 text-amber-500 border-amber-500/40' },
+    { id: 'shifts', label: 'Eventplaner', shortLabel: 'Events', icon: IconShifts, roleVisible: true, tileAccent: 'bg-emerald-500/15 text-emerald-500 border-emerald-500/40' },
+    { id: 'dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: IconDashboard, roleVisible: true, tileAccent: 'bg-sky-500/15 text-sky-500 border-sky-500/40' },
+    { id: 'calendar', label: 'Kalender', shortLabel: 'Termine', icon: IconCalendar, roleVisible: true, tileAccent: 'bg-violet-500/15 text-violet-500 border-violet-500/40' },
+    { id: 'chat', label: 'Chat', shortLabel: 'Chat', icon: IconChat, roleVisible: canChat, tileAccent: 'bg-indigo-500/15 text-indigo-500 border-indigo-500/40' },
+    { id: 'files', label: 'Dateien', shortLabel: 'Dateien', icon: IconFiles, roleVisible: true, tileAccent: 'bg-blue-500/15 text-blue-500 border-blue-500/40' },
+    { id: 'tasks', label: 'Aufgaben', shortLabel: 'Aufgaben', icon: IconKanban, roleVisible: true, tileAccent: 'bg-teal-500/15 text-teal-500 border-teal-500/40' },
+    { id: 'mail', label: 'Mail', shortLabel: 'Mail', icon: IconMail, roleVisible: true, tileAccent: 'bg-cyan-500/15 text-cyan-500 border-cyan-500/40' },
+    { id: 'finance', label: 'Finanzen', shortLabel: 'Finanzen', icon: IconFinance, roleVisible: hasFinanceAccess, tileAccent: 'bg-emerald-600/15 text-emerald-500 border-emerald-500/40' },
+    { id: 'team', label: 'Benutzer', shortLabel: 'Team', icon: IconTeam, roleVisible: true, tileAccent: 'bg-sky-600/15 text-sky-500 border-sky-500/40' },
+    { id: 'manual', label: 'Anleitung', shortLabel: 'Hilfe', icon: IconManual, roleVisible: true, tileAccent: 'bg-slate-500/15 text-slate-400 border-slate-500/40' },
+    { id: 'admin', label: 'Admin', shortLabel: 'Admin', icon: IconAdmin, roleVisible: hasAdminPanel, tileAccent: 'bg-rose-500/15 text-rose-400 border-rose-500/40' },
+    { id: 'profile', label: 'Mein Profil', shortLabel: 'Profil', icon: IconProfile, roleVisible: true, tileAccent: 'bg-blue-500/15 text-blue-400 border-blue-500/40' },
+    { id: 'horse-skills', label: 'Horse Skill Board', shortLabel: 'Skill Board', icon: IconHorseSkills, roleVisible: true, tileAccent: 'bg-violet-500/15 text-violet-400 border-violet-500/40' },
   ];
 
-  // Die 4 Haupt-Seiten fuer untere App-Leiste & Seitwaerts-Wischen (+ 5. Button "Mehr")
-  const mobileBottomPrimaryIds: ModuleId[] = canChat
-    ? ['pony', 'shifts', 'chat', 'calendar']
-    : ['pony', 'shifts', 'calendar', 'files'];
+  const baseNavMap = new Map(baseNavMeta.map((b) => [b.id, b]));
+  const navItems: Array<{
+    id: ModuleId;
+    label: string;
+    shortLabel: string;
+    mobileTitle: string;
+    icon: React.ComponentType<{ className?: string }>;
+    visible: boolean;
+    pinToMobileBar: boolean;
+    tileAccent: string;
+  }> = workspaceConfig.menuItems
+    .map((cfgItem) => {
+      const base = baseNavMap.get(cfgItem.id);
+      if (!base) return null;
+      return {
+        id: base.id,
+        label: cfgItem.label || base.label,
+        shortLabel: cfgItem.shortLabel || base.shortLabel,
+        mobileTitle: cfgItem.mobileTitle || MOBILE_MODULE_TITLES[base.id] || base.label,
+        icon: base.icon,
+        visible: base.roleVisible && cfgItem.visible,
+        pinToMobileBar: cfgItem.pinToMobileBar,
+        tileAccent: base.tileAccent,
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => Boolean(item));
+
+  const pinnedPrimaryIds = navItems
+    .filter((item) => item.visible && item.pinToMobileBar)
+    .map((item) => item.id)
+    .slice(0, 4);
+  const mobileBottomPrimaryIds: ModuleId[] =
+    pinnedPrimaryIds.length > 0
+      ? pinnedPrimaryIds
+      : navItems
+          .filter((item) => item.visible && item.id !== 'admin' && item.id !== 'profile')
+          .map((item) => item.id)
+          .slice(0, 4);
 
   const mobileBottomItems = mobileBottomPrimaryIds
     .map((id) => navItems.find((item) => item.id === id))
@@ -531,18 +614,21 @@ export function CloudShell({
 
             <button
               type="button"
-              onClick={() => navigateTo('pony')}
+              onClick={() => navigateTo(workspaceConfig.defaultModule || 'pony')}
               className="flex items-center gap-2 pr-0.5 min-w-0"
             >
               <HRBrandLogo className="h-8 w-8 sm:h-8 sm:w-8 shrink-0 rounded-lg shadow-sm" />
               <div className="flex flex-col text-left leading-tight min-w-0">
                 <span className="text-[15px] sm:text-sm font-extrabold tracking-tight text-[#141414] dark:text-white truncate max-w-[140px] sm:max-w-[175px]">
-                  <span className="md:hidden">{MOBILE_MODULE_TITLES[activeModule]}</span>
-                  <span className="hidden md:inline xl:hidden">HR Cloud</span>
-                  <span className="hidden xl:inline">HR Modular Cloud</span>
+                  <span className="md:hidden">
+                    {getMenuConfigForModule(workspaceConfig, activeModule).mobileTitle}
+                  </span>
+                  <span className="hidden md:inline">
+                    {workspaceConfig.texts.appName}
+                  </span>
                 </span>
                 <span className="text-[10px] font-medium text-[#525252] dark:text-[#999999] hidden lg:inline truncate">
-                  Studio Edition
+                  {workspaceConfig.texts.appSubtitle}
                 </span>
               </div>
             </button>
@@ -875,7 +961,7 @@ export function CloudShell({
           <aside className="hidden lg:flex w-56 shrink-0 bg-[#E2E2E2] dark:bg-[#2C2C2C] border-r border-[#B4B4B4] dark:border-[#424242] flex-col justify-between p-2.5 overflow-y-auto">
             <div className="space-y-0.5">
               <div className="px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-[#666666] dark:text-[#8E8E8E]">
-                Arbeitsbereich
+                {workspaceConfig.texts.sidebarHeader}
               </div>
               {navItems
                 .filter((item) => item.visible)
@@ -989,55 +1075,59 @@ export function CloudShell({
           >
             {(activeModule === 'pony' || activeModule === 'dashboard') && (
               <div className="w-full space-y-2.5 sm:space-y-3">
-                {/* Startseiten-Tab-Umschalter: nur auf Desktop/Tablet (>= md) — mobil spart das 60px Platz! */}
-                <div className="hidden md:flex flex-wrap items-center justify-between gap-2 border-b border-[#B8B8B8] dark:border-[#424242] pb-2">
-                  <div className="inline-flex rounded-xl bg-[#C8C8C8] dark:bg-[#1E1E1E] p-1 border border-[#A8A8A8] dark:border-[#3E3E3E] shadow-sm">
-                    <button
-                      type="button"
-                      onClick={() => navigateTo('pony')}
-                      className={`inline-flex items-center justify-center gap-2 px-4 py-1.5 rounded-lg text-sm font-bold transition ${
-                        (activeModule === 'pony' || homeTab === 'pony') && activeModule !== 'dashboard'
-                          ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
-                          : 'text-[#333333] dark:text-[#CCCCCC] hover:bg-black/5 dark:hover:bg-white/5'
-                      }`}
-                    >
-                      <IconPony className="h-4 w-4 shrink-0" />
-                      <span>Pony-Plan</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigateTo('dashboard')}
-                      className={`inline-flex items-center justify-center gap-2 px-4 py-1.5 rounded-lg text-sm font-bold transition ${
-                        activeModule === 'dashboard'
-                          ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
-                          : 'text-[#333333] dark:text-[#CCCCCC] hover:bg-black/5 dark:hover:bg-white/5'
-                      }`}
-                    >
-                      <IconDashboard className="h-4 w-4 shrink-0" />
-                      <span>Dashboard</span>
-                    </button>
-                  </div>
+                {/* Startseiten-Tab-Umschalter: nur auf Desktop/Tablet (>= md) und wenn beide sichtbar sind */}
+                {getMenuConfigForModule(workspaceConfig, 'pony').visible &&
+                  getMenuConfigForModule(workspaceConfig, 'dashboard').visible && (
+                    <div className="hidden md:flex flex-wrap items-center justify-between gap-2 border-b border-[#B8B8B8] dark:border-[#424242] pb-2">
+                      <div className="inline-flex rounded-xl bg-[#C8C8C8] dark:bg-[#1E1E1E] p-1 border border-[#A8A8A8] dark:border-[#3E3E3E] shadow-sm">
+                        <button
+                          type="button"
+                          onClick={() => navigateTo('pony')}
+                          className={`inline-flex items-center justify-center gap-2 px-4 py-1.5 rounded-lg text-sm font-bold transition ${
+                            (activeModule === 'pony' || homeTab === 'pony') && activeModule !== 'dashboard'
+                              ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
+                              : 'text-[#333333] dark:text-[#CCCCCC] hover:bg-black/5 dark:hover:bg-white/5'
+                          }`}
+                        >
+                          <IconPony className="h-4 w-4 shrink-0" />
+                          <span>{getMenuConfigForModule(workspaceConfig, 'pony').mobileTitle}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => navigateTo('dashboard')}
+                          className={`inline-flex items-center justify-center gap-2 px-4 py-1.5 rounded-lg text-sm font-bold transition ${
+                            activeModule === 'dashboard'
+                              ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
+                              : 'text-[#333333] dark:text-[#CCCCCC] hover:bg-black/5 dark:hover:bg-white/5'
+                          }`}
+                        >
+                          <IconDashboard className="h-4 w-4 shrink-0" />
+                          <span>{getMenuConfigForModule(workspaceConfig, 'dashboard').mobileTitle}</span>
+                        </button>
+                      </div>
 
-                  <span className="text-[11px] text-[#555555] dark:text-[#9E9E9E]">
-                    Startseite • Schnellwechsel zwischen Pony-Einteilungsplan &amp; Dashboard
-                  </span>
-                </div>
+                      <span className="text-[11px] text-[#555555] dark:text-[#9E9E9E]">
+                        {workspaceConfig.texts.startPageSwitchHint}
+                      </span>
+                    </div>
+                  )}
 
                 {activeModule === 'dashboard' ? (
                   <DashboardView
                     user={user}
                     summary={summary}
+                    workspaceConfig={workspaceConfig}
                     onNavigate={navigateTo}
                     onRefresh={onRefresh}
                   />
                 ) : (
-                  <PonyPlanModule user={user} />
+                  <PonyPlanModule user={user} workspaceConfig={workspaceConfig} />
                 )}
               </div>
             )}
 
             {activeModule === 'files' && (
-              <FilesModule user={user} searchQuery={globalSearch} onQuotaRefresh={onRefresh} />
+              <FilesModule user={user} searchQuery={globalSearch} onQuotaRefresh={onRefresh} uploadButtonLabel={workspaceConfig.texts.filesUploadBtn} />
             )}
             {activeModule === 'team' && (
               <TeamDirectoryModule
@@ -1079,7 +1169,7 @@ export function CloudShell({
               <AdminModule currentUser={user} onRefresh={onRefresh} />
             )}
             {activeModule === 'manual' && <ManualModule user={user} onNavigate={navigateTo} />}
-            {activeModule === 'horse-skills' && <HorseSkillBoardModule user={user} />}
+            {activeModule === 'horse-skills' && <HorseSkillBoardModule user={user} workspaceConfig={workspaceConfig} />}
           </div>
         </main>
       </div>

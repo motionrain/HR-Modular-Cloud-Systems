@@ -10,11 +10,21 @@ import { COLOR_SWATCH_PRESETS } from '@/lib/shifts';
 
 interface Props {
   horses: PonyHorseRecord[];
+  titleLabel?: string;
+  entitySingular?: string;
+  entityPlural?: string;
   onChanged: () => Promise<void>;
   onClose: () => void;
 }
 
-export function PonyHorsesModal({ horses, onChanged, onClose }: Props) {
+export function PonyHorsesModal({
+  horses,
+  titleLabel = 'Pferde / Ponys verwalten',
+  entitySingular = 'Pferd / Pony',
+  entityPlural = 'Pferde / Ponys',
+  onChanged,
+  onClose,
+}: Props) {
   const [editId, setEditId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [subtitle, setSubtitle] = useState('');
@@ -115,7 +125,7 @@ export function PonyHorsesModal({ horses, onChanged, onClose }: Props) {
       <div className="w-full max-w-2xl max-h-[90vh] rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#A8A8A8] dark:border-[#4A4A4A] shadow-2xl flex flex-col overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#DFDFDF] dark:bg-[#262626] border-b border-[#BDBDBD] dark:border-[#444444]">
           <div>
-            <h3 className="font-bold text-sm">Pferde / Ponys verwalten</h3>
+            <h3 className="font-bold text-sm">{titleLabel}</h3>
             <p className="text-[11px] text-[#666666] dark:text-[#969696]">
               Neue Pferde werden immer über der festen Fußzeile „Fütterung“ eingefügt
             </p>
@@ -146,7 +156,7 @@ export function PonyHorsesModal({ horses, onChanged, onClose }: Props) {
           {/* Regulaere Pferde / Ponys */}
           <div className="space-y-2">
             <div className="font-bold uppercase tracking-wider text-[10px] text-[#555555] dark:text-[#A3A3A3]">
-              Pferde / Ponys ({regularHorses.length})
+              {entityPlural} ({regularHorses.length})
             </div>
             {regularHorses.map((h, idx) => (
               <div
@@ -254,7 +264,7 @@ export function PonyHorsesModal({ horses, onChanged, onClose }: Props) {
           >
             <div className="flex items-center justify-between">
               <div className="font-bold text-sm">
-                {editId ? 'Zeile bearbeiten' : 'Neues Pferd / Pony hinzufügen'}
+                {editId ? `${entitySingular} bearbeiten` : `${entitySingular} hinzufügen`}
               </div>
               {editId && (
                 <button

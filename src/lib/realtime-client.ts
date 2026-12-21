@@ -11,6 +11,7 @@ export type ClientRealtimeTopic =
   | 'notifications'
   | 'absences'
   | 'approvals'
+  | 'workspace'
   | 'all';
 
 export interface ClientRealtimeEvent {

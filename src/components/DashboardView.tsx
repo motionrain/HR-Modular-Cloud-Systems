@@ -2,10 +2,11 @@
 
 import React from 'react';
 import { RefreshCw, CheckCircle2 } from 'lucide-react';
-import { ModuleId, PublicUser, SystemSummary } from '@/types';
+import { ModuleId, PublicUser, SystemSummary, WorkspaceCustomizationConfig } from '@/types';
 import { formatBytesClient } from '@/lib/format';
 import { canAccessAdminPanel, canManageFinance, getRoleLabel } from '@/lib/roles';
 import { WeatherWidget } from '@/components/dashboard/WeatherWidget';
+import { DEFAULT_WORKSPACE_CONFIG, getMenuConfigForModule } from '@/lib/workspace-config';
 import {
   HRBrandLogo,
   IconFiles,
@@ -21,16 +22,26 @@ import {
   IconAdmin,
   IconProfile,
   IconStorage,
+  IconHorseSkills,
 } from '@/components/icons/HRIcons';
 
 interface DashboardViewProps {
   user: PublicUser;
   summary: SystemSummary | null;
+  workspaceConfig?: WorkspaceCustomizationConfig;
   onNavigate: (mod: ModuleId) => void;
   onRefresh: () => Promise<void>;
 }
 
-export function DashboardView({ user, summary, onNavigate, onRefresh }: DashboardViewProps) {
+export function DashboardView({
+  user,
+  summary,
+  workspaceConfig,
+  onNavigate,
+  onRefresh,
+}: DashboardViewProps) {
+  const wsCfg = workspaceConfig || DEFAULT_WORKSPACE_CONFIG;
+  const wsTexts = wsCfg.texts;
   const hour = new Date().getHours();
   const greeting =
     hour < 11 ? 'Guten Morgen' : hour < 18 ? 'Guten Tag' : 'Guten Abend';
@@ -48,13 +59,13 @@ export function DashboardView({ user, summary, onNavigate, onRefresh }: Dashboar
   }> = [
     {
       id: 'pony',
-      title: 'Pony- & Pferde-Einteilungsplan',
+      title: wsTexts.planTitle,
       desc: 'Tägliche Pferde-Betreuung & Fütterung, Woche A/B, Wiederholung, Pflege-Doku & Zeitraum-Vertretung.',
       icon: IconPony,
     },
     {
       id: 'shifts',
-      title: user.role === 'admin' ? 'Eventplaner & Statistik' : 'Eventplaner',
+      title: user.role === 'admin' ? `${wsTexts.eventsTitle} & Statistik` : wsTexts.eventsTitle,
       desc: 'Events vorplanen & veröffentlichen, Bereiche (frei oder gesperrt), Posten-Wahl, Kalender-Sync & Druckliste.',
       icon: IconShifts,
     },
@@ -66,19 +77,19 @@ export function DashboardView({ user, summary, onNavigate, onRefresh }: Dashboar
     },
     {
       id: 'tasks',
-      title: 'Aufgaben-Board (Kanban)',
+      title: wsTexts.tasksTitle,
       desc: 'Trello-aehnliche Spalten, Drag & Drop, Checklisten, Prioritaeten & Team-Zuweisungen.',
       icon: IconKanban,
     },
     {
       id: 'calendar',
-      title: 'Team-Kalender & .ics Export',
+      title: wsTexts.calendarTitle,
       desc: 'Gemeinsame Termine fuer alle Mitglieder inkl. .ics-Download fuer Outlook, Apple & Google.',
       icon: IconCalendar,
     },
     {
       id: 'finance',
-      title: 'Vereins-Finanzen & Buchhaltung',
+      title: wsTexts.financeTitle,
       desc: 'Einnahmen & Ausgaben (SKR 42), Bankkonten & Barkasse, Pony- & Event-Kostenstellen mit Erinnerungen.',
       icon: IconFinance,
       financeOnly: true,
@@ -91,13 +102,13 @@ export function DashboardView({ user, summary, onNavigate, onRefresh }: Dashboar
     },
     {
       id: 'chat',
-      title: 'Interner Team-Chat',
+      title: wsTexts.chatTitle,
       desc: 'Kanaele, 1:1-Chats, Emojis, Reaktionen, Antworten, Pins, Datei-Vorschau & YouTube-Player.',
       icon: IconChat,
     },
     {
       id: 'team',
-      title: 'Benutzer-Uebersicht',
+      title: wsTexts.teamTitle,
       desc: 'Alle Teammitglieder mit echtem Online-Status, Zuletzt-online-Zeit & Direkt-Chat.',
       icon: IconTeam,
     },
@@ -118,12 +129,18 @@ export function DashboardView({ user, summary, onNavigate, onRefresh }: Dashboar
       adminPanelOnly: true,
     },
     {
+      id: 'horse-skills',
+      title: wsTexts.skillboardTitle,
+      desc: wsTexts.skillboardSubtitle,
+      icon: IconHorseSkills,
+    },
+    {
       id: 'profile',
       title: 'Mein Profil & Passwort',
-      desc: 'Avatar hochladen, Online-Status, Standort fuers Wetter, Design & Passwort verwalten.',
+      desc: 'Avatar hochladen, Online-Status, Standort fürs Wetter, Design & Passwort verwalten.',
       icon: IconProfile,
     },
-  ];
+  ].filter((m) => getMenuConfigForModule(wsCfg, m.id).visible);
 
   return (
     <div className="w-full space-y-5">
@@ -134,13 +151,13 @@ export function DashboardView({ user, summary, onNavigate, onRefresh }: Dashboar
           <div>
             <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#93C5FD] mb-1">
               <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-              HR Modular Cloud Systems • Rolle: {getRoleLabel(user.role)}
+              {wsTexts.appName} • Rolle: {getRoleLabel(user.role)}
             </div>
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
               {greeting}, {user.profile.displayName || user.username}
             </h1>
             <p className="text-sm text-[#C2C8D0] mt-0.5">
-              Zentrale Datenablage, Craft Office Suite, Schichtplaner, Team-Kalender, Mail &amp; Aufgaben-Board.
+              {wsTexts.dashboardGreetingHint}
             </p>
           </div>
         </div>

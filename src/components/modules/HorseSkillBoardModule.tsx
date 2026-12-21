@@ -14,10 +14,12 @@ import {
   Info,
   Loader2,
   Lock,
+  Plus,
   RefreshCw,
   RotateCcw,
   Save,
   Search,
+  Settings2,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -34,6 +36,7 @@ import {
   HorseSkillXpConfig,
   PonyCareMood,
   PublicUser,
+  WorkspaceCustomizationConfig,
 } from '@/types';
 import {
   DEFAULT_HORSE_SKILL_CONFIG,
@@ -53,6 +56,8 @@ import {
 } from '@/components/pony/HorseSkillCharts';
 import { IconHorseSkills } from '@/components/icons/HRIcons';
 import { BoardViewTab, HorseSkillMobileView } from '@/components/pony/HorseSkillMobileView';
+import { PonyHorsesModal } from '@/components/pony/PonyHorsesModal';
+import { DEFAULT_WORKSPACE_TEXTS } from '@/lib/workspace-config';
 
 const RANGE_OPTIONS: Array<{ id: HorseSkillTimeRange; label: string }> = [
   { id: '30d', label: '30 Tage' },
@@ -65,7 +70,14 @@ function formatNumberDe(n: number): string {
   return n.toLocaleString('de-DE');
 }
 
-export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
+export function HorseSkillBoardModule({
+  user,
+  workspaceConfig,
+}: {
+  user: PublicUser;
+  workspaceConfig?: WorkspaceCustomizationConfig;
+}) {
+  const wsTexts = workspaceConfig?.texts || DEFAULT_WORKSPACE_TEXTS;
   const isRoleAdmin = user.role === 'admin';
 
   const [range, setRange] = useState<HorseSkillTimeRange>('all');
@@ -81,8 +93,9 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
   const [sessionCatFilter, setSessionCatFilter] = useState<'all' | HorseSkillCategoryId>('all');
   const [sessionSearch, setSessionSearch] = useState<string>('');
 
-  // Admin Bild-Upload & XP-Konfiguration
+  // Admin Bild-Upload, Pferdeverwaltung & XP-Konfiguration
   const [uploadingHorseId, setUploadingHorseId] = useState<string | null>(null);
+  const [horsesModalOpen, setHorsesModalOpen] = useState<boolean>(false);
   const [draftConfig, setDraftConfig] = useState<HorseSkillXpConfig | null>(null);
   const [configDirty, setConfigDirty] = useState<boolean>(false);
   const [savingConfig, setSavingConfig] = useState<boolean>(false);
@@ -353,6 +366,32 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
     }
   };
 
+  const handleDeleteHorse = async (horseId: string, horseName: string) => {
+    if (!isAdmin) return;
+    if (
+      !window.confirm(
+        `„${horseName}“ wirklich aus dem Skill Board und dem Einsatzplan entfernen? Alle Einträge dieses Profils werden dabei ebenfalls gelöscht.`
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await fetch(`/api/pony/horses?id=${encodeURIComponent(horseId)}`, {
+        method: 'DELETE',
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(false, json.error || 'Entfernen fehlgeschlagen.');
+        return;
+      }
+      if (compareHorseId === horseId) setCompareHorseId('');
+      showToast(true, `„${horseName}“ wurde entfernt.`);
+      await loadBoard(true);
+    } catch {
+      showToast(false, 'Netzwerkfehler beim Entfernen.');
+    }
+  };
+
   const toggleCompareWith = (horseId: string) => {
     if (!selectedProfile) return;
     if (horseId === selectedProfile.horse._id) {
@@ -401,10 +440,10 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-base sm:text-lg font-extrabold text-[#1E1E1E] dark:text-white leading-tight">
-                Horse Skill Board
+                {wsTexts.skillboardTitle}
               </h1>
               <span className="inline-flex items-center gap-1 text-[10.5px] font-extrabold px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/35">
-                <Zap className="h-3 w-3" /> Live aus Pony-Plan Doku
+                <Zap className="h-3 w-3" /> {wsTexts.skillboardLiveBadge}
               </span>
               {!isAdmin && (
                 <span className="inline-flex items-center gap-1 text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-black/8 dark:bg-white/10 text-[#555] dark:text-[#B5BDCB]">
@@ -413,7 +452,7 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
               )}
             </div>
             <p className="text-[11.5px] text-[#555555] dark:text-[#9AA4B5] truncate">
-              XP nach Aufgabenschwierigkeit • Trainingsverlauf • Stärken &amp; Übungsbedarf pro Pferd
+              {wsTexts.skillboardSubtitle}
             </p>
           </div>
         </div>
@@ -423,9 +462,9 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
           <div className="inline-flex rounded-xl bg-[#D4D4D4] dark:bg-[#141820] p-0.5 border border-[#B4B4B4] dark:border-[#323A4A]">
             {(
               [
-                ['analyze', 'Analyse', Activity],
-                ['compare', 'Vergleich', BarChart3],
-                ['xp-table', 'XP-Regeln', Award],
+                ['analyze', wsTexts.skillboardAnalyzeTab, Activity],
+                ['compare', wsTexts.skillboardCompareTab, BarChart3],
+                ['xp-table', wsTexts.skillboardRulesTab, Award],
               ] as Array<[BoardViewTab, string, React.ComponentType<{ className?: string }>]>
             ).map(([id, label, Icon]) => (
               <button
@@ -462,6 +501,18 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
                 </button>
               ))}
             </div>
+          )}
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setHorsesModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#1473e6] hover:bg-[#0d66d0] text-white px-3 py-1.5 text-xs font-extrabold shadow-sm transition"
+              title="Pferde / Einträge hinzufügen, umbenennen, sortieren oder entfernen"
+            >
+              <Settings2 className="h-3.5 w-3.5" />
+              <span>{wsTexts.skillboardManageBtn}</span>
+            </button>
           )}
 
           <button
@@ -529,6 +580,14 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
             uploadingHorseId={uploadingHorseId}
             onTriggerImageUpload={triggerAdminImageUpload}
             onDeleteHorseImage={(id, name) => void handleDeleteHorseImage(id, name)}
+            onOpenManageHorses={() => setHorsesModalOpen(true)}
+            onDeleteHorse={(id, name) => void handleDeleteHorse(id, name)}
+            tabLabels={{
+              analyze: wsTexts.skillboardAnalyzeTab,
+              compare: wsTexts.skillboardCompareTab,
+              rules: wsTexts.skillboardRulesTab,
+            }}
+            manageBtnLabel={wsTexts.skillboardManageBtn}
             activeCfg={activeCfg}
             configDirty={configDirty}
             savingConfig={savingConfig}
@@ -542,7 +601,25 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
 
           {/* DESKTOP STUDIO-ANSICHT (>= md) */}
           <div className="hidden md:block space-y-3.5">
-          {boardTab === 'analyze' && (
+          {boardTab === 'analyze' && horses.length === 0 && (
+            <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#1B202A] border border-dashed border-[#B4B4B4] dark:border-[#343C4C] p-10 text-center space-y-3">
+              <p className="text-sm font-bold opacity-85">
+                Noch keine Einträge im {wsTexts.skillboardTitle} vorhanden.
+              </p>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setHorsesModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#1473e6] hover:bg-[#0d66d0] text-white px-4 py-2 text-xs font-extrabold shadow-sm"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>{wsTexts.skillboardManageBtn}</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {boardTab === 'analyze' && horses.length > 0 && (
           <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
             {horses.map((profile) => {
               const { horse } = profile;
@@ -738,8 +815,21 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
                             e.stopPropagation();
                             void handleDeleteHorseImage(horse._id, horse.name);
                           }}
+                          className="p-1 rounded-md bg-black/8 dark:bg-white/10 hover:bg-amber-600 hover:text-white transition"
+                          title={`Nur Bild von ${horse.name} entfernen`}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleDeleteHorse(horse._id, horse.name);
+                          }}
                           className="p-1 rounded-md bg-black/8 dark:bg-white/10 hover:bg-rose-600 hover:text-white transition"
-                          title={`Bild von ${horse.name} entfernen`}
+                          title={`${horse.name} entfernen`}
                         >
                           <Trash2 className="h-3 w-3" />
                         </button>
@@ -2112,6 +2202,20 @@ export function HorseSkillBoardModule({ user }: { user: PublicUser }) {
           </div>
         </>
       ) : null}
+
+      {/* Admin-Modal: Pferde / Eintraege direkt im Skill Board hinzufuegen, bearbeiten & entfernen */}
+      {horsesModalOpen && isAdmin && (
+        <PonyHorsesModal
+          horses={data?.allHorses || horses.map((p) => p.horse)}
+          titleLabel={wsTexts.skillboardManageBtn}
+          entitySingular={wsTexts.planEntitySingular}
+          entityPlural={wsTexts.planEntityPlural}
+          onChanged={async () => {
+            await loadBoard(true);
+          }}
+          onClose={() => setHorsesModalOpen(false)}
+        />
+      )}
     </div>
   );
 }

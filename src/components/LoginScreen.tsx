@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Lock, User, AlertTriangle, ShieldCheck } from 'lucide-react';
 import { PublicUser } from '@/types';
 import { HRBrandLogo } from '@/components/icons/HRIcons';
@@ -15,6 +15,22 @@ export function LoginScreen({ dbError, onLoginSuccess }: LoginScreenProps) {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(dbError);
+  const [loginTitle, setLoginTitle] = useState('HR Modular Cloud Systems');
+  const [loginSubtitle, setLoginSubtitle] = useState(
+    'Studio Workspace • Dateien, Kalender, Aufgaben & Team-Chat'
+  );
+
+  useEffect(() => {
+    fetch('/api/admin/workspace', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (json?.config?.texts) {
+          if (json.config.texts.loginTitle) setLoginTitle(json.config.texts.loginTitle);
+          if (json.config.texts.loginSubtitle) setLoginSubtitle(json.config.texts.loginSubtitle);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,10 +62,10 @@ export function LoginScreen({ dbError, onLoginSuccess }: LoginScreenProps) {
         <div className="bg-[#DFDFDF] dark:bg-[#282828] border-b border-[#BDBDBD] dark:border-[#444444] px-8 py-6 flex flex-col items-center text-center">
           <HRBrandLogo className="h-14 w-14 mb-3 shadow-md rounded-xl" />
           <h1 className="text-xl font-bold tracking-tight text-[#1E1E1E] dark:text-[#F2F2F2]">
-            HR Modular Cloud Systems
+            {loginTitle}
           </h1>
           <p className="text-xs text-[#5A5A5A] dark:text-[#A3A3A3] mt-1">
-            Studio Workspace • Dateien, Kalender, Aufgaben &amp; Team-Chat
+            {loginSubtitle}
           </p>
         </div>
 

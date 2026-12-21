@@ -10,7 +10,8 @@ export type RealtimeTopic =
   | 'tasks'
   | 'notifications'
   | 'absences'
-  | 'approvals';
+  | 'approvals'
+  | 'workspace';
 
 export interface RealtimeEventPayload {
   id: string;

@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Shield, UserPlus, Users, HardDrive, FolderOpen, Search, Edit3, Trash2,
-  Lock, Unlock, RefreshCw, CheckCircle2, AlertCircle, Crown, Activity, Clock, Info, Globe, Save, Archive, Smartphone, Puzzle, Sparkles, Palette, Download,
+  Lock, Unlock, RefreshCw, CheckCircle2, AlertCircle, Crown, Activity, Clock, Info, Globe, Save, Archive, Smartphone, Puzzle, Sparkles, Palette, Download, SlidersHorizontal,
 } from 'lucide-react';
 import { ActivityLogRecord, GlobalFolderSettings, PublicUser, RoleManagerSettings, UserRole } from '@/types';
 import {
@@ -19,6 +19,7 @@ import { PluginsModule } from '@/components/modules/PluginsModule';
 import { GifSettingsPanel } from '@/components/admin/GifSettingsPanel';
 import { RoleManagerPanel } from '@/components/admin/RoleManagerPanel';
 import { SystemUpdatePanel } from '@/components/admin/SystemUpdatePanel';
+import { WorkspaceMenuEditorPanel } from '@/components/admin/WorkspaceMenuEditorPanel';
 
 export interface AdminModuleProps {
   currentUser: PublicUser;
@@ -71,10 +72,11 @@ const ACTION_BADGE: Record<string, { label: string; cls: string }> = {
   system_update_installed: { label: 'Update installiert', cls: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' },
   system_update_failed: { label: 'Update Fehler', cls: 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300' },
   system_update_settings_updated: { label: 'Updater konfiguriert', cls: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300' },
+  workspace_branding_updated: { label: 'Menü & Texte', cls: 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300' },
 };
 
 export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
-  const [tab, setTab] = useState<'users' | 'roles' | 'logs' | 'backups' | 'updates' | 'lan' | 'gifs' | 'plugins'>('users');
+  const [tab, setTab] = useState<'users' | 'workspace' | 'roles' | 'logs' | 'backups' | 'updates' | 'lan' | 'gifs' | 'plugins'>('users');
   const [users, setUsers] = useState<PublicUser[]>([]);
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [logs, setLogs] = useState<ActivityLogRecord[]>([]);
@@ -419,6 +421,20 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
             Rollenmanager ({(roleSettings?.customRoles || []).length})
           </button>
         )}
+        {isFullAdmin && (
+          <button
+            type="button"
+            onClick={() => setTab('workspace')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 min-h-[40px] transition ${
+              tab === 'workspace'
+                ? 'bg-[#2E3238] text-white dark:bg-[#1473e6] shadow-sm'
+                : 'bg-[#E2E2E2] dark:bg-[#2C2C2C] text-[#333333] dark:text-[#CCCCCC] hover:bg-[#D4D4D4] dark:hover:bg-[#3A3A3A]'
+            }`}
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+            Menü &amp; Texte
+          </button>
+        )}
         <button
           onClick={() => setTab('logs')}
           className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 min-h-[40px] transition ${
@@ -500,7 +516,9 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
         </button>
       </div>
 
-      {tab === 'roles' && isFullAdmin ? (
+      {tab === 'workspace' && isFullAdmin ? (
+        <WorkspaceMenuEditorPanel onToast={showToast} />
+      ) : tab === 'roles' && isFullAdmin ? (
         <RoleManagerPanel
           users={users}
           roleSettings={roleSettings}

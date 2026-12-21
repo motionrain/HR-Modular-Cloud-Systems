@@ -17,16 +17,27 @@ import { HorseSkillBoardResponse, HorseSkillTimeRange, PonyHorseRecord } from '@
 
 export const dynamic = 'force-dynamic';
 
-async function getActiveSkillHorses(): Promise<PonyHorseRecord[]> {
+async function getActiveHorsesBundle(): Promise<{
+  allHorses: PonyHorseRecord[];
+  skillHorses: PonyHorseRecord[];
+}> {
   const { ponyHorses } = await getCollections();
   const count = await ponyHorses.countDocuments();
   if (count === 0) {
     const defaults = buildDefaultPonyHorses();
     await ponyHorses.insertMany(defaults);
-    return sortPonyHorses(defaults).filter((h) => !isFooterHorse(h));
+    const sorted = sortPonyHorses(defaults);
+    return {
+      allHorses: sorted,
+      skillHorses: sorted.filter((h) => !isFooterHorse(h)),
+    };
   }
   const all = await ponyHorses.find({ active: true }).sort({ order: 1, createdAt: 1 }).toArray();
-  return sortPonyHorses(all).filter((h) => !isFooterHorse(h));
+  const sorted = sortPonyHorses(all);
+  return {
+    allHorses: sorted,
+    skillHorses: sorted.filter((h) => !isFooterHorse(h)),
+  };
 }
 
 export async function GET(req: NextRequest) {
@@ -39,10 +50,12 @@ export async function GET(req: NextRequest) {
       rawRange === '30d' || rawRange === '90d' || rawRange === '365d' ? rawRange : 'all';
 
     const todayYmd = formatDateYmd(new Date());
-    const [horses, config] = await Promise.all([
-      getActiveSkillHorses(),
+    const [bundle, config] = await Promise.all([
+      getActiveHorsesBundle(),
       getHorseSkillConfig(),
     ]);
+    const horses = bundle.skillHorses;
+    const allHorses = bundle.allHorses;
     const horseIds = horses.map((h) => h._id);
 
     const { ponyAssignments } = await getCollections();
@@ -124,6 +137,7 @@ export async function GET(req: NextRequest) {
       canEditConfig: user.role === 'admin',
       config,
       horses: profiles,
+      allHorses,
       stallSummary: {
         totalAllTimeXp,
         totalRangeXp,

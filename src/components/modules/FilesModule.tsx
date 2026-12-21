@@ -76,6 +76,7 @@ export interface FilesModuleProps {
   user: PublicUser;
   searchQuery: string;
   onQuotaRefresh: () => Promise<void>;
+  uploadButtonLabel?: string;
 }
 
 type FileTab = 'my' | 'global' | 'admin-vault' | 'shared' | 'my-shares' | 'recent';
@@ -87,7 +88,7 @@ interface BreadcrumbItem {
 
 const MAX_CONCURRENT_UPLOADS = 3;
 
-export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModuleProps) {
+export function FilesModule({ user, searchQuery, onQuotaRefresh, uploadButtonLabel = 'Hochladen' }: FilesModuleProps) {
   const [activeTab, setActiveTab] = useState<FileTab>('my');
   const [parentId, setParentId] = useState<string | null>(null);
   const [nodes, setNodes] = useState<CloudNode[]>([]);
@@ -1162,7 +1163,7 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
                 className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1473e6] hover:bg-[#0d66d0] active:scale-[0.98] text-white px-3 text-sm font-extrabold shadow-sm transition"
               >
                 <IconUpload className="h-4 w-4 shrink-0" />
-                <span>{isUploadingAny ? 'Lädt...' : 'Hochladen'}</span>
+                <span>{isUploadingAny ? 'Lädt...' : uploadButtonLabel}</span>
               </button>
               <button
                 type="button"
@@ -1348,7 +1349,7 @@ export function FilesModule({ user, searchQuery, onQuotaRefresh }: FilesModulePr
                 title="Eine oder mehrere Dateien gleichzeitig hochladen"
               >
                 <IconUpload className="h-4 w-4" />
-                <span>{isUploadingAny ? 'Lädt hoch...' : 'Hochladen'}</span>
+                <span>{isUploadingAny ? 'Lädt hoch...' : uploadButtonLabel}</span>
               </button>
             </>
           )}

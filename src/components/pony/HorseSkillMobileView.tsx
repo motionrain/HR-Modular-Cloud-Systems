@@ -13,10 +13,12 @@ import {
   Info,
   Loader2,
   Lock,
+  Plus,
   RefreshCw,
   RotateCcw,
   Save,
   Search,
+  Settings2,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -81,6 +83,10 @@ export interface HorseSkillMobileViewProps {
   uploadingHorseId: string | null;
   onTriggerImageUpload: (horseId: string) => void;
   onDeleteHorseImage: (horseId: string, horseName: string) => void;
+  onOpenManageHorses?: () => void;
+  onDeleteHorse?: (horseId: string, horseName: string) => void;
+  tabLabels?: { analyze: string; compare: string; rules: string };
+  manageBtnLabel?: string;
   activeCfg: HorseSkillXpConfig;
   configDirty: boolean;
   savingConfig: boolean;
@@ -114,6 +120,10 @@ export function HorseSkillMobileView({
   uploadingHorseId,
   onTriggerImageUpload,
   onDeleteHorseImage,
+  onOpenManageHorses,
+  onDeleteHorse,
+  tabLabels,
+  manageBtnLabel = 'Pferde verwalten',
   activeCfg,
   configDirty,
   savingConfig,
@@ -218,9 +228,9 @@ export function HorseSkillMobileView({
         <div className="grid grid-cols-3 gap-1 rounded-2xl bg-[#D8D8D8] dark:bg-[#171B23] p-1 border border-[#B8B8B8] dark:border-[#303746] shadow-sm">
           {(
             [
-              ['analyze', 'Analyse', Activity],
-              ['compare', 'Vergleich', BarChart3],
-              ['xp-table', 'XP-Regeln', Award],
+              ['analyze', tabLabels?.analyze || 'Analyse', Activity],
+              ['compare', tabLabels?.compare || 'Vergleich', BarChart3],
+              ['xp-table', tabLabels?.rules || 'XP-Regeln', Award],
             ] as Array<[BoardViewTab, string, React.ComponentType<{ className?: string }>]>
           ).map(([id, label, Icon]) => {
             const active = boardTab === id;
@@ -276,6 +286,22 @@ export function HorseSkillMobileView({
       {/* ====================================================================
           MOBILE TAB 1: ANALYSE
          ==================================================================== */}
+      {boardTab === 'analyze' && !selectedProfile && (
+        <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#1B202A] border border-dashed border-[#B4B4B4] dark:border-[#343C4C] p-8 text-center space-y-3">
+          <p className="text-xs font-bold opacity-80">Noch keine Einträge im Skill Board vorhanden.</p>
+          {isAdmin && onOpenManageHorses && (
+            <button
+              type="button"
+              onClick={onOpenManageHorses}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#1473e6] text-white px-4 py-2 text-xs font-extrabold shadow-sm"
+            >
+              <Plus className="h-4 w-4" />
+              <span>{manageBtnLabel}</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {boardTab === 'analyze' && selectedProfile && (
         <div className="space-y-2.5">
           {/* Horizontal wischbare Pferde-Auswahl */}
@@ -334,6 +360,18 @@ export function HorseSkillMobileView({
                 </button>
               );
             })}
+
+            {isAdmin && onOpenManageHorses && (
+              <button
+                type="button"
+                onClick={onOpenManageHorses}
+                className="flex items-center gap-1.5 rounded-2xl border-2 border-dashed border-[#1473e6]/70 bg-[#1473e6]/10 text-[#1473e6] dark:text-[#7DD3FC] px-3 py-2.5 shrink-0 text-xs font-extrabold"
+                title={manageBtnLabel}
+              >
+                <Settings2 className="h-4 w-4 shrink-0" />
+                <span>Verwalten</span>
+              </button>
+            )}
           </div>
 
           {/* Kompakte Hero-Karte des ausgewaehlten Pferdes */}
@@ -416,17 +454,33 @@ export function HorseSkillMobileView({
                   {formatNumberDe(selectedProfile.allTimeXp)}
                 </div>
                 <div className="text-[9.5px] font-bold uppercase opacity-65 mt-0.5">XP</div>
-                {isAdmin && selectedProfile.horse.imageUrl && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onDeleteHorseImage(selectedProfile.horse._id, selectedProfile.horse.name)
-                    }
-                    className="mt-1 inline-flex items-center gap-0.5 text-[10px] font-bold text-rose-500"
-                    title="Pferdebild entfernen"
-                  >
-                    <Trash2 className="h-3 w-3" /> Foto
-                  </button>
+                {isAdmin && (
+                  <div className="mt-1 flex items-center justify-end gap-2">
+                    {selectedProfile.horse.imageUrl && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onDeleteHorseImage(selectedProfile.horse._id, selectedProfile.horse.name)
+                        }
+                        className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-600 dark:text-amber-300"
+                        title="Pferdebild entfernen"
+                      >
+                        <Trash2 className="h-3 w-3" /> Foto
+                      </button>
+                    )}
+                    {onDeleteHorse && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onDeleteHorse(selectedProfile.horse._id, selectedProfile.horse.name)
+                        }
+                        className="inline-flex items-center gap-0.5 text-[10px] font-bold text-rose-500"
+                        title={`${selectedProfile.horse.name} aus Skill Board & Plan entfernen`}
+                      >
+                        <Trash2 className="h-3 w-3" /> Entfernen
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             </div>

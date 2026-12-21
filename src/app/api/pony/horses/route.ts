@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
+import fs from 'fs/promises';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
@@ -7,6 +8,7 @@ import { canUserManagePonyPlanEffective } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
 import { publishRealtimeEvent } from '@/lib/realtime';
 import { isFooterHorse, PONY_FOOTER_HORSE_ID } from '@/lib/pony';
+import { getAvatarDiskPath } from '@/lib/storage';
 import { PonyHorseRecord } from '@/types';
 
 export const dynamic = 'force-dynamic';
@@ -176,6 +178,13 @@ export async function DELETE(req: NextRequest) {
         { error: 'Die feste Fußzeile „Fütterung“ bleibt immer ganz unten und kann nicht gelöscht werden.' },
         { status: 400 }
       );
+    }
+
+    if (existing.imageUrl && existing.imageUrl.startsWith('/api/pony/horses/image/')) {
+      const fn = existing.imageUrl.split('/').pop();
+      if (fn && fn.startsWith('horse-')) {
+        await fs.unlink(getAvatarDiskPath(fn)).catch(() => {});
+      }
     }
 
     await ponyHorses.deleteOne({ _id: id });
