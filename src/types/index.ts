@@ -76,11 +76,29 @@ export interface UserRecord {
   /** Eigene gespeicherte Wetter-Standorte fuer das Dashboard-Wetterwidget */
   weatherLocations?: WeatherLocationRecord[];
   profile: UserProfile;
+  /** Chat-Stummschaltung durch Admin */
+  chatMuted?: boolean;
+  chatMutedUntil?: string | null;
+  chatMuteReason?: string | null;
+  chatMutedBy?: string | null;
+  chatMutedByName?: string | null;
+  chatMutedAt?: string | null;
+  /** Chat-Verwarnungen durch Admin */
+  chatWarnings?: ChatWarningRecord[];
   lastSeenAt?: string | null;
   lastLoginAt?: string | null;
   isLoggedIn?: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ChatWarningRecord {
+  id: string;
+  reason: string;
+  issuedBy: string;
+  issuedByName: string;
+  createdAt: string;
+  acknowledgedAt?: string | null;
 }
 
 export type PublicUser = Omit<UserRecord, 'passwordHash'>;
@@ -367,7 +385,11 @@ export type ActivityAction =
   | 'gif_settings_updated'
   | 'roles_updated'
   | 'workspace_branding_updated'
-  | 'finance_ocr_settings_updated';
+  | 'finance_ocr_settings_updated'
+  | 'chat_channel_cleared'
+  | 'chat_user_muted'
+  | 'chat_user_unmuted'
+  | 'chat_user_warned';
 
 export interface ActivityLogRecord {
   _id: string;
@@ -1043,6 +1065,7 @@ export type NotificationType =
   | 'absence_rejected'
   | 'event_published'
   | 'chat_message'
+  | 'chat_moderation'
   | 'account_welcome'
   | 'system';
 

@@ -10,6 +10,7 @@ import { getRoleManagerSettings, resolveUserCustomRoles } from '@/lib/role-manag
 import { markChatChannelRead } from '@/lib/notifications';
 import { publishRealtimeEvent } from '@/lib/realtime';
 import { sendWebPushToUsers } from '@/lib/web-push';
+import { formatMuteUntilDe, getEffectiveChatMuteStatus } from '@/lib/chat-moderation';
 
 const sendMessageSchema = z.object({
   content: z.string().max(4000).optional().default(''),
@@ -122,6 +123,15 @@ export async function POST(
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
     if (user.role !== 'admin' && !user.permissions.canUseChat) {
       return NextResponse.json({ error: 'Keine Chat-Berechtigung' }, { status: 403 });
+    }
+    const muteStatus = getEffectiveChatMuteStatus(user);
+    if (muteStatus.isMuted) {
+      return NextResponse.json(
+        {
+          error: `Du bist derzeit im Chat stummgeschaltet (${formatMuteUntilDe(muteStatus.mutedUntil)})${muteStatus.reason ? ` — Grund: „${muteStatus.reason}“` : ''}.`,
+        },
+        { status: 403 }
+      );
     }
 
     const { id } = await context.params;

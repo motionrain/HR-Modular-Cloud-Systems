@@ -4,6 +4,7 @@ import { getCollections } from '@/lib/db';
 import { getRoleManagerSettings, resolveUserCustomRoles } from '@/lib/role-manager';
 import { formatDateYmd } from '@/lib/shifts';
 import { DEFAULT_SYSTEM_ROLE_STYLES } from '@/lib/roles';
+import { getEffectiveChatMuteStatus } from '@/lib/chat-moderation';
 
 export const dynamic = 'force-dynamic';
 
@@ -82,6 +83,23 @@ export async function GET(
           username: targetUser.username,
           active: targetUser.active,
           isSelf: targetUser._id === currentUser._id,
+          canModerate: currentUser.role === 'admin' && targetUser.role !== 'admin' && targetUser._id !== currentUser._id,
+          chatMuted: getEffectiveChatMuteStatus(targetUser).isMuted,
+          chatMutedUntil: getEffectiveChatMuteStatus(targetUser).mutedUntil,
+          chatMuteReason:
+            currentUser.role === 'admin' || targetUser._id === currentUser._id
+              ? getEffectiveChatMuteStatus(targetUser).reason
+              : null,
+          chatMutedByName:
+            currentUser.role === 'admin' || targetUser._id === currentUser._id
+              ? getEffectiveChatMuteStatus(targetUser).mutedByName
+              : null,
+          chatWarnings:
+            currentUser.role === 'admin' || targetUser._id === currentUser._id
+              ? Array.isArray(targetUser.chatWarnings)
+                ? targetUser.chatWarnings
+                : []
+              : [],
           displayName: targetUser.profile.displayName || targetUser.username,
           avatarUrl: targetUser.profile.avatarUrl || null,
           role: targetUser.role,

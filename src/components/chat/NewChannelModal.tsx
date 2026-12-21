@@ -16,6 +16,9 @@ export interface ChatUserItem {
   lastSeenAt?: string | null;
   isLoggedIn?: boolean;
   role: string;
+  chatMuted?: boolean;
+  chatMutedUntil?: string | null;
+  warningCount?: number;
 }
 
 export const GROUP_ICON_PRESETS = ['👥', '🐴', '⭐', '🔥', '🎉', '💬', '🌿', '🏆', '❤️', '🎮'];

@@ -240,7 +240,7 @@ export function NotificationBell({
       for (const n of nextNotifs) {
         if (!n.read && !seenNotifIdsRef.current.has(n._id)) {
           seenNotifIdsRef.current.add(n._id);
-          if (n.type === 'shift_absence' || n.type === 'absence_request') {
+          if (n.type === 'shift_absence' || n.type === 'absence_request' || n.type === 'chat_moderation') {
             soundToPlay = 'urgent';
           } else if (soundToPlay !== 'urgent') {
             soundToPlay = 'notification';
@@ -459,7 +459,7 @@ export function NotificationBell({
   const renderNotifIcon = (type: UserNotificationRecord['type']) => {
     if (type === 'shift_absence') return <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0" />;
     if (type === 'absence_request') return <AlertTriangle className="h-4 w-4 text-orange-500 shrink-0" />;
-    if (type === 'absence_rejected') return <AlertTriangle className="h-4 w-4 text-rose-500 shrink-0" />;
+    if (type === 'absence_rejected' || type === 'chat_moderation') return <AlertTriangle className="h-4 w-4 text-rose-500 shrink-0" />;
     if (type === 'shift_assigned' || type === 'event_published' || type === 'absence_approved') {
       return <CalIcon className="h-4 w-4 text-emerald-500 shrink-0" />;
     }

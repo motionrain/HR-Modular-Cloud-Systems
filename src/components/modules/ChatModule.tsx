@@ -28,8 +28,11 @@ import {
   Pencil,
   FolderPlus,
   Check,
+  Settings2,
+  VolumeX,
+  AlertTriangle,
 } from 'lucide-react';
-import { ChatCategory, ChatChannel, ChatMessage, CloudNode, PublicUser, UserRole } from '@/types';
+import { ChatCategory, ChatChannel, ChatMessage, ChatWarningRecord, CloudNode, PublicUser, UserRole } from '@/types';
 import { subscribeRealtimeTopics } from '@/lib/realtime-client';
 import { playNotificationSound } from '@/lib/sound';
 import { getInitials, isUserOnline } from '@/lib/format';
@@ -43,6 +46,9 @@ import { GifPickerPopover } from '@/components/chat/GifPickerPopover';
 import { ChatMessageRichContent } from '@/components/chat/ChatMessageRichContent';
 import { DiscordEmoji } from '@/components/chat/DiscordEmoji';
 import { ChatCategoryManagerModal } from '@/components/chat/ChatCategoryManagerModal';
+import { ChannelSettingsModal } from '@/components/chat/ChannelSettingsModal';
+import { DiscordChatComposerHandle, DiscordChatComposerInput } from '@/components/chat/DiscordChatComposerInput';
+import { formatMuteUntilDe, getEffectiveChatMuteStatus, getUnacknowledgedWarnings } from '@/lib/chat-moderation';
 import { ChatAttachmentCard, ChatAttachmentInfo } from '@/components/chat/ChatAttachmentCard';
 import { FilePreviewModal } from '@/components/files/FilePreviewModal';
 
@@ -145,6 +151,24 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
   const [savingEdit, setSavingEdit] = useState<boolean>(false);
   const [preselectedGroupMemberIds, setPreselectedGroupMemberIds] = useState<string[]>([]);
   const [groupSettingsOpen, setGroupSettingsOpen] = useState(false);
+  const [channelSettingsOpen, setChannelSettingsOpen] = useState(false);
+  const [myModeration, setMyModeration] = useState<{
+    isMuted: boolean;
+    mutedUntil: string | null;
+    muteReason: string | null;
+    mutedByName: string | null;
+    warnings: ChatWarningRecord[];
+  }>(() => {
+    const initialMute = getEffectiveChatMuteStatus(user);
+    return {
+      isMuted: initialMute.isMuted,
+      mutedUntil: initialMute.mutedUntil,
+      muteReason: initialMute.reason,
+      mutedByName: initialMute.mutedByName,
+      warnings: Array.isArray(user.chatWarnings) ? user.chatWarnings : [],
+    };
+  });
+  const [ackBusy, setAckBusy] = useState(false);
   const [profileCard, setProfileCard] = useState<{ userId: string; seed?: ChatProfileSeed } | null>(null);
   const [attachOpen, setAttachOpen] = useState(false);
   const [reactPickerMsgId, setReactPickerMsgId] = useState<string | null>(null);
@@ -157,7 +181,7 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const prevMsgCountRef = useRef<number>(0);
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const inputRef = useRef<DiscordChatComposerHandle | null>(null);
   const quickPhotoInputRef = useRef<HTMLInputElement | null>(null);
   const activeChannelIdRef = useRef<string | null>(null);
   const loadAbortRef = useRef<AbortController | null>(null);
@@ -176,6 +200,9 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
       setChannels(list);
       setCategories(Array.isArray(json.categories) ? json.categories : []);
       setDirectoryUsers(json.users || []);
+      if (json.myModeration) {
+        setMyModeration(json.myModeration);
+      }
       if (selectIfEmpty && list.length > 0) {
         setActiveChannelId((prev) =>
           prev && list.some((c) => c._id === prev) ? prev : list[0]._id
@@ -350,6 +377,15 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                 : m
             )
           );
+          return;
+        }
+        if (ev.action === 'channel_cleared' && ev.channelId === activeChannelId) {
+          void loadMessages(activeChannelId, true);
+          void loadChannels(false);
+          return;
+        }
+        if (ev.action === 'moderation_updated') {
+          void loadChannels(false);
           return;
         }
         if (ev.channelId === activeChannelId || ev.topic === 'all' || !ev.channelId) {
@@ -611,6 +647,26 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
       }
     } catch {
       setError('Anpinnen fehlgeschlagen.');
+    }
+  };
+
+  const handleAcknowledgeWarnings = async () => {
+    setAckBusy(true);
+    try {
+      const res = await fetch('/api/chat/moderation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'acknowledge_warnings' }),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        setMyModeration((prev) => ({
+          ...prev,
+          warnings: Array.isArray(json.chatWarnings) ? json.chatWarnings : prev.warnings,
+        }));
+      }
+    } finally {
+      setAckBusy(false);
     }
   };
 
@@ -1308,8 +1364,26 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                     />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="text-xs font-bold truncate text-[#1E1E1E] dark:text-[#ECEFF4]">
-                      {member.displayName}
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-xs font-bold truncate text-[#1E1E1E] dark:text-[#ECEFF4]">
+                        {member.displayName}
+                      </span>
+                      {member.chatMuted && (
+                        <span
+                          title="Im Chat stummgeschaltet"
+                          className="inline-flex items-center gap-0.5 rounded bg-rose-600/20 text-rose-600 dark:text-rose-300 border border-rose-500/40 px-1 py-0.2 text-[9px] font-extrabold shrink-0"
+                        >
+                          <VolumeX className="h-2.5 w-2.5" /> Stumm
+                        </span>
+                      )}
+                      {user.role === 'admin' && (member.warningCount || 0) > 0 && (
+                        <span
+                          title={`${member.warningCount} Verwarnung(en)`}
+                          className="inline-flex items-center gap-0.5 rounded bg-orange-500/20 text-orange-700 dark:text-orange-300 border border-orange-500/40 px-1 py-0.2 text-[9px] font-extrabold shrink-0"
+                        >
+                          ⚠ {member.warningCount}
+                        </span>
+                      )}
                     </div>
                     <div className="text-[10.5px] opacity-65 truncate">
                       {busy
@@ -1490,6 +1564,21 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                     </button>
                   );
                 })()}
+                {!activeChannel.isDirect && !isActiveGroup && canCreateChannels && (
+                  <button
+                    type="button"
+                    onClick={() => setChannelSettingsOpen(true)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#1473e6]/15 hover:bg-[#1473e6]/25 text-[#1473e6] dark:text-[#93C5FD] text-xs font-extrabold transition"
+                    title={
+                      user.role === 'admin'
+                        ? 'Kanal umbenennen, Kategorie ändern oder Verlauf säubern'
+                        : 'Kanal umbenennen & Kategorie ändern'
+                    }
+                  >
+                    <Settings2 className="h-4 w-4" />
+                    <span className="hidden sm:inline">Kanal</span>
+                  </button>
+                )}
                 {isActiveGroup && (
                   <button
                     type="button"
@@ -1646,6 +1735,36 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
               </div>
             )}
 
+            {(() => {
+              const unreadWarnings = getUnacknowledgedWarnings(myModeration.warnings);
+              if (unreadWarnings.length === 0) return null;
+              return (
+                <div className="mx-3 sm:mx-4 mt-2.5 rounded-2xl bg-orange-500/15 border-2 border-orange-500/70 px-3.5 py-2.5 text-xs text-orange-950 dark:text-orange-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shrink-0 shadow-sm">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <AlertTriangle className="h-5 w-5 text-orange-500 shrink-0 mt-0.5" />
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="font-extrabold">
+                        Admin-Verwarnung{unreadWarnings.length > 1 ? `en (${unreadWarnings.length})` : ''} im Team-Chat
+                      </div>
+                      {unreadWarnings.slice(0, 2).map((w) => (
+                        <div key={w.id} className="text-[11.5px]">
+                          <strong>{w.issuedByName}:</strong> „{w.reason}“
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={ackBusy}
+                    onClick={() => void handleAcknowledgeWarnings()}
+                    className="rounded-xl bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white font-extrabold px-3.5 py-1.5 text-xs shrink-0 self-end sm:self-center shadow-sm transition"
+                  >
+                    {ackBusy ? 'Quittiert...' : 'Verstanden'}
+                  </button>
+                </div>
+              );
+            })()}
+
             {error && (
               <div className="mx-3 mt-2 rounded-xl bg-rose-500/15 border border-rose-500/50 px-3 py-2 text-xs text-rose-700 dark:text-rose-200 flex items-center justify-between gap-2 shrink-0">
                 <span className="font-semibold">{error}</span>
@@ -1798,7 +1917,7 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                           >
                             {msg.pinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
                           </button>
-                          {isMine && (
+                          {isMine && !myModeration.isMuted && (
                             <button
                               type="button"
                               onClick={(e) => {
@@ -1953,22 +2072,17 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                                 className="space-y-1.5 pt-1"
                                 onClick={(e) => e.stopPropagation()}
                               >
-                                <textarea
-                                  rows={2}
-                                  autoFocus
-                                  value={editDraft}
-                                  onChange={(e) => setEditDraft(e.target.value)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter' && !e.shiftKey) {
-                                      e.preventDefault();
-                                      void handleSaveEdit(msg._id);
-                                    } else if (e.key === 'Escape') {
-                                      e.preventDefault();
-                                      cancelEditMessage();
-                                    }
-                                  }}
-                                  className="w-full rounded-xl border-2 border-[#1473e6] bg-white dark:bg-[#1B1E23] px-3 py-2 text-sm text-[#1E1E1E] dark:text-[#F0F2F5] outline-none resize-y max-h-48"
-                                />
+                                <div className="rounded-xl border-2 border-[#1473e6] bg-white dark:bg-[#1B1E23] px-3 py-1.5">
+                                  <DiscordChatComposerInput
+                                    value={editDraft}
+                                    onChange={setEditDraft}
+                                    autoFocus
+                                    onSubmit={() => void handleSaveEdit(msg._id)}
+                                    onEscape={cancelEditMessage}
+                                    maxHeightClass="max-h-48"
+                                    placeholder="Nachricht bearbeiten..."
+                                  />
+                                </div>
                                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                                   <span className="opacity-70 hidden sm:inline">
                                     Enter zum Speichern • Esc zum Abbrechen
@@ -2226,8 +2340,11 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
               {pickerMode === 'emoji' && (
                 <EmojiPickerPopover
                   onSelect={(em) => {
-                    setDraft((prev) => `${prev}${em}`);
-                    inputRef.current?.focus();
+                    if (inputRef.current) {
+                      inputRef.current.insertText(em);
+                    } else {
+                      setDraft((prev) => `${prev}${em}`);
+                    }
                   }}
                   onSwitchToGif={() => setPickerMode('gif')}
                   onClose={() => setPickerMode('none')}
@@ -2243,6 +2360,24 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                 />
               )}
 
+              {myModeration.isMuted ? (
+                <div className="rounded-2xl bg-rose-500/15 border-2 border-rose-500/60 px-4 py-3 flex items-center gap-3 text-xs text-rose-900 dark:text-rose-200">
+                  <div className="h-9 w-9 rounded-full bg-rose-600/20 text-rose-600 dark:text-rose-300 flex items-center justify-center shrink-0">
+                    <VolumeX className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-extrabold">
+                      Du wurdest im Chat stummgeschaltet ({formatMuteUntilDe(myModeration.mutedUntil)})
+                    </div>
+                    <div className="text-[11px] opacity-90 mt-0.5">
+                      {myModeration.muteReason
+                        ? `Grund: „${myModeration.muteReason}“`
+                        : 'Du kannst derzeit keine Nachrichten im Chat eingeben oder senden.'}
+                      {myModeration.mutedByName ? ` • Admin: ${myModeration.mutedByName}` : ''}
+                    </div>
+                  </div>
+                </div>
+              ) : (
               <div className="flex items-end gap-1.5 sm:gap-2">
                 {/* Runder "+" Button (wie Discord links) */}
                 <button
@@ -2259,25 +2394,21 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                   <Plus className={`h-5 w-5 transition-transform ${attachMenuOpen ? 'rotate-45' : ''}`} />
                 </button>
 
-                {/* Zentrale Discord Pill mit Textfeld + GIF + Emoji */}
-                <div className="flex-1 min-w-0 flex items-end gap-1 rounded-3xl bg-white dark:bg-[#1B1E23] border border-[#B8B8B8] dark:border-[#3E434E] focus-within:border-[#1473e6] px-3 py-1.5">
-                  <textarea
+                {/* Zentrale Discord Pill mit Auto-Grow Twemoji-Textfeld + GIF + Emoji */}
+                <div className="flex-1 min-w-0 flex items-end gap-1.5 rounded-3xl bg-white dark:bg-[#1B1E23] border border-[#B8B8B8] dark:border-[#3E434E] focus-within:border-[#1473e6] px-3.5 py-1.5 transition">
+                  <DiscordChatComposerInput
                     ref={inputRef}
-                    rows={1}
                     value={draft}
-                    onChange={(e) => setDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
-                        e.preventDefault();
-                        void handleSend();
-                      } else if (e.key === 'ArrowUp' && !draft.trim() && !editingMsgId) {
-                        const lastOwn = [...visibleMessages]
-                          .reverse()
-                          .find((m) => m.senderId === user._id && Boolean(m.content));
-                        if (lastOwn) {
-                          e.preventDefault();
-                          startEditMessage(lastOwn);
-                        }
+                    onChange={setDraft}
+                    maxHeightClass="max-h-[180px]"
+                    onSubmit={() => void handleSend()}
+                    onArrowUpWhenEmpty={() => {
+                      if (editingMsgId) return;
+                      const lastOwn = [...visibleMessages]
+                        .reverse()
+                        .find((m) => m.senderId === user._id && Boolean(m.content));
+                      if (lastOwn) {
+                        startEditMessage(lastOwn);
                       }
                     }}
                     placeholder={
@@ -2287,7 +2418,6 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                         ? `Nachricht an Gruppe „${activeChannel.displayName}“...`
                         : `Nachricht an #${activeChannel.displayName}...`
                     }
-                    className="flex-1 min-w-0 bg-transparent text-[15.5px] text-[#1E1E1E] dark:text-[#F0F2F5] placeholder:text-[#777777] dark:placeholder:text-[#8E95A0] outline-none resize-none max-h-28 py-1 leading-snug"
                   />
 
                   {/* GIF Button (wie bei Discord!) */}
@@ -2297,7 +2427,7 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                       setAttachMenuOpen(false);
                       setPickerMode((m) => (m === 'gif' ? 'none' : 'gif'));
                     }}
-                    className={`h-8 px-2 rounded-lg text-[11px] font-black tracking-wide shrink-0 transition border ${
+                    className={`h-8 px-2 rounded-lg text-[11px] font-black tracking-wide shrink-0 transition border mb-0.5 ${
                       pickerMode === 'gif'
                         ? 'bg-[#1473e6] text-white border-[#1473e6]'
                         : 'bg-black/5 dark:bg-white/10 border-black/15 dark:border-white/15 text-[#333333] dark:text-[#E5E7EB] hover:border-[#1473e6]'
@@ -2314,13 +2444,13 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                       setAttachMenuOpen(false);
                       setPickerMode((m) => (m === 'emoji' ? 'none' : 'emoji'));
                     }}
-                    className={`h-8 w-8 rounded-full flex items-center justify-center shrink-0 transition ${
+                    className={`h-8 w-8 rounded-full flex items-center justify-center shrink-0 transition mb-0.5 ${
                       pickerMode === 'emoji'
                         ? 'bg-[#1473e6] text-white'
                         : 'text-[#555555] dark:text-[#B5BAC1] hover:bg-black/10 dark:hover:bg-white/10'
                     }`}
-                    title="Emoji einfuegen"
-                    aria-label="Emoji einfuegen"
+                    title="Emoji einfügen"
+                    aria-label="Emoji einfügen"
                   >
                     <Smile className="h-5 w-5" />
                   </button>
@@ -2337,6 +2467,7 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                   <Send className="h-4 w-4 ml-0.5" />
                 </button>
               </div>
+              )}
             </form>
           </>
         )}
@@ -2438,7 +2569,7 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                 </button>
               )}
 
-              {mobileActionMsg.senderId === user._id && (
+              {mobileActionMsg.senderId === user._id && !myModeration.isMuted && (
                 <button
                   type="button"
                   onClick={() => startEditMessage(mobileActionMsg)}
@@ -2480,7 +2611,31 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
             setActiveChannelId(channelId);
             setDrawerOpen(false);
           }}
+          onModerationChanged={() => void loadChannels(false)}
           onClose={() => setProfileCard(null)}
+        />
+      )}
+
+      {channelSettingsOpen && activeChannel && !activeChannel.isDirect && !isActiveGroup && canCreateChannels && (
+        <ChannelSettingsModal
+          channel={activeChannel}
+          categories={categories}
+          currentUser={user}
+          onUpdated={async () => {
+            await loadChannels(false);
+          }}
+          onCleared={async () => {
+            if (activeChannelId) await loadMessages(activeChannelId, false);
+            await loadChannels(false);
+          }}
+          onDeleted={async () => {
+            setChannelSettingsOpen(false);
+            setActiveChannelId(null);
+            setMessages([]);
+            setPinnedMessages([]);
+            await loadChannels(true);
+          }}
+          onClose={() => setChannelSettingsOpen(false)}
         />
       )}
 

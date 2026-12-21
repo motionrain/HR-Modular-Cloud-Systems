@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { publishRealtimeEvent } from '@/lib/realtime';
+import { recordActivity } from '@/lib/activity';
 import { sendWebPushToUsers } from '@/lib/web-push';
 
 const patchChannelSchema = z.object({
@@ -11,6 +12,8 @@ const patchChannelSchema = z.object({
   description: z.string().max(160).optional(),
   groupIcon: z.string().max(12).optional(),
   categoryId: z.string().nullable().optional(),
+  clearMessages: z.boolean().optional(),
+  keepPinned: z.boolean().optional().default(true),
   addMemberIds: z.array(z.string().min(1)).max(50).optional(),
   removeMemberId: z.string().min(1).optional(),
   leave: z.boolean().optional(),
@@ -34,7 +37,7 @@ export async function PATCH(
     const isPrivateGroup = Boolean(channel.isGroup) || (!channel.isDirect && !channel.isPublic);
     const isPublicTeamChannel = !channel.isDirect && !isPrivateGroup && Boolean(channel.isPublic);
 
-    // Oeffentlichen Team-Kanal bearbeiten (Kategorie zuweisen, umbenennen, Beschreibung)
+    // Oeffentlichen Team-Kanal bearbeiten (Umbenennen, Beschreibung, Kategorie, Saeubern)
     if (isPublicTeamChannel) {
       const canEditTeamChannel = user.role === 'admin' || user.permissions.canCreateChannels;
       if (!canEditTeamChannel) {
@@ -52,14 +55,59 @@ export async function PATCH(
         );
       }
       const d = parsed.data;
+
+      // Kanal saeubern (strikt nur fuer Admins!)
+      if (d.clearMessages) {
+        if (user.role !== 'admin') {
+          return NextResponse.json(
+            { error: 'Nur Administratoren dürfen einen Text-Kanal säubern.' },
+            { status: 403 }
+          );
+        }
+        const deleteFilter: Record<string, unknown> = { channelId: channel._id };
+        if (d.keepPinned !== false) {
+          deleteFilter.pinned = { $ne: true };
+        }
+        const delRes = await messages.deleteMany(deleteFilter);
+        const deletedCount = delRes.deletedCount || 0;
+
+        await recordActivity({
+          action: 'chat_channel_cleared',
+          actor: user,
+          details: `Team-Kanal #${channel.name} gesäubert (${deletedCount} Nachricht${deletedCount === 1 ? '' : 'en'} entfernt${d.keepPinned !== false ? ', angepinnte behalten' : ', komplett geleert'}).`,
+        });
+
+        publishRealtimeEvent({
+          topic: 'chat',
+          action: 'channel_cleared',
+          actorId: user._id,
+          channelId: channel._id,
+        });
+        return NextResponse.json({ ok: true, cleared: true, deletedCount });
+      }
+
       const setPublic: Record<string, unknown> = {};
       if (d.name !== undefined) {
         const cleanName = d.name.trim().replace(/^#+/, '');
-        if (channel.name.toLowerCase() === 'allgemein' && cleanName.toLowerCase() !== 'allgemein') {
+        if (cleanName.length < 2) {
           return NextResponse.json(
-            { error: 'Der Standard-Kanal #Allgemein kann nicht umbenannt werden.' },
+            { error: 'Der Kanalname muss mindestens 2 Zeichen haben.' },
             { status: 400 }
           );
+        }
+        if (cleanName.toLowerCase() !== channel.name.toLowerCase()) {
+          const dup = await channels.findOne({
+            _id: { $ne: channel._id },
+            isDirect: false,
+            isPublic: true,
+            name: { $regex: `^${cleanName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' },
+          });
+          if (dup) {
+            return NextResponse.json(
+              { error: `Ein Team-Kanal mit dem Namen „#${cleanName}“ existiert bereits.` },
+              { status: 409 }
+            );
+          }
         }
         setPublic.name = cleanName;
       }

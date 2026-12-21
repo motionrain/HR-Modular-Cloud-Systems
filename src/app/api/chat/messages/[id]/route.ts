@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { publishRealtimeEvent } from '@/lib/realtime';
+import { formatMuteUntilDe, getEffectiveChatMuteStatus } from '@/lib/chat-moderation';
 
 const editMessageSchema = z.object({
   content: z
@@ -19,6 +20,15 @@ export async function PATCH(
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
+    const muteStatus = getEffectiveChatMuteStatus(user);
+    if (muteStatus.isMuted) {
+      return NextResponse.json(
+        {
+          error: `Du bist derzeit im Chat stummgeschaltet (${formatMuteUntilDe(muteStatus.mutedUntil)}) und kannst keine Nachrichten bearbeiten.`,
+        },
+        { status: 403 }
+      );
+    }
 
     const { id } = await context.params;
     const body = await req.json();

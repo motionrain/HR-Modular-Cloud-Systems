@@ -8,6 +8,7 @@ import { getUnreadChatSummary, markChatChannelRead } from '@/lib/notifications';
 import { publishRealtimeEvent } from '@/lib/realtime';
 import { sendWebPushToUsers } from '@/lib/web-push';
 import { getChatCategories } from '@/lib/chat-categories';
+import { getEffectiveChatMuteStatus } from '@/lib/chat-moderation';
 
 const createChannelSchema = z.discriminatedUnion('mode', [
   z.object({
@@ -180,22 +181,38 @@ export async function GET() {
 
     const directory = allActiveUsers
       .filter((u) => u._id !== user._id)
-      .map((u) => ({
-        _id: u._id,
-        username: u.username,
-        displayName: u.profile.displayName || u.username,
-        avatarUrl: u.profile.avatarUrl,
-        status: u.profile.status || 'online',
-        statusMessage: u.profile.statusMessage || '',
-        lastSeenAt: u.lastSeenAt || null,
-        isLoggedIn: Boolean(u.isLoggedIn),
-        role: u.role,
-      }));
+      .map((u) => {
+        const muteSt = getEffectiveChatMuteStatus(u);
+        return {
+          _id: u._id,
+          username: u.username,
+          displayName: u.profile.displayName || u.username,
+          avatarUrl: u.profile.avatarUrl,
+          status: u.profile.status || 'online',
+          statusMessage: u.profile.statusMessage || '',
+          lastSeenAt: u.lastSeenAt || null,
+          isLoggedIn: Boolean(u.isLoggedIn),
+          role: u.role,
+          chatMuted: muteSt.isMuted,
+          chatMutedUntil: muteSt.mutedUntil,
+          warningCount: user.role === 'admin' ? (u.chatWarnings || []).length : 0,
+        };
+      });
+
+    const myMute = getEffectiveChatMuteStatus(user);
+    const myModeration = {
+      isMuted: myMute.isMuted,
+      mutedUntil: myMute.mutedUntil,
+      muteReason: myMute.reason,
+      mutedByName: myMute.mutedByName,
+      warnings: Array.isArray(user.chatWarnings) ? user.chatWarnings : [],
+    };
 
     return NextResponse.json({
       channels: enrichedChannels,
       users: directory,
       categories,
+      myModeration,
     });
   } catch (err) {
     console.error('GET /api/chat/channels error:', err);

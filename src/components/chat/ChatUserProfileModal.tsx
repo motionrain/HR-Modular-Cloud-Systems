@@ -16,11 +16,16 @@ import {
   ExternalLink,
   Clock,
   Sparkles,
+  VolumeX,
+  Volume2,
+  ShieldAlert,
+  Trash2,
 } from 'lucide-react';
-import { UserAbsenceReason, UserRole } from '@/types';
+import { ChatWarningRecord, UserAbsenceReason, UserRole } from '@/types';
 import { formatRelativeLastSeen, getInitials, isUserOnline } from '@/lib/format';
 import { getRoleBadgeStyle } from '@/lib/roles';
 import { formatYmdShortDe, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
+import { formatMuteUntilDe, MUTE_DURATION_PRESETS } from '@/lib/chat-moderation';
 
 export interface ChatProfileSeed {
   _id: string;
@@ -41,6 +46,12 @@ interface FullChatUserProfile {
   username: string;
   active: boolean;
   isSelf: boolean;
+  canModerate?: boolean;
+  chatMuted?: boolean;
+  chatMutedUntil?: string | null;
+  chatMuteReason?: string | null;
+  chatMutedByName?: string | null;
+  chatWarnings?: ChatWarningRecord[];
   displayName: string;
   avatarUrl: string | null;
   role: UserRole;
@@ -82,6 +93,7 @@ interface ChatUserProfileModalProps {
   onCreateGroupWithUser: (targetUserId: string) => void;
   onMentionUser?: (handle: string) => void;
   onOpenSharedGroup?: (channelId: string) => void;
+  onModerationChanged?: () => void;
   onClose: () => void;
 }
 
@@ -113,11 +125,17 @@ export function ChatUserProfileModal({
   onCreateGroupWithUser,
   onMentionUser,
   onOpenSharedGroup,
+  onModerationChanged,
   onClose,
 }: ChatUserProfileModalProps) {
   const [profile, setProfile] = useState<FullChatUserProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [modNotice, setModNotice] = useState<string | null>(null);
+  const [modBusy, setModBusy] = useState(false);
+  const [muteDuration, setMuteDuration] = useState<number>(60);
+  const [muteReason, setMuteReason] = useState<string>('');
+  const [warnReason, setWarnReason] = useState<string>('');
   const [busyDm, setBusyDm] = useState(false);
   const [avatarZoomOpen, setAvatarZoomOpen] = useState(false);
 
@@ -164,6 +182,45 @@ export function ChatUserProfileModal({
   const isLoggedIn = profile ? profile.isLoggedIn : Boolean(seed?.isLoggedIn);
   const online = isUserOnline(lastSeenAt, status, isLoggedIn);
   const statusLabel = online ? STATUS_TEXT[status] || 'Online' : 'Offline';
+
+  const refreshProfile = async () => {
+    try {
+      const res = await fetch(`/api/chat/users/${encodeURIComponent(userId)}`, {
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.profile) setProfile(json.profile);
+      }
+    } catch {
+      // ignorieren
+    }
+  };
+
+  const handleModerationAction = async (payload: Record<string, unknown>, successText: string) => {
+    setModBusy(true);
+    setError(null);
+    setModNotice(null);
+    try {
+      const res = await fetch('/api/chat/moderation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error || 'Moderationsaktion fehlgeschlagen.');
+        return;
+      }
+      setModNotice(successText);
+      await refreshProfile();
+      onModerationChanged?.();
+    } catch {
+      setError('Netzwerkfehler bei der Moderation.');
+    } finally {
+      setModBusy(false);
+    }
+  };
 
   const handleStartDmClick = async () => {
     setBusyDm(true);
@@ -339,6 +396,189 @@ export function ChatUserProfileModal({
                     @{displayName.replace(/\s+/g, '') || username} im Chat erwähnen
                   </button>
                 )}
+              </div>
+            )}
+
+            {/* AKTIVE CHAT-STUMMSCHALTUNG STATUS */}
+            {profile?.chatMuted && (
+              <div className="rounded-2xl bg-rose-500/15 border border-rose-500/50 px-3.5 py-2.5 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2.5">
+                <VolumeX className="h-4 w-4 shrink-0 mt-0.5 text-rose-500" />
+                <div className="min-w-0 flex-1">
+                  <div className="font-extrabold">
+                    Im Chat stummgeschaltet ({formatMuteUntilDe(profile.chatMutedUntil)})
+                  </div>
+                  {profile.chatMuteReason && (
+                    <div className="opacity-90 mt-0.5">Grund: „{profile.chatMuteReason}“</div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {modNotice && (
+              <div className="rounded-xl bg-emerald-500/15 border border-emerald-500/40 px-3 py-2 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                {modNotice}
+              </div>
+            )}
+
+            {/* ADMIN-MODERATION: STUMMSCHALTEN & VERWARNEN (NUR FUER ADMINS) */}
+            {profile?.canModerate && (
+              <div className="rounded-2xl bg-[#E4E6EC] dark:bg-[#1C2028] border border-amber-500/45 p-3.5 space-y-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                    <ShieldAlert className="h-3.5 w-3.5 text-amber-500" />
+                    Admin-Moderation (Chat)
+                  </span>
+                  {(profile.chatWarnings?.length || 0) > 0 && (
+                    <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-orange-500/20 text-orange-700 dark:text-orange-300 border border-orange-500/40">
+                      {profile.chatWarnings?.length} Verwarnung{(profile.chatWarnings?.length || 0) === 1 ? '' : 'en'}
+                    </span>
+                  )}
+                </div>
+
+                {/* Stummschalten / Aufheben */}
+                <div className="space-y-2 rounded-xl bg-white/80 dark:bg-[#232730] border border-[#CCCCCC] dark:border-[#363B46] p-2.5">
+                  <div className="font-bold flex items-center gap-1.5">
+                    {profile.chatMuted ? (
+                      <Volume2 className="h-3.5 w-3.5 text-emerald-500" />
+                    ) : (
+                      <VolumeX className="h-3.5 w-3.5 text-rose-500" />
+                    )}
+                    <span>{profile.chatMuted ? 'Stummschaltung aktiv' : 'Benutzer stummschalten'}</span>
+                  </div>
+
+                  {profile.chatMuted ? (
+                    <button
+                      type="button"
+                      disabled={modBusy}
+                      onClick={() =>
+                        void handleModerationAction(
+                          { action: 'unmute', targetUserId: userId },
+                          `${displayName} wurde wieder freigeschaltet.`
+                        )
+                      }
+                      className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-extrabold py-2 px-3 text-xs flex items-center justify-center gap-1.5 transition"
+                    >
+                      <Volume2 className="h-3.5 w-3.5" />
+                      <span>Stummschaltung aufheben</span>
+                    </button>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap gap-1">
+                        {MUTE_DURATION_PRESETS.map((p) => (
+                          <button
+                            key={p.minutes}
+                            type="button"
+                            onClick={() => setMuteDuration(p.minutes)}
+                            className={`px-2 py-1 rounded-lg text-[10.5px] font-bold border transition ${
+                              muteDuration === p.minutes
+                                ? 'bg-rose-600 text-white border-rose-600'
+                                : 'bg-white dark:bg-[#1B1E24] border-[#C0C0C0] dark:border-[#424752]'
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="text"
+                        maxLength={250}
+                        value={muteReason}
+                        onChange={(e) => setMuteReason(e.target.value)}
+                        placeholder="Grund für Stummschaltung (optional)..."
+                        className="w-full rounded-lg border border-[#BDBDBD] dark:border-[#464B55] bg-white dark:bg-[#191C22] px-2.5 py-1.5 text-xs outline-none focus:border-rose-500"
+                      />
+                      <button
+                        type="button"
+                        disabled={modBusy}
+                        onClick={() => {
+                          void handleModerationAction(
+                            {
+                              action: 'mute',
+                              targetUserId: userId,
+                              durationMinutes: muteDuration,
+                              reason: muteReason.trim(),
+                            },
+                            `${displayName} wurde im Chat stummgeschaltet.`
+                          );
+                          setMuteReason('');
+                        }}
+                        className="w-full rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-extrabold py-2 px-3 text-xs flex items-center justify-center gap-1.5 transition"
+                      >
+                        <VolumeX className="h-3.5 w-3.5" />
+                        <span>Stummschalten</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                {/* Verwarnen */}
+                <div className="space-y-2 rounded-xl bg-white/80 dark:bg-[#232730] border border-[#CCCCCC] dark:border-[#363B46] p-2.5">
+                  <div className="font-bold flex items-center gap-1.5 text-orange-700 dark:text-orange-300">
+                    <AlertTriangle className="h-3.5 w-3.5 text-orange-500" />
+                    <span>Verwarnung aussprechen</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      maxLength={300}
+                      value={warnReason}
+                      onChange={(e) => setWarnReason(e.target.value)}
+                      placeholder="Grund der Verwarnung (z. B. Umgangston, Spam)..."
+                      className="flex-1 rounded-lg border border-[#BDBDBD] dark:border-[#464B55] bg-white dark:bg-[#191C22] px-2.5 py-1.5 text-xs outline-none focus:border-orange-500"
+                    />
+                    <button
+                      type="button"
+                      disabled={modBusy || warnReason.trim().length < 2}
+                      onClick={() => {
+                        const r = warnReason.trim();
+                        void handleModerationAction(
+                          { action: 'warn', targetUserId: userId, reason: r },
+                          `Verwarnung an ${displayName} gesendet.`
+                        );
+                        setWarnReason('');
+                      }}
+                      className="rounded-lg bg-orange-500 hover:bg-orange-600 disabled:opacity-45 text-white font-extrabold px-3 py-1.5 text-xs shrink-0 transition"
+                    >
+                      Verwarnen
+                    </button>
+                  </div>
+
+                  {profile.chatWarnings && profile.chatWarnings.length > 0 && (
+                    <div className="space-y-1 pt-1 border-t border-[#D8D8D8] dark:border-[#353A44]">
+                      {profile.chatWarnings.slice(0, 5).map((w) => (
+                        <div
+                          key={w.id}
+                          className="flex items-start justify-between gap-2 rounded-lg bg-orange-500/10 px-2.5 py-1.5 text-[11px]"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-semibold text-orange-950 dark:text-orange-100 break-words">
+                              „{w.reason}“
+                            </div>
+                            <div className="text-[10px] opacity-70">
+                              von {w.issuedByName} •{' '}
+                              {new Date(w.createdAt).toLocaleDateString('de-DE')}
+                              {w.acknowledgedAt ? ' • Quittiert' : ' • Ungelesen'}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={modBusy}
+                            onClick={() =>
+                              void handleModerationAction(
+                                { action: 'clear_warning', targetUserId: userId, warningId: w.id },
+                                'Verwarnung entfernt.'
+                              )
+                            }
+                            className="p-1 rounded text-rose-500 hover:bg-rose-500/15 shrink-0"
+                            title="Verwarnung löschen"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 

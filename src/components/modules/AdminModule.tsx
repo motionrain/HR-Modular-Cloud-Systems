@@ -75,6 +75,10 @@ const ACTION_BADGE: Record<string, { label: string; cls: string }> = {
   system_update_settings_updated: { label: 'Updater konfiguriert', cls: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300' },
   workspace_branding_updated: { label: 'Menü & Texte', cls: 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300' },
   finance_ocr_settings_updated: { label: 'Beleg-OCR', cls: 'bg-violet-100 text-violet-800 dark:bg-violet-950/60 dark:text-violet-300' },
+  chat_channel_cleared: { label: 'Kanal gesäubert', cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300' },
+  chat_user_muted: { label: 'Chat Stumm', cls: 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300' },
+  chat_user_unmuted: { label: 'Chat Entstummt', cls: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' },
+  chat_user_warned: { label: 'Verwarnung', cls: 'bg-orange-100 text-orange-800 dark:bg-orange-950/60 dark:text-orange-300' },
 };
 
 export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
