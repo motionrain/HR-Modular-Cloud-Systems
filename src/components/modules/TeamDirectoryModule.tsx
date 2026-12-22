@@ -12,6 +12,7 @@ import { canManagePonyPlan, getRoleBadgeStyle, getSystemRoleVisual } from '@/lib
 import { formatYmdShortDe, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
 import { IconTeam } from '@/components/icons/HRIcons';
 import { UserAbsenceModal } from '@/components/pony/UserAbsenceModal';
+import { ProfileBannerEffect } from '@/components/profile/ProfileBannerEffect';
 
 interface TeamMember {
   _id: string;
@@ -315,185 +316,273 @@ export function TeamDirectoryModule({
               (member.customRoleIds || []).includes(cr.id)
             );
             const isSelf = member._id === currentUser._id;
+            const hasBannerEffect = Boolean(
+              member.avatarEffect?.bannerEffect && member.avatarEffect.bannerEffect !== 'none'
+            );
+            const hasCardBgEffect = Boolean(
+              hasBannerEffect && member.avatarEffect?.bannerApplyToCard
+            );
+            const nameStyle = getStyledNameProps(member.avatarEffect);
+            const shortStatusLabel = isUnavailable
+              ? 'Abwesend'
+              : online
+              ? member.status === 'away'
+                ? 'Abwesend'
+                : member.status === 'dnd'
+                ? 'Nicht stören'
+                : 'Online'
+              : 'Offline';
+
+            const identityHeader = (
+              <>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <h3
+                    className={`font-bold text-sm truncate ${nameStyle.className} ${
+                      isUnavailable ? 'text-rose-700 dark:text-rose-300' : ''
+                    }`}
+                    style={nameStyle.style}
+                  >
+                    {member.displayName}
+                  </h3>
+                  <span
+                    style={sysVisual.style}
+                    className="inline-flex items-center gap-0.5 text-[10px] font-extrabold px-2 py-0.5 rounded-full border shadow-sm"
+                  >
+                    {member.role === 'admin' && <Crown className="h-2.5 w-2.5" />}
+                    {sysVisual.label}
+                  </span>
+                  {memberCustomRoles.map((cr) => (
+                    <span
+                      key={`${member._id}_${cr.id}`}
+                      style={getRoleBadgeStyle(cr.colorHex)}
+                      className="inline-flex items-center text-[10px] font-extrabold px-2 py-0.5 rounded-full border shadow-sm"
+                    >
+                      {cr.name}
+                    </span>
+                  ))}
+                  {member.isChild && (
+                    <span className="inline-flex items-center text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/40">
+                      Kind
+                    </span>
+                  )}
+                </div>
+                <div className="text-[11px] text-[#5C5C5C] dark:text-[#A0A0A0] truncate">
+                  @{member.username}
+                </div>
+                <div
+                  className={`text-[11px] font-semibold mt-0.5 ${
+                    isUnavailable
+                      ? 'text-rose-600 dark:text-rose-300'
+                      : online
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-[#666666] dark:text-[#9A9A9A]'
+                  }`}
+                >
+                  {presenceText}
+                </div>
+                {abs?.note && (
+                  <div className="mt-1 text-[11px] text-rose-600 dark:text-rose-300 font-medium truncate">
+                    „{abs.note}“
+                  </div>
+                )}
+                {!abs && member.statusMessage && (
+                  <div className="mt-1 text-[11px] text-[#1473e6] dark:text-[#60A5FA] font-medium truncate">
+                    „{member.statusMessage}“
+                  </div>
+                )}
+              </>
+            );
 
             return (
               <div
                 key={member._id}
-                className={`rounded-xl p-4 shadow-sm flex flex-col justify-between gap-3 transition ${
+                className={`relative rounded-xl shadow-sm flex flex-col justify-between overflow-hidden transition ${
                   isUnavailable
                     ? 'bg-rose-500/10 dark:bg-rose-950/35 border-2 border-rose-500'
                     : 'bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A]'
                 }`}
               >
-                <div className="space-y-3">
-                  {/* Roter Nicht-Verfuegbar-Banner mit X-Icon */}
-                  {isUnavailable && abs && (
-                    <div className="rounded-lg bg-rose-600 text-white px-2.5 py-1.5 text-[11px] font-extrabold flex items-center justify-between gap-1.5 shadow-sm">
-                      <span className="flex items-center gap-1.5 truncate">
-                        <XCircle className="h-4 w-4 shrink-0" />
-                        <span>
-                          Nicht verfuegbar ({USER_ABSENCE_REASON_LABELS[abs.reason]})
-                        </span>
-                      </span>
-                      <span className="text-[10px] font-bold shrink-0">
-                        bis {formatYmdShortDe(abs.endDate)}
-                      </span>
-                    </div>
-                  )}
-
-                  <div className="flex items-start gap-3">
-                    <UserAvatar
-                      avatarUrl={member.avatarUrl}
-                      displayName={member.displayName}
-                      size="xl"
-                      effect={member.avatarEffect}
-                      showStatusDot
-                      status={member.status || 'online'}
-                      online={online}
-                      isAbsent={isUnavailable}
-                      ringBgClass="ring-[#EDEDED] dark:ring-[#323232]"
-                      fallbackBgClass={isUnavailable ? 'bg-rose-700 text-white' : 'bg-[#2E3238] text-white'}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        {(() => {
-                          const nst = getStyledNameProps(member.avatarEffect);
-                          return (
-                            <h3
-                              className={`font-bold text-sm truncate ${nst.className} ${
-                                isUnavailable ? 'text-rose-700 dark:text-rose-300' : ''
-                              }`}
-                              style={nst.style}
-                            >
-                              {member.displayName}
-                            </h3>
-                          );
-                        })()}
-                        <span
-                          style={sysVisual.style}
-                          className="inline-flex items-center gap-0.5 text-[10px] font-extrabold px-2 py-0.5 rounded-full border shadow-sm"
-                        >
-                          {member.role === 'admin' && <Crown className="h-2.5 w-2.5" />}
-                          {sysVisual.label}
-                        </span>
-                        {memberCustomRoles.map((cr) => (
-                          <span
-                            key={`${member._id}_${cr.id}`}
-                            style={getRoleBadgeStyle(cr.colorHex)}
-                            className="inline-flex items-center text-[10px] font-extrabold px-2 py-0.5 rounded-full border shadow-sm"
-                          >
-                            {cr.name}
-                          </span>
-                        ))}
-                        {member.isChild && (
-                          <span className="inline-flex items-center text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/40">
-                            Kind
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[11px] text-[#5C5C5C] dark:text-[#A0A0A0] truncate">
-                        @{member.username}
-                      </div>
-                      <div
-                        className={`text-[11px] font-semibold mt-0.5 ${
-                          isUnavailable
-                            ? 'text-rose-600 dark:text-rose-300'
-                            : online
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : 'text-[#666666] dark:text-[#9A9A9A]'
-                        }`}
-                      >
-                        {presenceText}
-                      </div>
-                      {abs?.note && (
-                        <div className="mt-1 text-[11px] text-rose-600 dark:text-rose-300 font-medium truncate">
-                          „{abs.note}“
-                        </div>
-                      )}
-                      {!abs && member.statusMessage && (
-                        <div className="mt-1 text-[11px] text-[#1473e6] dark:text-[#60A5FA] font-medium truncate">
-                          „{member.statusMessage}“
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Eltern-Anzeige bei Kinderkonten (sofort sichtbar in der Benutzer-Uebersicht) */}
-                  {member.isChild && (
-                    <div className="rounded-lg bg-amber-500/15 border border-amber-500/40 px-2.5 py-2 text-xs text-amber-950 dark:text-amber-200 flex items-start gap-2">
-                      <Users className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
-                      <div className="min-w-0 leading-snug">
-                        <span className="font-bold">Eltern: </span>
-                        {member.parents && member.parents.length > 0 ? (
-                          <span className="font-semibold">
-                            {member.parents.map((p) => p.displayName).join(', ')}
-                          </span>
-                        ) : (
-                          <span className="italic opacity-80">Noch nicht zugewiesen</span>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Kinder-Anzeige bei Elternteilen */}
-                  {!member.isChild && member.children && member.children.length > 0 && (
-                    <div className="rounded-lg bg-sky-500/10 border border-sky-500/30 px-2.5 py-1.5 text-xs text-sky-900 dark:text-sky-200 flex items-start gap-2">
-                      <Users className="h-3.5 w-3.5 text-sky-500 shrink-0 mt-0.5" />
-                      <div className="min-w-0 leading-snug">
-                        <span className="font-bold">Kinder: </span>
-                        <span className="font-semibold">
-                          {member.children.map((c) => c.displayName).join(', ')}
-                        </span>
-                      </div>
-                    </div>
-                  )}
-
-                  {member.bio && (
-                    <p className="text-xs text-[#444444] dark:text-[#CCCCCC] bg-[#E3E3E3] dark:bg-[#2A2A2A] rounded-lg p-2.5 line-clamp-2">
-                      {member.bio}
-                    </p>
-                  )}
-
-                  <div className="space-y-1 text-xs text-[#4A4A4A] dark:text-[#BDBDBD]">
-                    {member.email && (
-                      <div className="flex items-center gap-2 truncate">
-                        <Mail className="h-3.5 w-3.5 text-[#666666] shrink-0" />
-                        <a href={`mailto:${member.email}`} className="hover:text-[#1473e6] truncate">
-                          {member.email}
-                        </a>
-                      </div>
-                    )}
-                    {member.phone && (
-                      <div className="flex items-center gap-2 truncate">
-                        <Phone className="h-3.5 w-3.5 text-[#666666] shrink-0" />
-                        <span>{member.phone}</span>
-                      </div>
-                    )}
-                    {member.location && (
-                      <div className="flex items-center gap-2 truncate">
-                        <MapPin className="h-3.5 w-3.5 text-[#666666] shrink-0" />
-                        <span>{member.location}</span>
-                      </div>
-                    )}
-                    {member.website && (
-                      <div className="flex items-center gap-2 truncate">
-                        <Globe className="h-3.5 w-3.5 text-[#666666] shrink-0" />
-                        <span className="truncate">{member.website}</span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {!isSelf && (
-                  <button
-                    disabled={startingDmId === member._id}
-                    onClick={() => void handleMessageMember(member._id)}
-                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-[#F4F4F4] dark:bg-[#3A3A3A] hover:bg-[#1473e6] hover:text-white hover:border-[#1473e6] py-1.5 text-xs font-semibold transition"
-                  >
-                    <MessageSquare className="h-3.5 w-3.5" />
-                    {startingDmId === member._id ? 'Oeffne Chat...' : 'Direktnachricht senden'}
-                  </button>
+                {/* Optionaler dezenter animierter Hintergrund ueber die gesamte Kachel */}
+                {hasCardBgEffect && (
+                  <ProfileBannerEffect
+                    effect={member.avatarEffect}
+                    accentColor={sysVisual.colorHex}
+                    subtle
+                  />
                 )}
+
+                {/* Animierter Profil-Banner oben (wie in der Benutzer-Ansicht im Chat) */}
+                {hasBannerEffect && (
+                  <div className="relative z-10 h-20 w-full shrink-0 overflow-hidden border-b border-black/10 dark:border-white/10">
+                    <ProfileBannerEffect
+                      effect={member.avatarEffect}
+                      accentColor={sysVisual.colorHex}
+                    />
+                    {isUnavailable && abs && (
+                      <div className="relative z-20 m-2 rounded-lg bg-rose-600/95 text-white px-2.5 py-1 text-[11px] font-extrabold flex items-center justify-between gap-1.5 shadow-sm backdrop-blur-sm">
+                        <span className="flex items-center gap-1.5 truncate">
+                          <XCircle className="h-3.5 w-3.5 shrink-0" />
+                          <span>
+                            Nicht verfuegbar ({USER_ABSENCE_REASON_LABELS[abs.reason]})
+                          </span>
+                        </span>
+                        <span className="text-[10px] font-bold shrink-0">
+                          bis {formatYmdShortDe(abs.endDate)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div
+                  className={`relative z-10 flex-1 flex flex-col justify-between gap-3 ${
+                    hasBannerEffect ? 'px-4 pb-4' : 'p-4'
+                  }`}
+                >
+                  <div className="space-y-3">
+                    {/* Roter Nicht-Verfuegbar-Banner mit X-Icon (ohne Profil-Banner) */}
+                    {!hasBannerEffect && isUnavailable && abs && (
+                      <div className="rounded-lg bg-rose-600 text-white px-2.5 py-1.5 text-[11px] font-extrabold flex items-center justify-between gap-1.5 shadow-sm">
+                        <span className="flex items-center gap-1.5 truncate">
+                          <XCircle className="h-4 w-4 shrink-0" />
+                          <span>
+                            Nicht verfuegbar ({USER_ABSENCE_REASON_LABELS[abs.reason]})
+                          </span>
+                        </span>
+                        <span className="text-[10px] font-bold shrink-0">
+                          bis {formatYmdShortDe(abs.endDate)}
+                        </span>
+                      </div>
+                    )}
+
+                    {hasBannerEffect ? (
+                      <div className="space-y-2">
+                        <div className="-mt-7 flex items-end justify-between gap-2 pl-1">
+                          <div className="relative shrink-0">
+                            <UserAvatar
+                              avatarUrl={member.avatarUrl}
+                              displayName={member.displayName}
+                              size="xl"
+                              effect={member.avatarEffect}
+                              showStatusDot
+                              status={member.status || 'online'}
+                              online={online}
+                              isAbsent={isUnavailable}
+                              ringBgClass="ring-[#EDEDED] dark:ring-[#323232]"
+                              fallbackBgClass={isUnavailable ? 'bg-rose-700 text-white' : 'bg-[#2E3238] text-white'}
+                            />
+                          </div>
+                          <span
+                            className={`mb-0.5 inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10.5px] font-bold border backdrop-blur-sm shrink-0 ${
+                              isUnavailable
+                                ? 'bg-rose-500/15 border-rose-500/40 text-rose-700 dark:text-rose-300'
+                                : online
+                                ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-black/5 dark:bg-white/10 border-black/10 dark:border-white/15 text-[#555] dark:text-[#B5BAC1]'
+                            }`}
+                            title={presenceText}
+                          >
+                            <span className={`h-2 w-2 rounded-full ${dotCls}`} />
+                            <span>{shortStatusLabel}</span>
+                          </span>
+                        </div>
+                        <div className="min-w-0">{identityHeader}</div>
+                      </div>
+                    ) : (
+                      <div className="flex items-start gap-3">
+                        <UserAvatar
+                          avatarUrl={member.avatarUrl}
+                          displayName={member.displayName}
+                          size="xl"
+                          effect={member.avatarEffect}
+                          showStatusDot
+                          status={member.status || 'online'}
+                          online={online}
+                          isAbsent={isUnavailable}
+                          ringBgClass="ring-[#EDEDED] dark:ring-[#323232]"
+                          fallbackBgClass={isUnavailable ? 'bg-rose-700 text-white' : 'bg-[#2E3238] text-white'}
+                        />
+                        <div className="min-w-0 flex-1">{identityHeader}</div>
+                      </div>
+                    )}
+
+                    {/* Eltern-Anzeige bei Kinderkonten (sofort sichtbar in der Benutzer-Uebersicht) */}
+                    {member.isChild && (
+                      <div className="rounded-lg bg-amber-500/15 border border-amber-500/40 px-2.5 py-2 text-xs text-amber-950 dark:text-amber-200 flex items-start gap-2">
+                        <Users className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
+                        <div className="min-w-0 leading-snug">
+                          <span className="font-bold">Eltern: </span>
+                          {member.parents && member.parents.length > 0 ? (
+                            <span className="font-semibold">
+                              {member.parents.map((p) => p.displayName).join(', ')}
+                            </span>
+                          ) : (
+                            <span className="italic opacity-80">Noch nicht zugewiesen</span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Kinder-Anzeige bei Elternteilen */}
+                    {!member.isChild && member.children && member.children.length > 0 && (
+                      <div className="rounded-lg bg-sky-500/10 border border-sky-500/30 px-2.5 py-1.5 text-xs text-sky-900 dark:text-sky-200 flex items-start gap-2">
+                        <Users className="h-3.5 w-3.5 text-sky-500 shrink-0 mt-0.5" />
+                        <div className="min-w-0 leading-snug">
+                          <span className="font-bold">Kinder: </span>
+                          <span className="font-semibold">
+                            {member.children.map((c) => c.displayName).join(', ')}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    {member.bio && (
+                      <p className="text-xs text-[#444444] dark:text-[#CCCCCC] bg-[#E3E3E3]/90 dark:bg-[#2A2A2A]/85 backdrop-blur-[2px] rounded-lg p-2.5 line-clamp-2">
+                        {member.bio}
+                      </p>
+                    )}
+
+                    <div className="space-y-1 text-xs text-[#4A4A4A] dark:text-[#BDBDBD]">
+                      {member.email && (
+                        <div className="flex items-center gap-2 truncate">
+                          <Mail className="h-3.5 w-3.5 text-[#666666] shrink-0" />
+                          <a href={`mailto:${member.email}`} className="hover:text-[#1473e6] truncate">
+                            {member.email}
+                          </a>
+                        </div>
+                      )}
+                      {member.phone && (
+                        <div className="flex items-center gap-2 truncate">
+                          <Phone className="h-3.5 w-3.5 text-[#666666] shrink-0" />
+                          <span>{member.phone}</span>
+                        </div>
+                      )}
+                      {member.location && (
+                        <div className="flex items-center gap-2 truncate">
+                          <MapPin className="h-3.5 w-3.5 text-[#666666] shrink-0" />
+                          <span>{member.location}</span>
+                        </div>
+                      )}
+                      {member.website && (
+                        <div className="flex items-center gap-2 truncate">
+                          <Globe className="h-3.5 w-3.5 text-[#666666] shrink-0" />
+                          <span className="truncate">{member.website}</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {!isSelf && (
+                    <button
+                      disabled={startingDmId === member._id}
+                      onClick={() => void handleMessageMember(member._id)}
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#A8A8A8] dark:border-[#525252] bg-[#F4F4F4]/95 dark:bg-[#3A3A3A]/90 backdrop-blur-[2px] hover:bg-[#1473e6] hover:text-white hover:border-[#1473e6] py-1.5 text-xs font-semibold transition"
+                    >
+                      <MessageSquare className="h-3.5 w-3.5" />
+                      {startingDmId === member._id ? 'Oeffne Chat...' : 'Direktnachricht senden'}
+                    </button>
+                  )}
+                </div>
               </div>
             );
           })}
