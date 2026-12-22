@@ -143,6 +143,7 @@ export function CloudShell({
   const [activeModule, setActiveModule] = useState<ModuleId>('pony');
   const [pendingShiftEventId, setPendingShiftEventId] = useState<string | null>(null);
   const [pendingChatChannelId, setPendingChatChannelId] = useState<string | null>(null);
+  const [pendingTaskTarget, setPendingTaskTarget] = useState<{ boardId: string; cardId: string } | null>(null);
   const [homeTab, setHomeTab] = useState<'pony' | 'dashboard'>('pony');
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -1276,6 +1277,10 @@ export function CloudShell({
                   setPendingShiftEventId(shiftEventId);
                   navigateTo('shifts');
                 }}
+                onOpenTaskCard={(boardId, cardId) => {
+                  setPendingTaskTarget({ boardId, cardId });
+                  navigateTo('tasks');
+                }}
               />
             )}
             {activeModule === 'shifts' && (
@@ -1287,7 +1292,13 @@ export function CloudShell({
             )}
             {activeModule === 'finance' && hasFinanceAccess && <FinanceModule user={user} roleSettings={roleSettings} />}
             {activeModule === 'mail' && <MailModule user={user} />}
-            {activeModule === 'tasks' && <TasksModule user={user} />}
+            {activeModule === 'tasks' && (
+              <TasksModule
+                user={user}
+                initialTaskTarget={pendingTaskTarget}
+                onClearInitialTaskTarget={() => setPendingTaskTarget(null)}
+              />
+            )}
             {activeModule === 'chat' && canChat && (
               <ChatModule
                 user={user}

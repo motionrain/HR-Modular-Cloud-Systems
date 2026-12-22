@@ -295,6 +295,19 @@ export interface CalendarEventRecord {
   category: string;
   /** Verknuepfung zum Eventplaner (automatisch synchronisiertes Event) */
   sourceShiftEventId?: string | null;
+  /** Verknuepfung zu einer Aufgabe aus dem Aufgaben-Board (Kanban) */
+  sourceTaskCardId?: string | null;
+  sourceTaskBoardId?: string | null;
+  sourceTaskBoardName?: string | null;
+  sourceTaskColumnId?: string | null;
+  sourceTaskColumnTitle?: string | null;
+  sourceTaskPriority?: TaskPriority | null;
+  sourceTaskDone?: boolean;
+  sourceTaskHasDueDate?: boolean;
+  sourceTaskChecklistDone?: number;
+  sourceTaskChecklistTotal?: number;
+  sourceTaskAssignees?: string[];
+  sourceTaskLabels?: string[];
   createdBy: string;
   createdByName: string;
   createdAt: string;

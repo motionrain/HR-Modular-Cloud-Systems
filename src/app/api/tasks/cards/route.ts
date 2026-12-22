@@ -56,6 +56,7 @@ export async function POST(req: NextRequest) {
 
     await taskCards.insertOne(card);
     publishRealtimeEvent({ topic: 'tasks', action: 'card_created', actorId: user._id });
+    publishRealtimeEvent({ topic: 'calendar', action: 'task_created', actorId: user._id });
     return NextResponse.json({ card }, { status: 201 });
   } catch (err) {
     console.error('POST /api/tasks/cards error:', err);

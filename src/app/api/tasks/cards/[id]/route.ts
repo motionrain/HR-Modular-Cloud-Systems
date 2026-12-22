@@ -44,6 +44,7 @@ export async function PATCH(
     await taskCards.updateOne({ _id: id }, { $set: updates });
     const updated = await taskCards.findOne({ _id: id });
     publishRealtimeEvent({ topic: 'tasks', action: 'card_updated', actorId: user._id });
+    publishRealtimeEvent({ topic: 'calendar', action: 'task_updated', actorId: user._id });
     return NextResponse.json({ card: updated });
   } catch (err) {
     console.error('PATCH /api/tasks/cards/[id] error:', err);
@@ -72,6 +73,7 @@ export async function DELETE(
     }
     await taskCards.deleteOne({ _id: id });
     publishRealtimeEvent({ topic: 'tasks', action: 'card_deleted', actorId: user._id });
+    publishRealtimeEvent({ topic: 'calendar', action: 'task_deleted', actorId: user._id });
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error('DELETE /api/tasks/cards/[id] error:', err);

@@ -61,6 +61,7 @@ export async function PATCH(
     );
     const updated = await taskBoards.findOne({ _id: id });
     publishRealtimeEvent({ topic: 'tasks', action: 'board_updated', actorId: user._id });
+    publishRealtimeEvent({ topic: 'calendar', action: 'task_board_updated', actorId: user._id });
     return NextResponse.json({ board: updated });
   } catch (err) {
     console.error('PATCH /api/tasks/boards/[id] error:', err);
@@ -94,6 +95,7 @@ export async function DELETE(
 
     await Promise.all([taskCards.deleteMany({ boardId: id }), taskBoards.deleteOne({ _id: id })]);
     publishRealtimeEvent({ topic: 'tasks', action: 'board_deleted', actorId: user._id });
+    publishRealtimeEvent({ topic: 'calendar', action: 'task_board_deleted', actorId: user._id });
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error('DELETE /api/tasks/boards/[id] error:', err);

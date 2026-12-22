@@ -52,7 +52,15 @@ const PRIORITY_META: Record<TaskPriority, { label: string; cls: string }> = {
   },
 };
 
-export function TasksModule({ user }: { user: PublicUser }) {
+export function TasksModule({
+  user,
+  initialTaskTarget = null,
+  onClearInitialTaskTarget,
+}: {
+  user: PublicUser;
+  initialTaskTarget?: { boardId: string; cardId: string } | null;
+  onClearInitialTaskTarget?: () => void;
+}) {
   const [boards, setBoards] = useState<TaskBoardRecord[]>([]);
   const [activeBoardId, setActiveBoardId] = useState<string | null>(null);
   const [mobileColId, setMobileColId] = useState<string | null>(null);
@@ -66,6 +74,7 @@ export function TasksModule({ user }: { user: PublicUser }) {
   const [dragOverColId, setDragOverColId] = useState<string | null>(null);
   const [addingColId, setAddingColId] = useState<string | null>(null);
   const [quickTitle, setQuickTitle] = useState('');
+  const [quickDueDate, setQuickDueDate] = useState('');
   const [addingColumn, setAddingColumn] = useState(false);
   const [newColTitle, setNewColTitle] = useState('');
   const [addingBoard, setAddingBoard] = useState(false);
@@ -204,11 +213,13 @@ export function TasksModule({ user }: { user: PublicUser }) {
         boardId: activeBoard._id,
         columnId,
         title: quickTitle.trim(),
+        dueDate: quickDueDate ? `${quickDueDate}T12:00:00.000Z` : null,
         assigneeIds: [user._id],
       }),
     });
     if (res.ok) {
       setQuickTitle('');
+      setQuickDueDate('');
       setAddingColId(null);
       await loadData();
     }
@@ -227,7 +238,7 @@ export function TasksModule({ user }: { user: PublicUser }) {
     });
   };
 
-  const openCardModal = (card: TaskCardRecord) => {
+  const openCardModal = useCallback((card: TaskCardRecord) => {
     setSelectedCard(card);
     setEditColumnId(card.columnId);
     setEditTitle(card.title);
@@ -238,7 +249,19 @@ export function TasksModule({ user }: { user: PublicUser }) {
     setEditAssignees(card.assigneeIds || []);
     setEditChecklist(card.checklist || []);
     setNewCheckItem('');
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!initialTaskTarget || loading) return;
+    if (initialTaskTarget.boardId && boards.some((b) => b._id === initialTaskTarget.boardId)) {
+      setActiveBoardId(initialTaskTarget.boardId);
+    }
+    const targetCard = cards.find((c) => c._id === initialTaskTarget.cardId);
+    if (targetCard) {
+      openCardModal(targetCard);
+      onClearInitialTaskTarget?.();
+    }
+  }, [initialTaskTarget, loading, boards, cards, openCardModal, onClearInitialTaskTarget]);
 
   const handleSaveCard = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -257,7 +280,7 @@ export function TasksModule({ user }: { user: PublicUser }) {
           title: editTitle.trim(),
           description: editDesc,
           priority: editPriority,
-          dueDate: editDueDate ? new Date(editDueDate).toISOString() : null,
+          dueDate: editDueDate ? `${editDueDate}T12:00:00.000Z` : null,
           labels,
           assigneeIds: editAssignees,
           checklist: editChecklist,
@@ -578,6 +601,15 @@ export function TasksModule({ user }: { user: PublicUser }) {
                       className="w-full rounded-xl border border-[#A8A8A8] dark:border-[#505662] bg-white dark:bg-[#1E2126] p-2.5 text-sm outline-none resize-none"
                     />
                     <div className="flex items-center gap-2">
+                      <label className="text-[11px] font-bold opacity-80 shrink-0">Termin (optional):</label>
+                      <input
+                        type="date"
+                        value={quickDueDate}
+                        onChange={(e) => setQuickDueDate(e.target.value)}
+                        className="flex-1 rounded-xl border border-[#A8A8A8] dark:border-[#505662] bg-white dark:bg-[#1E2126] px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div className="flex items-center gap-2">
                       <button
                         type="submit"
                         className="flex-1 rounded-xl bg-[#1473e6] hover:bg-[#0d66d0] text-white text-sm font-bold py-2.5"
@@ -599,6 +631,7 @@ export function TasksModule({ user }: { user: PublicUser }) {
                     onClick={() => {
                       setAddingColId(activeMobileCol.id);
                       setQuickTitle('');
+                      setQuickDueDate('');
                     }}
                     className="w-full min-h-[46px] rounded-2xl bg-[#1473e6] hover:bg-[#0d66d0] active:scale-[0.99] text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-sm transition shrink-0"
                   >
@@ -962,6 +995,16 @@ export function TasksModule({ user }: { user: PublicUser }) {
                         className="w-full rounded-lg border border-[#1473e6] bg-white dark:bg-[#262626] p-2 text-xs outline-none resize-none"
                       />
                       <div className="flex items-center gap-1.5">
+                        <span className="text-[10.5px] font-semibold opacity-75 shrink-0">Termin:</span>
+                        <input
+                          type="date"
+                          value={quickDueDate}
+                          onChange={(e) => setQuickDueDate(e.target.value)}
+                          title="Optionales Fälligkeitsdatum (erscheint direkt im Team-Kalender)"
+                          className="flex-1 min-w-0 rounded-lg border border-[#B0B0B0] dark:border-[#525660] bg-white dark:bg-[#262626] px-2 py-1 text-[11px]"
+                        />
+                      </div>
+                      <div className="flex items-center gap-1.5">
                         <button
                           type="submit"
                           className="rounded-lg bg-[#1473e6] text-white text-xs font-semibold px-3 py-1.5"
@@ -982,6 +1025,7 @@ export function TasksModule({ user }: { user: PublicUser }) {
                       onClick={() => {
                         setAddingColId(col.id);
                         setQuickTitle('');
+                        setQuickDueDate('');
                       }}
                       className="w-full flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold text-[#4A4A4A] dark:text-[#BDBDBD] hover:bg-[#D4D4D4] dark:hover:bg-[#3B3B3B] transition shrink-0"
                     >
@@ -1130,7 +1174,9 @@ export function TasksModule({ user }: { user: PublicUser }) {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">Fälligkeitsdatum</label>
+                  <label className="block text-xs font-bold mb-1">
+                    Fälligkeitsdatum <span className="font-normal text-[#1473e6] dark:text-[#60A5FA]">(→ Kalender)</span>
+                  </label>
                   <input
                     type="date"
                     value={editDueDate}
