@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link2, Search, Upload, X } from 'lucide-react';
 import { GIF_QUICK_CATEGORIES } from '@/lib/chat-gifs';
 import { GifProviderId } from '@/types';
+import { DiscordEmoji } from '@/components/chat/DiscordEmoji';
 
 interface GifResultItem {
   id: string;
@@ -23,12 +24,15 @@ export function GifPickerPopover({
   onClose,
   onSwitchToEmoji,
   isAdmin,
+  variant = 'floating',
 }: {
   onSelectGif: (gifUrl: string, title: string) => void;
   onClose: () => void;
   onSwitchToEmoji?: () => void;
   isAdmin?: boolean;
+  variant?: 'floating' | 'docked';
 }) {
+  const isDocked = variant === 'docked';
   const [query, setQuery] = useState('');
   const [selectedProvider, setSelectedProvider] = useState<'auto' | GifProviderId | 'local'>('auto');
   const [availableProviders, setAvailableProviders] = useState<ProviderOption[]>([]);
@@ -123,27 +127,47 @@ export function GifPickerPopover({
 
   return (
     <>
-      <div className="fixed inset-0 z-40 bg-black/45 sm:bg-transparent" onClick={onClose} />
+      {!isDocked && (
+        <div className="fixed inset-0 z-40 bg-black/45 sm:bg-transparent" onClick={onClose} />
+      )}
       <div
         data-no-page-swipe="true"
-        className="fixed inset-x-0 bottom-0 sm:inset-x-auto sm:absolute sm:bottom-14 sm:right-0 w-full sm:w-[410px] rounded-t-3xl sm:rounded-2xl bg-[#EDEDED] dark:bg-[#23262C] border-t-2 sm:border border-[#A8A8A8] dark:border-[#444A54] shadow-2xl overflow-hidden z-50 pb-safe flex flex-col max-h-[74dvh] sm:max-h-[490px]"
+        className={
+          isDocked
+            ? 'w-full h-[min(330px,44dvh)] min-h-[255px] bg-[#E8E9EC] dark:bg-[#1E2126] border-t border-[#C4C4C4] dark:border-[#363B44] overflow-hidden flex flex-col shrink-0'
+            : 'fixed inset-x-0 bottom-0 sm:inset-x-auto sm:absolute sm:bottom-14 sm:right-0 w-full sm:w-[410px] rounded-t-3xl sm:rounded-2xl bg-[#EDEDED] dark:bg-[#23262C] border-t-2 sm:border border-[#A8A8A8] dark:border-[#444A54] shadow-2xl overflow-hidden z-50 pb-safe flex flex-col max-h-[74dvh] sm:max-h-[490px]'
+        }
       >
-        {/* Top Bar: Emojis | GIFs Tabs + Upload/Link + Close */}
-        <div className="px-3 pt-2.5 pb-2 bg-[#E0E0E0] dark:bg-[#1B1E23] border-b border-[#C4C4C4] dark:border-[#363B44] space-y-2 shrink-0">
+        {/* Top Bar: Griffleiste (mobil) + Emojis | GIFs Tabs + Upload/Link + Close */}
+        <div
+          className={`bg-[#E0E0E0] dark:bg-[#1B1E23] border-b border-[#C4C4C4] dark:border-[#363B44] shrink-0 ${
+            isDocked ? 'px-2.5 pt-1.5 pb-1.5 space-y-1.5' : 'px-3 pt-2.5 pb-2 space-y-2'
+          }`}
+        >
+          {isDocked && (
+            <div className="flex justify-center">
+              <span className="h-1 w-9 rounded-full bg-black/20 dark:bg-white/20" />
+            </div>
+          )}
           <div className="flex items-center justify-between gap-2">
-            <div className="inline-flex rounded-xl bg-[#CCCCCC] dark:bg-[#2A2E36] p-0.5">
+            <div
+              className={`rounded-xl bg-[#CCCCCC] dark:bg-[#2A2E36] p-0.5 ${
+                isDocked && onSwitchToEmoji ? 'flex-1 grid grid-cols-2 gap-0.5' : 'inline-flex'
+              }`}
+            >
               {onSwitchToEmoji && (
                 <button
                   type="button"
                   onClick={onSwitchToEmoji}
-                  className="px-3 py-1 rounded-lg text-xs font-extrabold text-[#333333] dark:text-[#CBD5E1] hover:bg-black/5 dark:hover:bg-white/10"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1 rounded-lg text-xs font-extrabold text-[#333333] dark:text-[#CBD5E1] hover:bg-black/5 dark:hover:bg-white/10"
                 >
-                  😀 Emojis
+                  <DiscordEmoji emoji="😀" className="h-4 w-4" />
+                  <span>Emojis</span>
                 </button>
               )}
               <button
                 type="button"
-                className="px-3 py-1 rounded-lg text-xs font-extrabold bg-[#1473e6] text-white shadow-sm"
+                className="inline-flex items-center justify-center px-3 py-1 rounded-lg text-xs font-extrabold bg-[#1473e6] text-white shadow-sm"
               >
                 GIFs
               </button>
@@ -281,7 +305,7 @@ export function GifPickerPopover({
         </div>
 
         {/* GIF Grid */}
-        <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
+        <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2">
           {error && (
             <div className="rounded-xl bg-rose-500/15 border border-rose-500/40 px-3 py-2 text-xs text-rose-600 dark:text-rose-300 font-semibold">
               {error}

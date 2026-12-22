@@ -11,7 +11,9 @@ import { DISCORD_EMOJI_REGEX, getTwemojiSvgUrl } from '@/lib/twemoji';
 
 export interface DiscordChatComposerHandle {
   focus: () => void;
-  insertText: (text: string) => void;
+  blur: () => void;
+  insertText: (text: string, options?: { focus?: boolean }) => void;
+  deleteBackward: () => void;
 }
 
 export interface DiscordChatComposerInputProps {
@@ -20,6 +22,7 @@ export interface DiscordChatComposerInputProps {
   onSubmit?: () => void;
   onArrowUpWhenEmpty?: () => void;
   onEscape?: () => void;
+  onFocus?: () => void;
   placeholder?: string;
   disabled?: boolean;
   autoFocus?: boolean;
@@ -192,6 +195,7 @@ export const DiscordChatComposerInput = forwardRef<
     onSubmit,
     onArrowUpWhenEmpty,
     onEscape,
+    onFocus,
     placeholder = '',
     disabled = false,
     autoFocus = false,
@@ -249,10 +253,12 @@ export const DiscordChatComposerInput = forwardRef<
   }, [autoFocus, disabled, saveSelection]);
 
   const insertTextAtCaret = useCallback(
-    (rawText: string) => {
+    (rawText: string, shouldFocus = true) => {
       const el = editorRef.current;
       if (!el || disabled) return;
-      el.focus();
+      if (shouldFocus) {
+        el.focus();
+      }
 
       const sel = window.getSelection();
       let range: Range | null = null;
@@ -272,7 +278,7 @@ export const DiscordChatComposerInput = forwardRef<
       const lastNode = frag.lastChild;
       range.insertNode(frag);
 
-      if (lastNode && sel) {
+      if (lastNode) {
         const after = document.createRange();
         if (lastNode.nodeType === Node.TEXT_NODE) {
           after.setStart(lastNode, (lastNode.textContent || '').length);
@@ -280,9 +286,11 @@ export const DiscordChatComposerInput = forwardRef<
           after.setStartAfter(lastNode);
         }
         after.collapse(true);
-        sel.removeAllRanges();
-        sel.addRange(after);
         savedRangeRef.current = after.cloneRange();
+        if (shouldFocus && sel) {
+          sel.removeAllRanges();
+          sel.addRange(after);
+        }
       }
 
       const serialized = serializeEditorDom(el);
@@ -291,6 +299,40 @@ export const DiscordChatComposerInput = forwardRef<
     },
     [disabled, onChange]
   );
+
+  const deleteBackwardAtCaret = useCallback(() => {
+    const el = editorRef.current;
+    if (!el || disabled) return;
+
+    const currentText = serializeEditorDom(el);
+    if (!currentText) return;
+
+    // Emoji-sicheres Rueckwaertsloeschen (inkl. ZWJ-/Hautton-/Flaggen-Emojis) ohne Fokus-Wechsel
+    DISCORD_EMOJI_REGEX.lastIndex = 0;
+    const emojiMatches = currentText.match(DISCORD_EMOJI_REGEX);
+    let nextText = '';
+    if (emojiMatches && emojiMatches.length > 0) {
+      const lastEmoji = emojiMatches[emojiMatches.length - 1];
+      if (currentText.endsWith(lastEmoji)) {
+        nextText = currentText.slice(0, currentText.length - lastEmoji.length);
+      } else {
+        const chars = Array.from(currentText);
+        chars.pop();
+        nextText = chars.join('');
+      }
+    } else {
+      const chars = Array.from(currentText);
+      chars.pop();
+      nextText = chars.join('');
+    }
+
+    syncDomFromValue(nextText, false);
+    const endRange = document.createRange();
+    endRange.selectNodeContents(el);
+    endRange.collapse(false);
+    savedRangeRef.current = endRange;
+    onChange(nextText);
+  }, [disabled, onChange, syncDomFromValue]);
 
   useImperativeHandle(
     ref,
@@ -309,11 +351,20 @@ export const DiscordChatComposerInput = forwardRef<
           placeCaretAtEnd(el);
         }
       },
-      insertText: (text: string) => {
-        insertTextAtCaret(text);
+      blur: () => {
+        const el = editorRef.current;
+        if (!el) return;
+        saveSelection();
+        el.blur();
+      },
+      insertText: (text: string, options?: { focus?: boolean }) => {
+        insertTextAtCaret(text, options?.focus !== false);
+      },
+      deleteBackward: () => {
+        deleteBackwardAtCaret();
       },
     }),
-    [disabled, insertTextAtCaret]
+    [disabled, saveSelection, insertTextAtCaret, deleteBackwardAtCaret]
   );
 
   const handleInput = () => {
@@ -384,6 +435,7 @@ export const DiscordChatComposerInput = forwardRef<
         onKeyDown={handleKeyDown}
         onKeyUp={saveSelection}
         onMouseUp={saveSelection}
+        onFocus={() => onFocus?.()}
         onBlur={saveSelection}
         onPaste={handlePaste}
         onCompositionStart={() => {

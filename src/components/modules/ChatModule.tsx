@@ -31,6 +31,7 @@ import {
   Settings2,
   VolumeX,
   AlertTriangle,
+  Keyboard,
 } from 'lucide-react';
 import { ChatCategory, ChatChannel, ChatMessage, ChatWarningRecord, CloudNode, PublicUser, RoleManagerSettings, UserAvatarEffectConfig, UserRole } from '@/types';
 import { subscribeRealtimeTopics } from '@/lib/realtime-client';
@@ -136,6 +137,30 @@ export function ChatModule({ user, roleSettings = null, initialChannelId, onClea
   const [chatSearchOpen, setChatSearchOpen] = useState(false);
   const [chatSearchQuery, setChatSearchQuery] = useState('');
   const [pickerMode, setPickerMode] = useState<'none' | 'emoji' | 'gif'>('none');
+  const [isMobileViewport, setIsMobileViewport] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const sync = () => setIsMobileViewport(mq.matches);
+    sync();
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', sync);
+      return () => mq.removeEventListener('change', sync);
+    }
+    mq.addListener(sync);
+    return () => mq.removeListener(sync);
+  }, []);
+
+  // Wenn das Emoji-/GIF-Panel auf dem Handy unter dem Eingabefeld aufklappt,
+  // die letzte Nachricht direkt ueber der Eingabeleiste sichtbar halten.
+  useEffect(() => {
+    if (!isMobileViewport || pickerMode === 'none') return;
+    const t = window.setTimeout(() => {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [isMobileViewport, pickerMode]);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [newModalMode, setNewModalMode] = useState<'channel' | 'group' | 'direct' | null>(null);
   const [newModalCategoryId, setNewModalCategoryId] = useState<string | null>(null);
@@ -344,6 +369,7 @@ export function ChatModule({ user, roleSettings = null, initialChannelId, onClea
     setReplyTarget(null);
     setEditingMsgId(null);
     setEditDraft('');
+    setPickerMode('none');
     setChatSearchOpen(false);
     setChatSearchQuery('');
     void loadMessages(activeChannelId, false);
@@ -2356,12 +2382,13 @@ export function ChatModule({ user, roleSettings = null, initialChannelId, onClea
                 </>
               )}
 
-              {/* Emoji & GIF Picker */}
-              {pickerMode === 'emoji' && (
+              {/* Desktop: schwebender Emoji- & GIF-Picker ueber der Eingabeleiste */}
+              {!isMobileViewport && pickerMode === 'emoji' && (
                 <EmojiPickerPopover
+                  variant="floating"
                   onSelect={(em) => {
                     if (inputRef.current) {
-                      inputRef.current.insertText(em);
+                      inputRef.current.insertText(em, { focus: true });
                     } else {
                       setDraft((prev) => `${prev}${em}`);
                     }
@@ -2371,8 +2398,9 @@ export function ChatModule({ user, roleSettings = null, initialChannelId, onClea
                 />
               )}
 
-              {pickerMode === 'gif' && (
+              {!isMobileViewport && pickerMode === 'gif' && (
                 <GifPickerPopover
+                  variant="floating"
                   isAdmin={user.role === 'admin'}
                   onSelectGif={(url, title) => void handleSendGif(url, title)}
                   onSwitchToEmoji={() => setPickerMode('emoji')}
@@ -2421,6 +2449,11 @@ export function ChatModule({ user, roleSettings = null, initialChannelId, onClea
                     value={draft}
                     onChange={setDraft}
                     maxHeightClass="max-h-[180px]"
+                    onFocus={() => {
+                      if (isMobileViewport && pickerMode !== 'none') {
+                        setPickerMode('none');
+                      }
+                    }}
                     onSubmit={() => void handleSend()}
                     onArrowUpWhenEmpty={() => {
                       if (editingMsgId) return;
@@ -2440,12 +2473,20 @@ export function ChatModule({ user, roleSettings = null, initialChannelId, onClea
                     }
                   />
 
-                  {/* GIF Button (wie bei Discord!) */}
+                  {/* GIF Button (wie bei Discord: tauscht auf dem Handy gegen die Tastatur) */}
                   <button
                     type="button"
                     onClick={() => {
                       setAttachMenuOpen(false);
-                      setPickerMode((m) => (m === 'gif' ? 'none' : 'gif'));
+                      if (pickerMode === 'gif') {
+                        setPickerMode('none');
+                        if (isMobileViewport) {
+                          window.setTimeout(() => inputRef.current?.focus(), 20);
+                        }
+                      } else {
+                        if (isMobileViewport) inputRef.current?.blur();
+                        setPickerMode('gif');
+                      }
                     }}
                     className={`h-8 px-2 rounded-lg text-[11px] font-black tracking-wide shrink-0 transition border mb-0.5 ${
                       pickerMode === 'gif'
@@ -2457,22 +2498,42 @@ export function ChatModule({ user, roleSettings = null, initialChannelId, onClea
                     GIF
                   </button>
 
-                  {/* Emoji Button */}
+                  {/* Emoji / Tastatur Umschalt-Button (wie bei Discord!) */}
                   <button
                     type="button"
                     onClick={() => {
                       setAttachMenuOpen(false);
-                      setPickerMode((m) => (m === 'emoji' ? 'none' : 'emoji'));
+                      if (pickerMode === 'emoji') {
+                        setPickerMode('none');
+                        if (isMobileViewport) {
+                          window.setTimeout(() => inputRef.current?.focus(), 20);
+                        }
+                      } else {
+                        if (isMobileViewport) inputRef.current?.blur();
+                        setPickerMode('emoji');
+                      }
                     }}
                     className={`h-8 w-8 rounded-full flex items-center justify-center shrink-0 transition mb-0.5 ${
                       pickerMode === 'emoji'
                         ? 'bg-[#1473e6] text-white'
                         : 'text-[#555555] dark:text-[#B5BAC1] hover:bg-black/10 dark:hover:bg-white/10'
                     }`}
-                    title="Emoji einfügen"
-                    aria-label="Emoji einfügen"
+                    title={
+                      isMobileViewport && pickerMode === 'emoji'
+                        ? 'Zur Tastatur wechseln'
+                        : 'Emoji einfügen'
+                    }
+                    aria-label={
+                      isMobileViewport && pickerMode === 'emoji'
+                        ? 'Zur Tastatur wechseln'
+                        : 'Emoji einfügen'
+                    }
                   >
-                    <Smile className="h-5 w-5" />
+                    {isMobileViewport && pickerMode === 'emoji' ? (
+                      <Keyboard className="h-5 w-5" />
+                    ) : (
+                      <Smile className="h-5 w-5" />
+                    )}
                   </button>
                 </div>
 
@@ -2489,6 +2550,33 @@ export function ChatModule({ user, roleSettings = null, initialChannelId, onClea
               </div>
               )}
             </form>
+
+            {/* Mobil: Eingedocktes Emoji-/GIF-Panel UNTER dem Eingabefeld (tauscht Platz mit der Tastatur wie bei Discord!) */}
+            {isMobileViewport && !myModeration.isMuted && pickerMode === 'emoji' && (
+              <EmojiPickerPopover
+                variant="docked"
+                onSelect={(em) => {
+                  if (inputRef.current) {
+                    inputRef.current.insertText(em, { focus: false });
+                  } else {
+                    setDraft((prev) => `${prev}${em}`);
+                  }
+                }}
+                onDeleteBackward={() => inputRef.current?.deleteBackward()}
+                onSwitchToGif={() => setPickerMode('gif')}
+                onClose={() => setPickerMode('none')}
+              />
+            )}
+
+            {isMobileViewport && !myModeration.isMuted && pickerMode === 'gif' && (
+              <GifPickerPopover
+                variant="docked"
+                isAdmin={user.role === 'admin'}
+                onSelectGif={(url, title) => void handleSendGif(url, title)}
+                onSwitchToEmoji={() => setPickerMode('emoji')}
+                onClose={() => setPickerMode('none')}
+              />
+            )}
           </>
         )}
       </section>

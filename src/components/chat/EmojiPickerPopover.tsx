@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Clock, Search, X } from 'lucide-react';
+import { Clock, Delete, Search, X } from 'lucide-react';
 import { DiscordEmoji } from '@/components/chat/DiscordEmoji';
 
 interface EmojiEntry {
@@ -369,11 +369,16 @@ export function EmojiPickerPopover({
   onSelect,
   onClose,
   onSwitchToGif,
+  onDeleteBackward,
+  variant = 'floating',
 }: {
   onSelect: (emoji: string) => void;
   onClose: () => void;
   onSwitchToGif?: () => void;
+  onDeleteBackward?: () => void;
+  variant?: 'floating' | 'docked';
 }) {
+  const isDocked = variant === 'docked';
   const [groupId, setGroupId] = useState<string>('smileys');
   const [query, setQuery] = useState<string>('');
   const [recent, setRecent] = useState<string[]>([]);
@@ -424,27 +429,46 @@ export function EmojiPickerPopover({
 
   return (
     <>
-      <div className="fixed inset-0 z-40 bg-black/45 sm:bg-transparent" onClick={onClose} />
+      {!isDocked && (
+        <div className="fixed inset-0 z-40 bg-black/45 sm:bg-transparent" onClick={onClose} />
+      )}
       <div
         data-no-page-swipe="true"
-        className="fixed inset-x-0 bottom-0 sm:inset-x-auto sm:absolute sm:bottom-14 sm:right-0 w-full sm:w-[370px] rounded-t-3xl sm:rounded-2xl bg-[#EDEDED] dark:bg-[#23262C] border-t-2 sm:border border-[#A8A8A8] dark:border-[#444A54] shadow-2xl overflow-hidden z-50 pb-safe flex flex-col max-h-[68dvh] sm:max-h-[430px]"
+        className={
+          isDocked
+            ? 'w-full h-[min(320px,42dvh)] min-h-[245px] bg-[#E8E9EC] dark:bg-[#1E2126] border-t border-[#C4C4C4] dark:border-[#363B44] overflow-hidden flex flex-col shrink-0 select-none'
+            : 'fixed inset-x-0 bottom-0 sm:inset-x-auto sm:absolute sm:bottom-14 sm:right-0 w-full sm:w-[370px] rounded-t-3xl sm:rounded-2xl bg-[#EDEDED] dark:bg-[#23262C] border-t-2 sm:border border-[#A8A8A8] dark:border-[#444A54] shadow-2xl overflow-hidden z-50 pb-safe flex flex-col max-h-[68dvh] sm:max-h-[430px]'
+        }
       >
-        {/* Discord-Style Top Bar: Emojis | GIFs Tabs + Close */}
-        <div className="px-3 pt-2.5 pb-2 bg-[#E0E0E0] dark:bg-[#1B1E23] border-b border-[#C4C4C4] dark:border-[#363B44] space-y-2 shrink-0">
+        {/* Discord-Style Top Bar: Griffleiste (mobil) + Emojis | GIFs Tabs + Close */}
+        <div
+          className={`bg-[#E0E0E0] dark:bg-[#1B1E23] border-b border-[#C4C4C4] dark:border-[#363B44] shrink-0 ${
+            isDocked ? 'px-2.5 pt-1.5 pb-1.5 space-y-1.5' : 'px-3 pt-2.5 pb-2 space-y-2'
+          }`}
+        >
+          {isDocked && (
+            <div className="flex justify-center">
+              <span className="h-1 w-9 rounded-full bg-black/20 dark:bg-white/20" />
+            </div>
+          )}
           <div className="flex items-center justify-between gap-2">
-            <div className="inline-flex rounded-xl bg-[#CCCCCC] dark:bg-[#2A2E36] p-0.5">
+            <div
+              className={`rounded-xl bg-[#CCCCCC] dark:bg-[#2A2E36] p-0.5 ${
+                isDocked && onSwitchToGif ? 'flex-1 grid grid-cols-2 gap-0.5' : 'inline-flex'
+              }`}
+            >
               <button
                 type="button"
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-extrabold bg-[#1473e6] text-white shadow-sm"
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-1 rounded-lg text-xs font-extrabold bg-[#1473e6] text-white shadow-sm"
               >
                 <DiscordEmoji emoji="😀" className="h-4 w-4" />
-                <span>Discord Emojis</span>
+                <span>{isDocked ? 'Emojis' : 'Discord Emojis'}</span>
               </button>
               {onSwitchToGif && (
                 <button
                   type="button"
                   onClick={onSwitchToGif}
-                  className="px-3 py-1 rounded-lg text-xs font-extrabold text-[#333333] dark:text-[#CBD5E1] hover:bg-black/5 dark:hover:bg-white/10"
+                  className="inline-flex items-center justify-center px-3 py-1 rounded-lg text-xs font-extrabold text-[#333333] dark:text-[#CBD5E1] hover:bg-black/5 dark:hover:bg-white/10"
                 >
                   GIFs
                 </button>
@@ -453,8 +477,8 @@ export function EmojiPickerPopover({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg hover:bg-black/10 dark:hover:bg-white/10"
-              aria-label="Emoji-Auswahl schliessen"
+              className="p-1.5 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 shrink-0"
+              aria-label="Emoji-Auswahl schließen"
             >
               <X className="h-4 w-4" />
             </button>
@@ -483,7 +507,7 @@ export function EmojiPickerPopover({
         </div>
 
         {/* Emoji-Gitter */}
-        <div className="flex-1 overflow-y-auto p-2.5 space-y-3">
+        <div className={isDocked ? "flex-1 min-h-0 overflow-y-auto p-2 space-y-2" : "flex-1 overflow-y-auto p-2.5 space-y-3"}>
           {query.trim() ? (
             <div>
               <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#5A5A5A] dark:text-[#9CA3AF] px-1 mb-1.5">
@@ -494,14 +518,14 @@ export function EmojiPickerPopover({
                   Kein Emoji fuer „{query}“ gefunden.
                 </div>
               ) : (
-                <div className="grid grid-cols-7 sm:grid-cols-8 gap-1">
+                <div className={isDocked ? "grid grid-cols-8 gap-0.5" : "grid grid-cols-7 sm:grid-cols-8 gap-1"}>
                   {searchResults.map((item) => (
                     <button
                       key={item.e}
                       type="button"
                       onClick={() => handlePick(item.e)}
                       title={item.k}
-                      className="h-11 sm:h-10 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center transition"
+                      className={isDocked ? "h-10 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center transition" : "h-11 sm:h-10 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center transition"}
                     >
                       <DiscordEmoji emoji={item.e} className="h-7 w-7 sm:h-6 sm:w-6" title={item.k} />
                     </button>
@@ -521,13 +545,13 @@ export function EmojiPickerPopover({
                       Noch keine Emojis verwendet — tippe unten auf eine Kategorie!
                     </div>
                   ) : (
-                    <div className="grid grid-cols-7 sm:grid-cols-8 gap-1">
+                    <div className={isDocked ? "grid grid-cols-8 gap-0.5" : "grid grid-cols-7 sm:grid-cols-8 gap-1"}>
                       {recent.map((emoji) => (
                         <button
                           key={emoji}
                           type="button"
                           onClick={() => handlePick(emoji)}
-                          className="h-11 sm:h-10 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center transition"
+                          className={isDocked ? "h-10 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center transition" : "h-11 sm:h-10 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center transition"}
                         >
                           <DiscordEmoji emoji={emoji} className="h-7 w-7 sm:h-6 sm:w-6" />
                         </button>
@@ -542,13 +566,13 @@ export function EmojiPickerPopover({
                       <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#5A5A5A] dark:text-[#9CA3AF] px-1 mb-1">
                         Zuletzt genutzt
                       </div>
-                      <div className="grid grid-cols-7 sm:grid-cols-8 gap-1">
+                      <div className={isDocked ? "grid grid-cols-8 gap-0.5" : "grid grid-cols-7 sm:grid-cols-8 gap-1"}>
                         {recent.slice(0, 8).map((emoji) => (
                           <button
                             key={`rec_${emoji}`}
                             type="button"
                             onClick={() => handlePick(emoji)}
-                            className="h-11 sm:h-10 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center transition"
+                            className={isDocked ? "h-10 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center transition" : "h-11 sm:h-10 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center transition"}
                           >
                             <DiscordEmoji emoji={emoji} className="h-7 w-7 sm:h-6 sm:w-6" />
                           </button>
@@ -559,14 +583,14 @@ export function EmojiPickerPopover({
                   <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#5A5A5A] dark:text-[#9CA3AF] px-1 mb-1.5">
                     {activeGroup.label}
                   </div>
-                  <div className="grid grid-cols-7 sm:grid-cols-8 gap-1">
+                  <div className={isDocked ? "grid grid-cols-8 gap-0.5" : "grid grid-cols-7 sm:grid-cols-8 gap-1"}>
                     {activeGroup.items.map((item, idx) => (
                       <button
                         key={`${item.e}_${idx}`}
                         type="button"
                         onClick={() => handlePick(item.e)}
                         title={item.k}
-                        className="h-11 sm:h-10 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center transition"
+                        className={isDocked ? "h-10 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center transition" : "h-11 sm:h-10 rounded-xl hover:bg-[#D4D4D4] dark:hover:bg-[#353A44] active:scale-90 flex items-center justify-center transition"}
                       >
                         <DiscordEmoji emoji={item.e} className="h-7 w-7 sm:h-6 sm:w-6" title={item.k} />
                       </button>
@@ -608,6 +632,17 @@ export function EmojiPickerPopover({
                 <DiscordEmoji emoji={g.icon} className="h-5 w-5" title={g.label} />
               </button>
             ))}
+            {onDeleteBackward && (
+              <button
+                type="button"
+                onClick={onDeleteBackward}
+                title="Letztes Zeichen / Emoji löschen"
+                aria-label="Löschen"
+                className="h-9 min-w-[38px] px-1.5 ml-0.5 rounded-lg bg-black/8 dark:bg-white/10 hover:bg-rose-500/20 text-[#333333] dark:text-[#E5E7EB] active:scale-90 flex items-center justify-center shrink-0 transition"
+              >
+                <Delete className="h-4 w-4" />
+              </button>
+            )}
           </div>
         )}
       </div>
