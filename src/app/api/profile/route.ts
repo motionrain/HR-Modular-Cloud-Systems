@@ -37,12 +37,33 @@ const updateProfileSchema = z.object({
         'frost',
         'rune_ring',
         'neon_pulse',
+        'black_hole',
+        'plasma_vortex',
+        'solar_eclipse',
+        'nordic_compass',
+        'sakura_petals',
+        'cyber_hex',
       ]),
       color: z.string().regex(/^#[0-9a-fA-F]{3,6}$/),
       secondaryColor: z.string().regex(/^#[0-9a-fA-F]{3,6}$/).optional(),
       statusEffect: z.enum(['solid', 'blink', 'pulse', 'ping', 'strobe', 'rainbow']),
       nameEffect: z.enum(['none', 'glow', 'gradient']).optional(),
       intensity: z.enum(['subtle', 'normal', 'intense']).optional(),
+      bannerEffect: z
+        .enum([
+          'none',
+          'binary_rain',
+          'fire_embers',
+          'thunder_storm',
+          'rune_magic',
+          'starfield',
+          'aurora_waves',
+          'cyber_grid',
+          'matrix_pulse',
+          'hex_shield',
+        ])
+        .optional(),
+      bannerApplyToCard: z.boolean().optional(),
     })
     .nullable()
     .optional(),

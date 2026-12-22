@@ -32,6 +32,7 @@ import { canAccessAdminPanel, getRoleLabel } from '@/lib/roles';
 import { normalizeAvatarEffectConfig } from '@/lib/avatar-effects';
 import { getStyledNameProps, UserAvatar } from '@/components/UserAvatar';
 import { AvatarEffectStudioCard } from '@/components/profile/AvatarEffectStudioCard';
+import { ProfileBannerEffect } from '@/components/profile/ProfileBannerEffect';
 
 export interface ProfileModuleProps {
   user: PublicUser;
@@ -284,8 +285,17 @@ export function ProfileModule({ user, lockTheme = false, canUseAvatarEffects, on
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* LINKE SPALTE: Avatar, Status-Vorschau & Speicher */}
         <div className="lg:col-span-4 xl:col-span-3 space-y-5">
-          <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] p-6 shadow-sm flex flex-col items-center text-center">
-            <div className="relative mb-4 p-2">
+          <div className="relative rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] shadow-sm overflow-hidden flex flex-col items-center text-center pb-6">
+            {/* Live Profil-Banner oben auf deiner eigenen Karte */}
+            {(effectiveCanUseAvatarEffects ? avatarEffect : user.profile.avatarEffect)?.bannerEffect &&
+              (effectiveCanUseAvatarEffects ? avatarEffect : user.profile.avatarEffect)?.bannerEffect !== 'none' && (
+                <div className="relative w-full h-24 shrink-0 overflow-hidden mb-[-48px]">
+                  <ProfileBannerEffect
+                    effect={effectiveCanUseAvatarEffects ? avatarEffect : user.profile.avatarEffect}
+                  />
+                </div>
+              )}
+            <div className="relative z-10 mt-6 mb-4 p-2">
               <UserAvatar
                 avatarUrl={user.profile.avatarUrl}
                 displayName={displayName || user.username}
@@ -339,7 +349,7 @@ export function ProfileModule({ user, lockTheme = false, canUseAvatarEffects, on
               </div>
             )}
 
-            <div className="flex items-center gap-2 mt-5 w-full">
+            <div className="flex items-center gap-2 mt-5 w-full px-6">
               <button
                 type="button"
                 disabled={uploadingAvatar}

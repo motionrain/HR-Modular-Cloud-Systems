@@ -43,7 +43,25 @@ export type AvatarEffectType =
   | 'galaxy_orbit'
   | 'frost'
   | 'rune_ring'
-  | 'neon_pulse';
+  | 'neon_pulse'
+  | 'black_hole'
+  | 'plasma_vortex'
+  | 'solar_eclipse'
+  | 'nordic_compass'
+  | 'sakura_petals'
+  | 'cyber_hex';
+
+export type ProfileBannerEffectType =
+  | 'none'
+  | 'binary_rain'
+  | 'fire_embers'
+  | 'thunder_storm'
+  | 'rune_magic'
+  | 'starfield'
+  | 'aurora_waves'
+  | 'cyber_grid'
+  | 'matrix_pulse'
+  | 'hex_shield';
 
 export type StatusLightEffectType =
   | 'solid'
@@ -64,6 +82,10 @@ export interface UserAvatarEffectConfig {
   statusEffect: StatusLightEffectType;
   nameEffect?: NameStyleEffectType;
   intensity?: AvatarEffectIntensity;
+  /** Animierter Hintergrund in der Profil-Ansicht (Banner beim Klick auf den Admin) */
+  bannerEffect?: ProfileBannerEffectType;
+  /** Dezenten Effekt-Glow auch auf die gesamte Profilkarte ausdehnen */
+  bannerApplyToCard?: boolean;
 }
 export type NotificationSoundPreset = 'chime' | 'pop' | 'melody' | 'bell' | 'stall' | 'mute';
 

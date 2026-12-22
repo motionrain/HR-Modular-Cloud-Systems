@@ -24,6 +24,7 @@ import {
 import { ChatWarningRecord, UserAbsenceReason, UserAvatarEffectConfig, UserRole } from '@/types';
 import { formatRelativeLastSeen, isUserOnline } from '@/lib/format';
 import { getStyledNameProps, UserAvatar } from '@/components/UserAvatar';
+import { ProfileBannerEffect } from '@/components/profile/ProfileBannerEffect';
 import { getRoleBadgeStyle } from '@/lib/roles';
 import { formatYmdShortDe, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
 import { formatMuteUntilDe, MUTE_DURATION_PRESETS } from '@/lib/chat-moderation';
@@ -244,22 +245,31 @@ export function ChatUserProfileModal({
       >
         <div
           onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-md max-h-[92dvh] sm:max-h-[88vh] rounded-t-3xl sm:rounded-3xl bg-[#F0F1F4] dark:bg-[#23262D] border-t sm:border border-[#BDBDBD] dark:border-[#3F4450] shadow-2xl flex flex-col overflow-hidden pb-safe"
+          className="relative w-full max-w-md max-h-[92dvh] sm:max-h-[88vh] rounded-t-3xl sm:rounded-3xl bg-[#F0F1F4] dark:bg-[#23262D] border-t sm:border border-[#BDBDBD] dark:border-[#3F4450] shadow-2xl flex flex-col overflow-hidden pb-safe"
         >
-          {/* DISCORD-STYLE FARB-BANNER + SCHLIESSEN-BUTTON */}
+          {/* Optionaler dezenter animierter Hintergrund ueber die gesamte Profilkarte */}
+          {avatarEffect?.bannerApplyToCard &&
+            avatarEffect.bannerEffect &&
+            avatarEffect.bannerEffect !== 'none' && (
+              <ProfileBannerEffect effect={avatarEffect} accentColor={accentColor} subtle />
+            )}
+
+          {/* DISCORD-STYLE ANIMIERTER PROFIL-BANNER + SCHLIESSEN-BUTTON */}
           <div
-            className="relative h-24 sm:h-28 shrink-0"
-            style={{
-              background: `linear-gradient(135deg, ${accentColor} 0%, #1473e6 55%, #111827 100%)`,
-            }}
+            className={`relative shrink-0 overflow-hidden ${
+              avatarEffect?.bannerEffect && avatarEffect.bannerEffect !== 'none'
+                ? 'h-28 sm:h-32'
+                : 'h-24 sm:h-28'
+            }`}
           >
-            <div className="sm:hidden flex justify-center pt-2">
+            <ProfileBannerEffect effect={avatarEffect} accentColor={accentColor} />
+            <div className="relative z-10 sm:hidden flex justify-center pt-2">
               <span className="h-1 w-10 rounded-full bg-white/55" />
             </div>
             <button
               type="button"
               onClick={onClose}
-              className="absolute top-3 right-3 h-8 w-8 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center backdrop-blur-sm transition"
+              className="absolute z-20 top-3 right-3 h-8 w-8 rounded-full bg-black/50 hover:bg-black/70 text-white flex items-center justify-center backdrop-blur-sm transition"
               aria-label="Profil schließen"
             >
               <X className="h-4 w-4" />
@@ -267,7 +277,7 @@ export function ChatUserProfileModal({
           </div>
 
           {/* GROSSES PROFILBILD (halb ueber den Banner gelegt, klickbar fuer Grossansicht!) */}
-          <div className="px-5 -mt-12 sm:-mt-14 flex items-end justify-between gap-3 shrink-0">
+          <div className="relative z-10 px-5 -mt-12 sm:-mt-14 flex items-end justify-between gap-3 shrink-0">
             <button
               type="button"
               onClick={() => avatarUrl && setAvatarZoomOpen(true)}
@@ -319,7 +329,7 @@ export function ChatUserProfileModal({
           </div>
 
           {/* SCROLLBARER INHALT */}
-          <div className="flex-1 overflow-y-auto px-5 pt-3 pb-5 space-y-4">
+          <div className="relative z-10 flex-1 overflow-y-auto px-5 pt-3 pb-5 space-y-4">
             {/* Name, Handle & Status-Spruch */}
             <div>
               <div className="flex items-center gap-2 flex-wrap">

@@ -2,6 +2,7 @@ import {
   AvatarEffectIntensity,
   AvatarEffectType,
   NameStyleEffectType,
+  ProfileBannerEffectType,
   StatusLightEffectType,
   UserAvatarEffectConfig,
 } from '@/types';
@@ -13,16 +14,26 @@ export interface AvatarEffectPresetMeta {
   description: string;
   defaultColor: string;
   defaultSecondary: string;
+  isNew?: boolean;
   palettes: Array<{ name: string; color: string; secondary: string }>;
+}
+
+export interface ProfileBannerPresetMeta {
+  id: ProfileBannerEffectType;
+  label: string;
+  badge: string;
+  description: string;
 }
 
 export const DEFAULT_AVATAR_EFFECT: UserAvatarEffectConfig = {
   effect: 'none',
-  color: '#FF5A1F',
-  secondaryColor: '#FACC15',
+  color: '#FF4500',
+  secondaryColor: '#FDE047',
   statusEffect: 'solid',
   nameEffect: 'none',
   intensity: 'normal',
+  bannerEffect: 'none',
+  bannerApplyToCard: false,
 };
 
 export const AVATAR_EFFECT_PRESETS: AvatarEffectPresetMeta[] = [
@@ -30,7 +41,7 @@ export const AVATAR_EFFECT_PRESETS: AvatarEffectPresetMeta[] = [
     id: 'none',
     label: 'Kein Rahmen',
     badge: 'Standard',
-    description: 'Schlichtes Profilbild ohne animierten Rahmen (Status-Leuchte separat wählbar).',
+    description: 'Schlichtes Profilbild (Status-Leuchte & Profil-Hintergrund frei wählbar).',
     defaultColor: '#1473E6',
     defaultSecondary: '#38BDF8',
     palettes: [
@@ -38,56 +49,10 @@ export const AVATAR_EFFECT_PRESETS: AvatarEffectPresetMeta[] = [
     ],
   },
   {
-    id: 'flames',
-    label: 'Animierte Flammen',
-    badge: '🔥 Feuer',
-    description: 'Züngelnde Feuer-Aura mit aufsteigenden Glutfunken in Wunschfarbe.',
-    defaultColor: '#FF4D00',
-    defaultSecondary: '#FACC15',
-    palettes: [
-      { name: 'Höllenfeuer', color: '#FF4D00', secondary: '#FACC15' },
-      { name: 'Plasma-Blau', color: '#0284C7', secondary: '#67E8F9' },
-      { name: 'Gift-Smaragd', color: '#16A34A', secondary: '#A3E635' },
-      { name: 'Arkan-Violett', color: '#9333EA', secondary: '#F472B6' },
-      { name: 'Weißgold', color: '#F59E0B', secondary: '#FEF08A' },
-      { name: 'Neon-Pink', color: '#EC4899', secondary: '#FDA4AF' },
-    ],
-  },
-  {
-    id: 'lightning',
-    label: 'Hochspannungs-Blitze',
-    badge: '⚡ Strom',
-    description: 'Zuckende elektrische Lichtbögen & Tesla-Corona rund um dein Profilbild.',
-    defaultColor: '#06B6D4',
-    defaultSecondary: '#E0F2FE',
-    palettes: [
-      { name: 'Tesla-Cyan', color: '#06B6D4', secondary: '#E0F2FE' },
-      { name: 'Sturm-Violett', color: '#8B5CF6', secondary: '#F5D0FE' },
-      { name: 'Donner-Gold', color: '#EAB308', secondary: '#FEF9C3' },
-      { name: 'Sith-Rot', color: '#EF4444', secondary: '#FECACA' },
-      { name: 'Bio-Volt', color: '#22C55E', secondary: '#DCFCE7' },
-    ],
-  },
-  {
-    id: 'matrix',
-    label: 'Matrix-Code Regen',
-    badge: '💻 Matrix',
-    description: 'Fallende leuchtende Code-Zeichen & digitaler Terminal-Rahmen.',
-    defaultColor: '#22C55E',
-    defaultSecondary: '#86EFAC',
-    palettes: [
-      { name: 'Matrix-Grün', color: '#22C55E', secondary: '#86EFAC' },
-      { name: 'Cyber-Cyan', color: '#06B6D4', secondary: '#A5F3FC' },
-      { name: 'System-Rot', color: '#EF4444', secondary: '#FCA5A5' },
-      { name: 'Gold-Binary', color: '#F59E0B', secondary: '#FDE68A' },
-      { name: 'Synth-Violett', color: '#A855F7', secondary: '#E9D5FF' },
-    ],
-  },
-  {
     id: 'rune_ring',
-    label: 'Runen-Kreis & Mystik',
-    badge: 'ᛟ Runen',
-    description: 'Langsam rotierender, glühender Runen-Ring (Elder Futhark) mit Licht-Aura.',
+    label: 'Runen-Rad & Mystik',
+    badge: 'ᛟ Favorit',
+    description: 'Langsam rotierender, glühender Elder-Futhark-Runenring mit Licht-Aura.',
     defaultColor: '#38BDF8',
     defaultSecondary: '#F59E0B',
     palettes: [
@@ -96,6 +61,142 @@ export const AVATAR_EFFECT_PRESETS: AvatarEffectPresetMeta[] = [
       { name: 'Blut-Rune', color: '#DC2626', secondary: '#FB923C' },
       { name: 'Wald-Smaragd', color: '#10B981', secondary: '#6EE7B7' },
       { name: 'Odin-Violett', color: '#8B5CF6', secondary: '#38BDF8' },
+    ],
+  },
+  {
+    id: 'flames',
+    label: 'Realistische Flammen',
+    badge: '🔥 Upgrade',
+    description: 'Mehrschichtig züngelnde Feuerzungen mit heißem Kern & wirbelnden Glutfunken.',
+    defaultColor: '#FF4500',
+    defaultSecondary: '#FDE047',
+    palettes: [
+      { name: 'Echtes Feuer', color: '#FF4500', secondary: '#FDE047' },
+      { name: 'Plasma-Blau', color: '#0284C7', secondary: '#67E8F9' },
+      { name: 'Drachen-Smaragd', color: '#16A34A', secondary: '#BEF264' },
+      { name: 'Arkan-Violett', color: '#9333EA', secondary: '#F472B6' },
+      { name: 'Weißgold-Glut', color: '#F59E0B', secondary: '#FEF9C3' },
+      { name: 'Neon-Pink', color: '#EC4899', secondary: '#FDA4AF' },
+    ],
+  },
+  {
+    id: 'lightning',
+    label: 'Verzweigte Tesla-Blitze',
+    badge: '⚡ Upgrade',
+    description: 'Asynchron zuckende, verzweigte Lichtbögen mit Plasma-Glow & weißem Kern.',
+    defaultColor: '#06B6D4',
+    defaultSecondary: '#E0F2FE',
+    palettes: [
+      { name: 'Tesla-Cyan', color: '#06B6D4', secondary: '#E0F2FE' },
+      { name: 'Sturm-Violett', color: '#8B5CF6', secondary: '#F5D0FE' },
+      { name: 'Donner-Gold', color: '#EAB308', secondary: '#FEF9C3' },
+      { name: 'Hochrot-Entladung', color: '#EF4444', secondary: '#FEE2E2' },
+      { name: 'Bio-Volt', color: '#22C55E', secondary: '#DCFCE7' },
+    ],
+  },
+  {
+    id: 'matrix',
+    label: 'Binärcode-Regen',
+    badge: '01 Upgrade',
+    description: 'Dichter, strömender Regen aus reinen 0- und 1-Kolonnen mit Leucht-Spitzen.',
+    defaultColor: '#22C55E',
+    defaultSecondary: '#BBF7D0',
+    palettes: [
+      { name: 'Classic Grün', color: '#22C55E', secondary: '#BBF7D0' },
+      { name: 'Cyber-Cyan', color: '#06B6D4', secondary: '#CFFAFE' },
+      { name: 'Alarm-Rot', color: '#EF4444', secondary: '#FECACA' },
+      { name: 'Gold-Binary', color: '#F59E0B', secondary: '#FEF08A' },
+      { name: 'Synth-Violett', color: '#A855F7', secondary: '#F3E8FF' },
+    ],
+  },
+  {
+    id: 'nordic_compass',
+    label: 'Vegvisir Runen-Kompass',
+    badge: 'ᛉ NEU',
+    description: 'Mystischer nordischer Kompass mit 8 Runen-Armen & Doppel-Ring-Siegel.',
+    defaultColor: '#F59E0B',
+    defaultSecondary: '#38BDF8',
+    isNew: true,
+    palettes: [
+      { name: 'Gold & Eis', color: '#F59E0B', secondary: '#38BDF8' },
+      { name: 'Blut & Bronze', color: '#DC2626', secondary: '#F59E0B' },
+      { name: 'Nebelsilber', color: '#94A3B8', secondary: '#E2E8F0' },
+      { name: 'Natur-Smaragd', color: '#10B981', secondary: '#FDE047' },
+    ],
+  },
+  {
+    id: 'black_hole',
+    label: 'Schwarzes Loch',
+    badge: '🕳️ NEU',
+    description: 'Gekippte, glühende Akkretionsscheibe mit gravitationsgebeugtem Lichtring.',
+    defaultColor: '#F97316',
+    defaultSecondary: '#A855F7',
+    isNew: true,
+    palettes: [
+      { name: 'Gargantua-Gold', color: '#F97316', secondary: '#FEF08A' },
+      { name: 'Void-Violett', color: '#7C3AED', secondary: '#38BDF8' },
+      { name: 'Roter Riese', color: '#EF4444', secondary: '#F59E0B' },
+      { name: 'Quasar-Cyan', color: '#06B6D4', secondary: '#F472B6' },
+    ],
+  },
+  {
+    id: 'plasma_vortex',
+    label: 'Plasma-Portal',
+    badge: '🌀 NEU',
+    description: 'Zwei gegenläufig rotierende Energie-Strudel mit Funken wie ein Sprungtor.',
+    defaultColor: '#F97316',
+    defaultSecondary: '#38BDF8',
+    isNew: true,
+    palettes: [
+      { name: 'Magie-Portal', color: '#F97316', secondary: '#FDE047' },
+      { name: 'Warp-Blau', color: '#2563EB', secondary: '#67E8F9' },
+      { name: 'Rift-Violett', color: '#9333EA', secondary: '#F472B6' },
+      { name: 'Emerald-Gate', color: '#10B981', secondary: '#A3E635' },
+    ],
+  },
+  {
+    id: 'solar_eclipse',
+    label: 'Sonnenfinsternis',
+    badge: 'eclipse NEU'.replace('eclipse', '🌑'),
+    description: 'Strahlende Sonnen-Korona mit rotierenden Strahlen & Diamantring-Blitz.',
+    defaultColor: '#F59E0B',
+    defaultSecondary: '#FFFFFF',
+    isNew: true,
+    palettes: [
+      { name: 'Totale Korona', color: '#F59E0B', secondary: '#FFFBEB' },
+      { name: 'Blutmond', color: '#DC2626', secondary: '#FCA5A5' },
+      { name: 'Blaue Sonne', color: '#0284C7', secondary: '#E0F2FE' },
+      { name: 'Gift-Sonne', color: '#84CC16', secondary: '#ECFCCB' },
+    ],
+  },
+  {
+    id: 'cyber_hex',
+    label: 'Hex-Kraftfeld',
+    badge: '⬡ NEU',
+    description: 'Sci-Fi-Wabenschild mit rotierendem Segment-Rahmen & wandernder Scan-Welle.',
+    defaultColor: '#0EA5E9',
+    defaultSecondary: '#22D3EE',
+    isNew: true,
+    palettes: [
+      { name: 'Starship-Blau', color: '#0EA5E9', secondary: '#67E8F9' },
+      { name: 'Taktik-Grün', color: '#10B981', secondary: '#6EE7B7' },
+      { name: 'Deflector-Gold', color: '#F59E0B', secondary: '#FDE68A' },
+      { name: 'Schild-Rot', color: '#F43F5E', secondary: '#FDA4AF' },
+    ],
+  },
+  {
+    id: 'sakura_petals',
+    label: 'Blüten- & Funken-Sturm',
+    badge: '🌸 NEU',
+    description: 'Schwebende, leicht taumelnde Blütenblätter bzw. Kristall-Partikel rundum.',
+    defaultColor: '#EC4899',
+    defaultSecondary: '#FCE7F3',
+    isNew: true,
+    palettes: [
+      { name: 'Kirschblüte', color: '#EC4899', secondary: '#FCE7F3' },
+      { name: 'Herbstgold', color: '#D97706', secondary: '#FEF08A' },
+      { name: 'Phoenix-Glut', color: '#EF4444', secondary: '#FDE047' },
+      { name: 'Eis-Kristalle', color: '#38BDF8', secondary: '#E0F2FE' },
     ],
   },
   {
@@ -183,6 +284,69 @@ export const AVATAR_EFFECT_PRESETS: AvatarEffectPresetMeta[] = [
   },
 ];
 
+export const PROFILE_BANNER_EFFECT_OPTIONS: ProfileBannerPresetMeta[] = [
+  {
+    id: 'none',
+    label: 'Standard-Verlauf',
+    badge: 'Schlicht',
+    description: 'Klassischer Farbverlauf in deiner Rollenfarbe.',
+  },
+  {
+    id: 'binary_rain',
+    label: 'Binärcode-Regen',
+    badge: '01 Regen',
+    description: '18 dichte, fallende Kolonnen aus reinen 0- und 1-Zahlen mit Leuchtspitzen.',
+  },
+  {
+    id: 'rune_magic',
+    label: 'Runen-Himmel & Kreis',
+    badge: 'ᛟ Runen',
+    description: 'Rotierendes großes Runen-Siegel mit langsam aufsteigenden Runen.',
+  },
+  {
+    id: 'fire_embers',
+    label: 'Feuerwand & Glut',
+    badge: '🔥 Feuer',
+    description: 'Lodernde Flammen am unteren Rand mit aufsteigenden Glutfunken.',
+  },
+  {
+    id: 'thunder_storm',
+    label: 'Gewitter & Blitze',
+    badge: '⚡ Sturm',
+    description: 'Sturmhimmel mit aufzuckendem Wetterleuchten und echten Gabel-Blitzen.',
+  },
+  {
+    id: 'starfield',
+    label: 'Warp-Sternenhimmel',
+    badge: '✨ Space',
+    description: 'Tiefer Weltraum mit vorbeiziehenden Sternen & leuchtendem Nebel.',
+  },
+  {
+    id: 'aurora_waves',
+    label: 'Polarlicht-Wellen',
+    badge: '🌌 Aurora',
+    description: 'Weiche, langsam über den Himmel gleitende Nordlicht-Bänder.',
+  },
+  {
+    id: 'cyber_grid',
+    label: 'Synthwave-Gitter',
+    badge: '🛣️ Grid',
+    description: 'Perspektivisches Neon-Gitter mit Horizont-Sonne & Scanline.',
+  },
+  {
+    id: 'matrix_pulse',
+    label: 'Schaltkreis-Netz',
+    badge: '🔌 Circuit',
+    description: 'Digitales Leiterbahn-Netz mit wandernden Daten-Lichtimpulsen.',
+  },
+  {
+    id: 'hex_shield',
+    label: 'Hex-Energieschild',
+    badge: '⬡ Shield',
+    description: 'Leuchtende Waben-Struktur mit überlaufender Schutzschild-Welle.',
+  },
+];
+
 export const STATUS_LIGHT_OPTIONS: Array<{
   id: StatusLightEffectType;
   label: string;
@@ -216,11 +380,14 @@ export const INTENSITY_OPTIONS: Array<{
 ];
 
 const VALID_EFFECTS = new Set<AvatarEffectType>(AVATAR_EFFECT_PRESETS.map((p) => p.id));
+const VALID_BANNERS = new Set<ProfileBannerEffectType>(
+  PROFILE_BANNER_EFFECT_OPTIONS.map((b) => b.id)
+);
 const VALID_STATUS = new Set<StatusLightEffectType>(STATUS_LIGHT_OPTIONS.map((s) => s.id));
 const VALID_NAME = new Set<NameStyleEffectType>(['none', 'glow', 'gradient']);
 const VALID_INTENSITY = new Set<AvatarEffectIntensity>(['subtle', 'normal', 'intense']);
 
-export function normalizeHexColor(raw?: string | null, fallback = '#FF4D00'): string {
+export function normalizeHexColor(raw?: string | null, fallback = '#FF4500'): string {
   const s = (raw || '').trim();
   if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toUpperCase();
   if (/^#[0-9a-fA-F]{3}$/.test(s)) {
@@ -238,6 +405,8 @@ export function normalizeAvatarEffectConfig(
   const effect: AvatarEffectType =
     raw.effect && VALID_EFFECTS.has(raw.effect) ? raw.effect : 'none';
   const preset = AVATAR_EFFECT_PRESETS.find((p) => p.id === effect) || AVATAR_EFFECT_PRESETS[0];
+  const bannerEffect: ProfileBannerEffectType =
+    raw.bannerEffect && VALID_BANNERS.has(raw.bannerEffect) ? raw.bannerEffect : 'none';
   return {
     effect,
     color: normalizeHexColor(raw.color, preset.defaultColor),
@@ -247,6 +416,8 @@ export function normalizeAvatarEffectConfig(
     nameEffect: raw.nameEffect && VALID_NAME.has(raw.nameEffect) ? raw.nameEffect : 'none',
     intensity:
       raw.intensity && VALID_INTENSITY.has(raw.intensity) ? raw.intensity : 'normal',
+    bannerEffect,
+    bannerApplyToCard: Boolean(raw.bannerApplyToCard),
   };
 }
 
@@ -255,6 +426,7 @@ export function hasAnyActiveAvatarEffect(cfg?: UserAvatarEffectConfig | null): b
   return Boolean(
     (cfg.effect && cfg.effect !== 'none') ||
       (cfg.statusEffect && cfg.statusEffect !== 'solid') ||
-      (cfg.nameEffect && cfg.nameEffect !== 'none')
+      (cfg.nameEffect && cfg.nameEffect !== 'none') ||
+      (cfg.bannerEffect && cfg.bannerEffect !== 'none')
   );
 }
