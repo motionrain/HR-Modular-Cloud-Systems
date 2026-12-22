@@ -19,7 +19,7 @@ import {
   Smartphone,
   Eye,
 } from 'lucide-react';
-import { ModuleId, PublicUser, SystemSummary, UserAbsenceRecord, WorkspaceCustomizationConfig } from '@/types';
+import { ModuleId, PublicUser, RoleManagerSettings, SystemSummary, UserAbsenceRecord, WorkspaceCustomizationConfig } from '@/types';
 import { formatBytesClient, getInitials, getQuotaPercent } from '@/lib/format';
 import { DashboardView } from '@/components/DashboardView';
 import { FilesModule } from '@/components/modules/FilesModule';

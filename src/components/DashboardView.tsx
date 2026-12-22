@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { RefreshCw, CheckCircle2 } from 'lucide-react';
-import { ModuleId, PublicUser, SystemSummary, WorkspaceCustomizationConfig } from '@/types';
+import { ModuleId, PublicUser, RoleManagerSettings, SystemSummary, WorkspaceCustomizationConfig } from '@/types';
 import { formatBytesClient } from '@/lib/format';
 import { getRoleLabel, resolveEffectivePermissions } from '@/lib/roles';
 import { WeatherWidget } from '@/components/dashboard/WeatherWidget';
