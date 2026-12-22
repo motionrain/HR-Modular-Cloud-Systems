@@ -501,19 +501,19 @@ export function NotificationBell({
       {open && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <div className="fixed sm:absolute left-2 right-2 sm:left-auto sm:right-0 top-14 sm:top-auto sm:mt-1.5 sm:w-96 max-h-[80vh] rounded-2xl bg-[#EDEDED] dark:bg-[#2A2D34] text-[#222222] dark:text-[#EAEAEA] shadow-2xl border border-[#A8A8A8] dark:border-[#4A4E57] z-50 flex flex-col overflow-hidden">
-            {/* Kopfzeile */}
+          <div className="fixed sm:absolute left-2 right-2 sm:left-auto sm:right-0 top-14 sm:top-auto sm:mt-1.5 sm:w-[420px] max-w-[calc(100vw-1rem)] max-h-[82vh] rounded-2xl bg-[#EDEDED] dark:bg-[#2A2D34] text-[#222222] dark:text-[#EAEAEA] shadow-2xl border border-[#A8A8A8] dark:border-[#4A4E57] z-50 flex flex-col overflow-hidden">
+            {/* Kopfzeile (feste einzeilige Geometrie — verzieht sich bei neuen Meldungen nicht) */}
             <div className="px-4 py-3 bg-[#DFDFDF] dark:bg-[#21242A] border-b border-[#CCCCCC] dark:border-[#40444C] flex items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center gap-2">
-                <Bell className="h-4 w-4 text-[#1473e6]" />
-                <span className="font-extrabold text-sm">Benachrichtigungen</span>
+              <div className="flex items-center gap-2 min-w-0">
+                <Bell className="h-4 w-4 text-[#1473e6] shrink-0" />
+                <span className="font-extrabold text-sm truncate">Benachrichtigungen</span>
                 {totalBadgeCount > 0 && (
-                  <span className="rounded-full bg-rose-600 text-white text-[10px] font-extrabold px-2 py-0.5">
-                    {totalBadgeCount} neu
+                  <span className="inline-flex items-center justify-center rounded-full bg-rose-600 text-white text-[10px] font-extrabold px-2 py-0.5 leading-none whitespace-nowrap shrink-0">
+                    {totalBadgeCount > 99 ? '99+' : totalBadgeCount} neu
                   </span>
                 )}
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1 shrink-0">
                 {onToggleSound && (
                   <button
                     type="button"
@@ -524,7 +524,7 @@ export function NotificationBell({
                         playTestSound(soundPreset === 'mute' ? 'chime' : soundPreset, soundVolume, 'notification');
                       }
                     }}
-                    className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold transition ${
+                    className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold whitespace-nowrap shrink-0 transition ${
                       soundEnabled && soundPreset !== 'mute' && !isDnd
                         ? 'text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10'
                         : 'text-[#666] dark:text-[#9CA3AF] hover:bg-black/10 dark:hover:bg-white/10'
@@ -538,30 +538,20 @@ export function NotificationBell({
                     }
                   >
                     {soundEnabled && soundPreset !== 'mute' && !isDnd ? (
-                      <Volume2 className="h-3.5 w-3.5" />
+                      <Volume2 className="h-3.5 w-3.5 shrink-0" />
                     ) : (
-                      <VolumeX className="h-3.5 w-3.5" />
+                      <VolumeX className="h-3.5 w-3.5 shrink-0" />
                     )}
-                    <span className="hidden sm:inline">
+                    <span className="hidden sm:inline whitespace-nowrap">
                       {isDnd ? 'Stumm' : soundEnabled && soundPreset !== 'mute' ? 'Ton AN' : 'Ton AUS'}
                     </span>
-                  </button>
-                )}
-                {totalBadgeCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => void handleMarkAllRead()}
-                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-[#1473e6] hover:bg-[#1473e6]/10"
-                    title="Alle Benachrichtigungen und Chat-Hinweise als gelesen markieren"
-                  >
-                    <CheckCheck className="h-3.5 w-3.5" />
-                    <span>Alle gelesen</span>
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => setOpen(false)}
-                  className="p-1 rounded-lg hover:bg-black/10 dark:hover:bg-white/10"
+                  className="p-1.5 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 shrink-0"
+                  aria-label="Benachrichtigungen schließen"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -584,7 +574,7 @@ export function NotificationBell({
                       type="button"
                       disabled={pushBusy}
                       onClick={() => void handleSendTestPush()}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#1473e6] hover:bg-[#0d66d0] disabled:opacity-50 text-white px-2 py-1 text-[10px] font-bold"
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#1473e6] hover:bg-[#0d66d0] disabled:opacity-50 text-white px-2 py-1 text-[10px] font-bold whitespace-nowrap shrink-0"
                       title="Echte Push-Testnachricht an dieses Gerät senden"
                     >
                       <Send className="h-3 w-3" />
@@ -594,7 +584,7 @@ export function NotificationBell({
                       type="button"
                       disabled={pushBusy}
                       onClick={() => void handleDisablePushOnThisDevice()}
-                      className="rounded-lg border border-[#B0B0B0] dark:border-[#525660] px-2 py-1 text-[10px] font-bold hover:bg-black/10 dark:hover:bg-white/10"
+                      className="rounded-lg border border-[#B0B0B0] dark:border-[#525660] px-2 py-1 text-[10px] font-bold hover:bg-black/10 dark:hover:bg-white/10 whitespace-nowrap shrink-0"
                       title="Hintergrund-Push auf diesem Gerät ausschalten"
                     >
                       Aus
@@ -647,6 +637,35 @@ export function NotificationBell({
               )}
             </div>
 
+            {/* Aktionsleiste: Alle gelesen / Gelesene leeren (eigene Zeile, kein Verziehen!) */}
+            {(totalBadgeCount > 0 || notifications.some((n) => n.read)) && (
+              <div className="px-3.5 py-2 bg-[#E5E6E9] dark:bg-[#23262D] border-b border-[#CCCCCC] dark:border-[#3D414A] flex items-center justify-between gap-2 shrink-0">
+                {totalBadgeCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleMarkAllRead()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#1473e6]/12 hover:bg-[#1473e6]/22 text-[#1473e6] dark:text-[#60A5FA] px-2.5 py-1 text-[11px] font-extrabold whitespace-nowrap shrink-0 transition"
+                    title="Alle Benachrichtigungen und Chat-Hinweise als gelesen markieren"
+                  >
+                    <CheckCheck className="h-3.5 w-3.5 shrink-0" />
+                    <span>Alle als gelesen markieren</span>
+                  </button>
+                ) : (
+                  <span />
+                )}
+                {notifications.some((n) => n.read) && (
+                  <button
+                    type="button"
+                    onClick={() => void handleClearRead()}
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-[#666] dark:text-[#A3ACB8] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 whitespace-nowrap shrink-0 transition"
+                  >
+                    <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>Gelesene leeren</span>
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Inhalt */}
             <div className="flex-1 overflow-y-auto divide-y divide-[#D6D6D6] dark:divide-[#3A3E46]">
               {/* 1. UNGELESENE CHAT-NACHRICHTEN */}
@@ -686,19 +705,10 @@ export function NotificationBell({
 
               {/* 2. EINTEILUNGEN & SYSTEM-BENACHRICHTIGUNGEN */}
               <div className="p-2.5 space-y-1.5">
-                <div className="px-1.5 flex items-center justify-between">
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#666] dark:text-[#9E9E9E]">
+                <div className="px-1.5 flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#666] dark:text-[#9E9E9E] truncate">
                     Mitteilungen &amp; Einteilungen ({unreadNotifCount} ungelesen)
                   </span>
-                  {notifications.some((n) => n.read) && (
-                    <button
-                      type="button"
-                      onClick={() => void handleClearRead()}
-                      className="inline-flex items-center gap-1 text-[10px] font-bold text-[#777] hover:text-rose-600"
-                    >
-                      <Trash2 className="h-3 w-3" /> Gelesene leeren
-                    </button>
-                  )}
                 </div>
 
                 {notifications.length === 0 && unreadChatChannels.length === 0 ? (
@@ -724,12 +734,14 @@ export function NotificationBell({
                       <div className="mt-0.5">{renderNotifIcon(n.type)}</div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-start justify-between gap-2">
-                          <span className="text-xs font-extrabold leading-snug">{n.title}</span>
+                          <span className="text-xs font-extrabold leading-snug break-words min-w-0">
+                            {n.title}
+                          </span>
                           {!n.read && (
                             <span className="h-2 w-2 rounded-full bg-[#1473e6] shrink-0 mt-1" />
                           )}
                         </div>
-                        <p className="text-[11px] text-[#555] dark:text-[#C4C4C4] mt-0.5 leading-snug">
+                        <p className="text-[11px] text-[#555] dark:text-[#C4C4C4] mt-0.5 leading-snug break-words">
                           {n.body}
                         </p>
                         <div className="text-[10px] text-[#888] mt-1">
