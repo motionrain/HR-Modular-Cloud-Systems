@@ -1,4 +1,4 @@
-export type UserRole = 'admin' | 'manager' | 'verwaltung' | 'user';
+export type UserRole = 'admin' | 'vorstand' | 'vorstand2' | 'manager' | 'verwaltung' | 'user';
 
 export type UserStatusType = 'online' | 'away' | 'dnd' | 'invisible';
 
@@ -320,7 +320,7 @@ export const DEFAULT_USER_PERMISSIONS: UserPermissions = {
   canShareInternal: true,
   canSharePublic: true,
   canUseChat: true,
-  canCreateChannels: true,
+  canCreateChannels: false,
   canUseOffice: true,
   canManagePlugins: false,
   canEditGlobalFolder: false,
@@ -934,6 +934,59 @@ export interface SystemRoleStyleConfig {
   colorHex: string;
 }
 
+export type AdminSectionId =
+  | 'users'
+  | 'logs'
+  | 'global_folder'
+  | 'roles'
+  | 'workspace'
+  | 'backups'
+  | 'updates'
+  | 'lan'
+  | 'gifs'
+  | 'ocr'
+  | 'plugins';
+
+export interface RoleCapabilities {
+  /* Chat & Moderation */
+  canCreatePrivateGroups: boolean;
+  canManageGlobalChannels: boolean;
+  canDeleteGlobalChannels: boolean;
+  canClearChannels: boolean;
+  canModerateChat: boolean;
+  /* Planung & Vereinsbetrieb */
+  canManagePonyPlan: boolean;
+  canViewPonyHistory: boolean;
+  canApproveAbsences: boolean;
+  canManageShifts: boolean;
+  canManageSkillBoard: boolean;
+  canManageCalendar: boolean;
+  canManageTasks: boolean;
+  /* Dateien & Finanzen */
+  canWriteGlobalFolder: boolean;
+  canManageFinance: boolean;
+  canUseFinanceVault: boolean;
+  /* Zielgerichtete Admin-Einzelrechte (innerhalb des Admin-Bereichs) */
+  canViewUsers: boolean;
+  canCreateUsers: boolean;
+  canEditUsers: boolean;
+  canLockUsers: boolean;
+  canDeleteUsers: boolean;
+  canViewLogs: boolean;
+  canManageGlobalFolderSettings: boolean;
+  canManagePlugins: boolean;
+}
+
+export interface SystemRolePolicy {
+  capabilities: RoleCapabilities;
+  /** Module, die fuer diese Hauptrolle komplett ausgeblendet werden (z. B. finance, mail) */
+  hiddenModules: ModuleId[];
+  /** Gezielt ausgeblendete Admin-Tabs/Sektionen (Technik-Tabs sind fuer Nicht-Admins immer hart gesperrt) */
+  hiddenAdminTabs: AdminSectionId[];
+  /** Sperrt Hell-/Dunkelmodus & Schriftart-Aenderung fuer diese Rolle */
+  lockTheme: boolean;
+}
+
 export interface CustomRoleDefinition {
   id: string;
   name: string;
@@ -942,12 +995,15 @@ export interface CustomRoleDefinition {
   showInChat: boolean;
   canManageShifts: boolean;
   canManagePonyPlan: boolean;
+  /** Erweiterter Berechtigungs-Baukasten fuer selbst angelegte Zusatzrollen */
+  capabilities?: Partial<RoleCapabilities>;
   order: number;
   createdAt: string;
 }
 
 export interface RoleManagerSettings {
   systemRoles: Record<UserRole, SystemRoleStyleConfig>;
+  rolePolicies?: Record<UserRole, SystemRolePolicy>;
   customRoles: CustomRoleDefinition[];
   updatedAt: string | null;
   updatedBy: string | null;

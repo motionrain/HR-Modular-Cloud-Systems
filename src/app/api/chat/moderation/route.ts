@@ -7,6 +7,7 @@ import { recordActivity } from '@/lib/activity';
 import { createNotifications } from '@/lib/notifications';
 import { publishRealtimeEvent } from '@/lib/realtime';
 import { formatMuteUntilDe } from '@/lib/chat-moderation';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 import { ChatWarningRecord } from '@/types';
 
 export const dynamic = 'force-dynamic';
@@ -76,10 +77,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, chatWarnings: nextWarnings });
     }
 
-    // Alle folgenden Aktionen strikt nur fuer Administratoren
-    if (user.role !== 'admin') {
+    const eff = await getEffectivePermissionsForUser(user);
+    if (!eff.capabilities.canModerateChat) {
       return NextResponse.json(
-        { error: 'Nur Administratoren dürfen Benutzer stummschalten oder verwarnen.' },
+        { error: 'Deine Rolle hat keine Chat-Moderationsrechte.' },
         { status: 403 }
       );
     }
@@ -90,10 +91,10 @@ export async function POST(req: NextRequest) {
     }
     const targetName = target.profile.displayName || target.username;
 
-    if (target.role === 'admin' && (d.action === 'mute' || d.action === 'warn')) {
+    if (target.role === 'admin' || (!eff.isDeveloperAdmin && !eff.canTargetUser(target.role, target._id))) {
       return NextResponse.json(
-        { error: 'Administratoren können nicht stummgeschaltet oder verwarnt werden.' },
-        { status: 400 }
+        { error: 'Entwickler-Administratoren oder gleich-/höhergestellte Rollen können nicht moderiert werden.' },
+        { status: 403 }
       );
     }
 

@@ -10,7 +10,7 @@ import {
   formatBytesClient, formatRelativeLastSeen, getInitials, getQuotaPercent, isUserOnline,
 } from '@/lib/format';
 import {
-  canFullManageUsers, canToggleUserLock, getRoleBadgeStyle, getRoleLabel, getSystemRoleVisual,
+  getRoleBadgeStyle, getRoleLabel, getSystemRoleVisual, resolveEffectivePermissions,
 } from '@/lib/roles';
 import { UserEditorModal } from '@/components/admin/UserEditorModal';
 import { BackupCenterPanel } from '@/components/admin/BackupCenterPanel';
@@ -99,7 +99,16 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
   const [savingGlobal, setSavingGlobal] = useState<boolean>(false);
   const [roleSettings, setRoleSettings] = useState<RoleManagerSettings | null>(null);
 
-  const isFullAdmin = canFullManageUsers(currentUser.role);
+  const effPerms = resolveEffectivePermissions(currentUser, roleSettings);
+  const isFullAdmin = effPerms.isDeveloperAdmin;
+  const canSeeUsersTab = effPerms.allowedAdminTabs.includes('users');
+  const canSeeLogsTab = effPerms.allowedAdminTabs.includes('logs');
+  const canSeeGlobalFolderCard = effPerms.allowedAdminTabs.includes('global_folder');
+  const canSeePluginsTab = effPerms.allowedAdminTabs.includes('plugins');
+  const canCreateUsers = effPerms.capabilities.canCreateUsers;
+  const canEditUsers = effPerms.capabilities.canEditUsers;
+  const canLockUsers = effPerms.capabilities.canLockUsers;
+  const canDeleteUsers = effPerms.capabilities.canDeleteUsers;
 
   const showToast = (type: 'ok' | 'err', text: string) => {
     setToast({ type, text });
@@ -109,19 +118,17 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [uRes, lRes, gRes, rRes] = await Promise.all([
+      const [rRes, uRes, lRes, gRes] = await Promise.all([
+        fetch('/api/admin/roles', { cache: 'no-store' }),
         fetch('/api/admin/users', { cache: 'no-store' }),
         fetch('/api/admin/logs', { cache: 'no-store' }),
         fetch('/api/admin/global-folder', { cache: 'no-store' }),
-        fetch('/api/admin/roles', { cache: 'no-store' }),
       ]);
-      const uJson = await uRes.json();
-      if (!uRes.ok) {
-        showToast('err', uJson.error || 'Admin-Daten konnten nicht geladen werden');
-        return;
+      if (uRes.ok) {
+        const uJson = await uRes.json();
+        setUsers(uJson.users || []);
+        setStats(uJson.stats || null);
       }
-      setUsers(uJson.users || []);
-      setStats(uJson.stats || null);
 
       if (lRes.ok) {
         const lJson = await lRes.json();
@@ -148,6 +155,20 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
       setLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (!roleSettings && !isFullAdmin) return;
+    if (tab === 'users' && !canSeeUsersTab) {
+      if (canSeeLogsTab) setTab('logs');
+      else if (canSeePluginsTab) setTab('plugins');
+    } else if (tab === 'logs' && !canSeeLogsTab) {
+      if (canSeeUsersTab) setTab('users');
+      else if (canSeePluginsTab) setTab('plugins');
+    } else if (tab === 'plugins' && !canSeePluginsTab) {
+      if (canSeeUsersTab) setTab('users');
+      else if (canSeeLogsTab) setTab('logs');
+    }
+  }, [tab, canSeeUsersTab, canSeeLogsTab, canSeePluginsTab, roleSettings, isFullAdmin]);
 
   useEffect(() => {
     void loadAll();
@@ -254,7 +275,7 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {isFullAdmin && (
+          {canCreateUsers && (
             <button
               type="button"
               onClick={() => setCreateOpen(true)}
@@ -291,7 +312,7 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
         <div className="flex items-start gap-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-300 dark:border-sky-800 px-4 py-3 text-xs text-sky-900 dark:text-sky-200">
           <Info className="h-4 w-4 shrink-0 mt-0.5 text-sky-500" />
           <span>
-            Du bist als <strong>{getRoleLabel(currentUser.role)}</strong> angemeldet. Name, Passwort, Rolle und Speicherlimits koennen ausschliesslich von einem <strong>Admin</strong> geaendert werden.
+            Du bist als <strong>{getRoleLabel(currentUser.role, roleSettings)}</strong> angemeldet. Du siehst genau die Funktionen, die in der Rollen-Matrix freigeschaltet sind — System-Technik (Updates, Backups, Design, Rollen-Matrix) und Entwickler-Konten bleiben geschützt.
           </span>
         </div>
       )}
@@ -337,8 +358,8 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
         />
       </div>
 
-      {/* Globaler Ordner Steuerung */}
-      {globalFolder && (
+      {/* Globaler Ordner Steuerung (ueber Matrix ein-/ausblendbar) */}
+      {globalFolder && canSeeGlobalFolderCard && (
         <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] p-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-start gap-3 min-w-0">
             <div className={`h-10 w-10 rounded-xl flex items-center justify-center shrink-0 ${globalFolder.enabled ? 'bg-emerald-500/15 text-emerald-500' : 'bg-[#D8D8D8] dark:bg-[#262626] text-[#666666]'}`}>
@@ -402,6 +423,7 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
 
       {/* Tab-Umschalter: Benutzerkonten vs Online- & Aktivitaets-Log */}
       <div data-no-page-swipe="true" className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap border-b border-[#BDBDBD] dark:border-[#464646] pb-2.5">
+        {canSeeUsersTab && (
         <button
           onClick={() => setTab('users')}
           className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 min-h-[40px] transition ${
@@ -413,6 +435,7 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
           <Users className="h-4 w-4" />
           Benutzerkonten ({users.length})
         </button>
+        )}
         {isFullAdmin && (
           <button
             type="button"
@@ -441,6 +464,7 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
             Menü &amp; Texte
           </button>
         )}
+        {canSeeLogsTab && (
         <button
           onClick={() => setTab('logs')}
           className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 min-h-[40px] transition ${
@@ -452,6 +476,7 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
           <Activity className="h-4 w-4" />
           Online- &amp; Aktivitaets-Log ({logs.length})
         </button>
+        )}
         {isFullAdmin && (
           <button
             type="button"
@@ -522,6 +547,7 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
             Beleg-OCR
           </button>
         )}
+        {canSeePluginsTab && (
         <button
           type="button"
           onClick={() => setTab('plugins')}
@@ -534,6 +560,7 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
           <Puzzle className="h-4 w-4" />
           Plugins
         </button>
+        )}
       </div>
 
       {tab === 'workspace' && isFullAdmin ? (
@@ -551,7 +578,7 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
         />
       ) : tab === 'gifs' && isFullAdmin ? (
         <GifSettingsPanel onToast={showToast} />
-      ) : tab === 'plugins' ? (
+      ) : tab === 'plugins' && canSeePluginsTab ? (
         <PluginsModule user={currentUser} />
       ) : tab === 'lan' && isFullAdmin ? (
         <LanPwaPanel onToast={showToast} />
@@ -564,7 +591,7 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
         />
       ) : tab === 'updates' && isFullAdmin ? (
         <SystemUpdatePanel onToast={showToast} />
-      ) : tab === 'users' ? (
+      ) : tab === 'users' && canSeeUsersTab ? (
         <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] shadow-sm overflow-hidden">
           <div className="p-4 border-b border-[#D0D0D0] dark:border-[#444444] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="relative flex-1 max-w-sm">
@@ -596,7 +623,10 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
                   const userCustomRoles = (roleSettings?.customRoles || []).filter((cr) =>
                     (u.customRoleIds || []).includes(cr.id)
                   );
-                  const canLockThis = canToggleUserLock(currentUser.role, currentUser._id, u.role, u._id);
+                  const canTargetThis = effPerms.canTargetUser(u.role, u._id);
+                  const canEditThis = isFullAdmin || (canEditUsers && canTargetThis);
+                  const canLockThis = (isFullAdmin || canLockUsers) && canTargetThis;
+                  const canDeleteThis = !isSelf && (isFullAdmin || (canDeleteUsers && canTargetThis));
 
                   return (
                     <div key={u._id} className="p-3.5 space-y-2.5 bg-[#F4F4F4] dark:bg-[#2B2E35]">
@@ -704,7 +734,7 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
 
                       {/* Große Touch-Aktionen */}
                       <div className="flex items-center gap-1.5 pt-1">
-                        {isFullAdmin && (
+                        {canEditThis && (
                           <button
                             type="button"
                             onClick={() => setEditingUser(u)}
@@ -733,7 +763,7 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
                             )}
                           </button>
                         )}
-                        {isFullAdmin && !isSelf && (
+                        {canDeleteThis && (
                           <button
                             type="button"
                             onClick={() => void handleDeleteUser(u)}
@@ -772,7 +802,10 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
                     const userCustomRoles = (roleSettings?.customRoles || []).filter((cr) =>
                       (u.customRoleIds || []).includes(cr.id)
                     );
-                    const canLockThis = canToggleUserLock(currentUser.role, currentUser._id, u.role, u._id);
+                    const canTargetThis = effPerms.canTargetUser(u.role, u._id);
+                  const canEditThis = isFullAdmin || (canEditUsers && canTargetThis);
+                  const canLockThis = (isFullAdmin || canLockUsers) && canTargetThis;
+                  const canDeleteThis = !isSelf && (isFullAdmin || (canDeleteUsers && canTargetThis));
 
                     return (
                       <tr key={u._id} className="hover:bg-[#E2E2E2] dark:hover:bg-[#3A3A3A] transition">
@@ -892,7 +925,7 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
 
                         <td className="py-3.5 px-4">
                           <div className="flex items-center justify-end gap-1">
-                            {isFullAdmin && (
+                            {canEditThis && (
                               <button
                                 onClick={() => setEditingUser(u)}
                                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-brand-600 hover:bg-brand-50 dark:hover:bg-brand-900/30"
@@ -923,7 +956,7 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
                               </button>
                             )}
 
-                            {isFullAdmin && !isSelf && (
+                            {canDeleteThis && (
                               <button
                                 onClick={() => void handleDeleteUser(u)}
                                 className="p-1.5 rounded-lg text-[#5A5A5A] dark:text-[#A3A3A3] hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-600"
@@ -1048,11 +1081,12 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
         </div>
       )}
 
-      {isFullAdmin && createOpen && (
+      {canCreateUsers && createOpen && (
         <UserEditorModal
           mode="create"
           allUsers={users}
           roleSettings={roleSettings}
+          currentUser={currentUser}
           onClose={() => setCreateOpen(false)}
           onSaved={async () => {
             showToast('ok', 'Neues Benutzerkonto erfolgreich angelegt.');
@@ -1061,12 +1095,13 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
         />
       )}
 
-      {isFullAdmin && editingUser && (
+      {(isFullAdmin || canEditUsers) && editingUser && (
         <UserEditorModal
           mode="edit"
           initialUser={editingUser}
           allUsers={users}
           roleSettings={roleSettings}
+          currentUser={currentUser}
           onClose={() => setEditingUser(null)}
           onSaved={async () => {
             showToast('ok', `Benutzer @${editingUser.username} wurde aktualisiert.`);

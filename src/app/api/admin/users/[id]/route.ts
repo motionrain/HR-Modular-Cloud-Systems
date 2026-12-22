@@ -5,14 +5,15 @@ import { z } from 'zod';
 import { getCurrentUser, sanitizeUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { deleteFileFromDisk, gbToBytes, getAvatarDiskPath } from '@/lib/storage';
-import { canAccessAdminPanel, canFullManageUsers, canToggleUserLock, getRoleLabel } from '@/lib/roles';
+import { getRoleLabel } from '@/lib/roles';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
 import { ADMIN_PERMISSIONS } from '@/types';
 
 const updateUserSchema = z.object({
   displayName: z.string().max(80).optional(),
   email: z.string().max(120).optional(),
-  role: z.enum(['admin', 'manager', 'verwaltung', 'user']).optional(),
+  role: z.enum(['admin', 'vorstand', 'vorstand2', 'manager', 'verwaltung', 'user']).optional(),
   active: z.boolean().optional(),
   unlimited: z.boolean().optional(),
   quotaGb: z.number().min(0.1).max(100000).optional(),
@@ -43,7 +44,8 @@ export async function PATCH(
     if (!currentUser) {
       return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
     }
-    if (!canAccessAdminPanel(currentUser.role)) {
+    const eff = await getEffectivePermissionsForUser(currentUser);
+    if (!eff.canAccessAdminPanel) {
       return NextResponse.json({ error: 'Keine Berechtigung.' }, { status: 403 });
     }
 
@@ -64,11 +66,25 @@ export async function PATCH(
     }
 
     const data = parsed.data;
-    const isFullAdmin = canFullManageUsers(currentUser.role);
+    const isDevAdmin = eff.isDeveloperAdmin;
 
-    // STRENGE DURCHSETZUNG FUER MANAGER & VERWALTUNG:
-    // Duerfen ausschliesslich `active` (sperren/entsperren) aendern – niemals Name, Passwort, Rolle, Quota!
-    if (!isFullAdmin) {
+    // Entwickler-Admins sind fuer alle anderen Rollen absolut unantastbar!
+    if (!isDevAdmin && !eff.canTargetUser(target.role, target._id)) {
+      return NextResponse.json(
+        { error: `Geschuetztes Konto: Deine Rolle (${getRoleLabel(currentUser.role)}) darf Konten der Rolle „${getRoleLabel(target.role)}“ nicht bearbeiten oder sperren.` },
+        { status: 403 }
+      );
+    }
+
+    if (data.role !== undefined && !isDevAdmin && !eff.canAssignRole(data.role)) {
+      return NextResponse.json(
+        { error: `Deine Rolle darf keinem Benutzer die Rolle „${getRoleLabel(data.role)}“ zuweisen.` },
+        { status: 403 }
+      );
+    }
+
+    // Rollen ohne canEditUsers duerfen nur sperren/entsperren (wenn canLockUsers aktiv)
+    if (!eff.capabilities.canEditUsers) {
       const hasForbiddenField =
         data.displayName !== undefined ||
         data.email !== undefined ||
@@ -81,16 +97,9 @@ export async function PATCH(
         data.customRoleIds !== undefined ||
         data.permissions !== undefined;
 
-      if (hasForbiddenField || data.active === undefined) {
+      if (hasForbiddenField || data.active === undefined || !eff.capabilities.canLockUsers) {
         return NextResponse.json(
-          { error: 'Manager und Verwaltung duerfen nur Benutzer sperren/entsperren (keine Aenderung von Name, Passwort oder Rolle).' },
-          { status: 403 }
-        );
-      }
-
-      if (!canToggleUserLock(currentUser.role, currentUser._id, target.role, target._id)) {
-        return NextResponse.json(
-          { error: `Deine Rolle (${getRoleLabel(currentUser.role)}) darf dieses Konto (${getRoleLabel(target.role)}) nicht sperren/entsperren.` },
+          { error: 'Deine Rolle hat nur Sperr-/Entsperrrechte (keine Bearbeitung von Name, Passwort, Rolle oder Quota).' },
           { status: 403 }
         );
       }
@@ -257,8 +266,9 @@ export async function DELETE(
     if (!currentUser) {
       return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
     }
-    if (!canFullManageUsers(currentUser.role)) {
-      return NextResponse.json({ error: 'Nur Administratoren duerfen Benutzer loeschen.' }, { status: 403 });
+    const eff = await getEffectivePermissionsForUser(currentUser);
+    if (!eff.capabilities.canDeleteUsers) {
+      return NextResponse.json({ error: 'Deine Rolle hat keine Berechtigung, Benutzer zu loeschen.' }, { status: 403 });
     }
 
     const { id } = await context.params;
@@ -273,6 +283,13 @@ export async function DELETE(
     const target = await users.findOne({ _id: id });
     if (!target) {
       return NextResponse.json({ error: 'Benutzer nicht gefunden' }, { status: 404 });
+    }
+
+    if (!eff.isDeveloperAdmin && !eff.canTargetUser(target.role, target._id)) {
+      return NextResponse.json(
+        { error: `Deine Rolle darf Konten der Rolle „${getRoleLabel(target.role)}“ nicht loeschen.` },
+        { status: 403 }
+      );
     }
 
     if (target.role === 'admin') {

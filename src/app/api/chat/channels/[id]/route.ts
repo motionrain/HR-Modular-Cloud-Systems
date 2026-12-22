@@ -5,6 +5,7 @@ import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { publishRealtimeEvent } from '@/lib/realtime';
 import { recordActivity } from '@/lib/activity';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 import { sendWebPushToUsers } from '@/lib/web-push';
 
 const patchChannelSchema = z.object({
@@ -39,7 +40,8 @@ export async function PATCH(
 
     // Oeffentlichen Team-Kanal bearbeiten (Umbenennen, Beschreibung, Kategorie, Saeubern)
     if (isPublicTeamChannel) {
-      const canEditTeamChannel = user.role === 'admin' || user.permissions.canCreateChannels;
+      const eff = await getEffectivePermissionsForUser(user);
+      const canEditTeamChannel = eff.capabilities.canManageGlobalChannels || eff.capabilities.canClearChannels;
       if (!canEditTeamChannel) {
         return NextResponse.json(
           { error: 'Keine Berechtigung zum Bearbeiten von Team-Kanälen.' },
@@ -56,11 +58,11 @@ export async function PATCH(
       }
       const d = parsed.data;
 
-      // Kanal saeubern (strikt nur fuer Admins!)
+      // Kanal saeubern (ueber Rollen-Matrix canClearChannels)
       if (d.clearMessages) {
-        if (user.role !== 'admin') {
+        if (!eff.capabilities.canClearChannels) {
           return NextResponse.json(
-            { error: 'Nur Administratoren dürfen einen Text-Kanal säubern.' },
+            { error: 'Deine Rolle hat keine Berechtigung, einen Text-Kanal zu säubern.' },
             { status: 403 }
           );
         }
@@ -86,6 +88,12 @@ export async function PATCH(
         return NextResponse.json({ ok: true, cleared: true, deletedCount });
       }
 
+      if (!eff.capabilities.canManageGlobalChannels) {
+        return NextResponse.json(
+          { error: 'Deine Rolle darf globale Team-Kanäle nicht umbenennen oder verschieben.' },
+          { status: 403 }
+        );
+      }
       const setPublic: Record<string, unknown> = {};
       if (d.name !== undefined) {
         const cleanName = d.name.trim().replace(/^#+/, '');
@@ -365,10 +373,13 @@ export async function DELETE(
       );
     }
 
-    const allowed =
-      user.role === 'admin' ||
-      channel.createdBy === user._id ||
-      (channel.isDirect && channel.members.includes(user._id));
+    const delEff = await getEffectivePermissionsForUser(user);
+    const isPublicGlobal = !channel.isDirect && !isPrivateGroup && Boolean(channel.isPublic);
+    const allowed = isPublicGlobal
+      ? delEff.capabilities.canDeleteGlobalChannels
+      : user.role === 'admin' ||
+        channel.createdBy === user._id ||
+        (channel.isDirect && channel.members.includes(user._id));
 
     if (!allowed) {
       return NextResponse.json(

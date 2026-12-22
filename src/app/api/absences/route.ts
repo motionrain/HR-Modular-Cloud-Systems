@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
-import { canManagePonyPlan } from '@/lib/roles';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
 import {
   notifyAbsenceDecision,
@@ -40,7 +40,8 @@ export async function GET(req: NextRequest) {
 
     const { userAbsences, ponyAssignments } = await getCollections();
     const dateFilter = includePast ? {} : { endDate: { $gte: todayStr } };
-    const isAdmin = user.role === 'admin';
+    const eff = await getEffectivePermissionsForUser(user);
+    const isAdmin = eff.capabilities.canApproveAbsences;
 
     const list = await userAbsences
       .find(dateFilter)
@@ -133,8 +134,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const isAdmin = user.role === 'admin';
-    const isManager = canManagePonyPlan(user.role);
+    const eff = await getEffectivePermissionsForUser(user);
+    const isAdmin = eff.capabilities.canApproveAbsences;
+    const isManager = eff.capabilities.canManagePonyPlan;
     const targetUserId = d.userId && d.userId.trim() ? d.userId.trim() : user._id;
 
     if (!isManager && targetUserId !== user._id) {

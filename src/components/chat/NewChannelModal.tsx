@@ -29,6 +29,7 @@ interface NewChannelModalProps {
   initialCategoryId?: string | null;
   categories?: ChatCategory[];
   canCreateChannels: boolean;
+  canCreatePrivateGroups?: boolean;
   users: ChatUserItem[];
   onCreated: (channelId: string) => Promise<void>;
   onClose: () => void;
@@ -47,12 +48,13 @@ export function NewChannelModal({
   initialCategoryId = null,
   categories = [],
   canCreateChannels,
+  canCreatePrivateGroups = true,
   users,
   onCreated,
   onClose,
 }: NewChannelModalProps) {
   const [mode, setMode] = useState<'channel' | 'group' | 'direct'>(
-    initialMode === 'channel' && !canCreateChannels ? 'group' : initialMode
+    initialMode === 'channel' && !canCreateChannels ? (canCreatePrivateGroups ? 'group' : 'direct') : initialMode === 'group' && !canCreatePrivateGroups ? 'direct' : initialMode
   );
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -214,6 +216,7 @@ export function NewChannelModal({
 
         {/* Mode Switcher */}
         <div className="flex border-b border-[#BDBDBD] dark:border-[#424752] px-3 sm:px-5 pt-2 gap-1 shrink-0 overflow-x-auto no-scrollbar">
+          {canCreatePrivateGroups && (
           <button
             type="button"
             onClick={() => {
@@ -229,6 +232,7 @@ export function NewChannelModal({
             <Users className="h-3.5 w-3.5" />
             <span>Private Gruppe</span>
           </button>
+          )}
           <button
             type="button"
             onClick={() => {

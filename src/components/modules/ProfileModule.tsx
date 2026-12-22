@@ -13,6 +13,7 @@ import {
   Sun,
   Moon,
   ShieldCheck,
+  Lock,
   Users,
   Ghost,
   Volume2,
@@ -31,6 +32,7 @@ import { getRoleLabel } from '@/lib/roles';
 
 export interface ProfileModuleProps {
   user: PublicUser;
+  lockTheme?: boolean;
   onUserChange: (u: PublicUser) => void;
   onRefresh: () => Promise<void>;
 }
@@ -42,7 +44,7 @@ const STATUS_OPTIONS: Array<{ id: UserStatusType; label: string; dot: string }> 
   { id: 'invisible', label: 'Unsichtbar', dot: 'bg-slate-400' },
 ];
 
-export function ProfileModule({ user, onUserChange, onRefresh }: ProfileModuleProps) {
+export function ProfileModule({ user, lockTheme = false, onUserChange, onRefresh }: ProfileModuleProps) {
   const [displayName, setDisplayName] = useState(user.profile.displayName || '');
   const [email, setEmail] = useState(user.profile.email || '');
   const [phone, setPhone] = useState(user.profile.phone || '');
@@ -121,8 +123,7 @@ export function ProfileModule({ user, onUserChange, onRefresh }: ProfileModulePr
           bio,
           status,
           statusMessage,
-          theme,
-          fontFamily,
+          ...(lockTheme ? {} : { theme, fontFamily }),
           fontSize,
           notificationSoundEnabled: soundEnabled,
           notificationSoundPreset: soundPreset,
@@ -487,35 +488,44 @@ export function ProfileModule({ user, onUserChange, onRefresh }: ProfileModulePr
               />
             </div>
 
-            {/* Design */}
+            {/* Design (respektiert Theme-Schutz aus der Rollen-Matrix) */}
             <div>
               <label className="block text-xs font-semibold text-[#4A4A4A] dark:text-[#CCCCCC] mb-2">
-                Erscheinungsbild (dauerhaft gespeichert)
+                Erscheinungsbild {lockTheme ? '(vom System-Admin fixiert)' : '(dauerhaft gespeichert)'}
               </label>
-              <div className="flex gap-3">
-                <button
-                  type="button"
-                  onClick={() => setTheme('light')}
-                  className={`flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition ${
-                    theme === 'light'
-                      ? 'border-brand-600 bg-brand-50 text-brand-700'
-                      : 'border-[#B0B0B0] dark:border-[#505050]'
-                  }`}
-                >
-                  <Sun className="h-4 w-4" /> Helles Design
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTheme('dark')}
-                  className={`flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition ${
-                    theme === 'dark'
-                      ? 'border-brand-600 bg-brand-900/40 text-brand-300'
-                      : 'border-[#B0B0B0] dark:border-[#505050]'
-                  }`}
-                >
-                  <Moon className="h-4 w-4" /> Dunkles Design
-                </button>
-              </div>
+              {lockTheme ? (
+                <div className="rounded-xl bg-amber-500/10 border border-amber-500/40 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2 font-semibold">
+                  <Lock className="h-4 w-4 text-amber-500 shrink-0" />
+                  <span>
+                    Design &amp; Schriftart sind für deine Rolle zentral festgelegt und können nicht verändert werden. (Die Schriftgröße unten für bessere Lesbarkeit bleibt frei wählbar.)
+                  </span>
+                </div>
+              ) : (
+                <div className="flex gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setTheme('light')}
+                    className={`flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition ${
+                      theme === 'light'
+                        ? 'border-brand-600 bg-brand-50 text-brand-700'
+                        : 'border-[#B0B0B0] dark:border-[#505050]'
+                    }`}
+                  >
+                    <Sun className="h-4 w-4" /> Helles Design
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTheme('dark')}
+                    className={`flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition ${
+                      theme === 'dark'
+                        ? 'border-brand-600 bg-brand-900/40 text-brand-300'
+                        : 'border-[#B0B0B0] dark:border-[#505050]'
+                    }`}
+                  >
+                    <Moon className="h-4 w-4" /> Dunkles Design
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Schriftart & Schriftgroesse (persoenlich & dauerhaft gespeichert) */}
@@ -545,6 +555,7 @@ export function ProfileModule({ user, onUserChange, onRefresh }: ProfileModulePr
                 </div>
               </div>
 
+              {!lockTheme && (
               <div>
                 <label className="block text-xs font-semibold text-[#4A4A4A] dark:text-[#CCCCCC] mb-2">
                   Schriftart auswählen (Live-Vorschau)
@@ -603,6 +614,7 @@ export function ProfileModule({ user, onUserChange, onRefresh }: ProfileModulePr
                   </div>
                 )}
               </div>
+              )}
             </div>
 
             {/* Benachrichtigungstoene (dauerhaft gespeichert + Live-Vorschau) */}

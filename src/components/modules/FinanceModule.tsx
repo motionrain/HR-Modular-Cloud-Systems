@@ -11,8 +11,9 @@ import {
   CloudNode, FinanceAccountKind, FinanceAccountRecord, FinanceCostCenterRecord,
   FinanceEntryRecord, FinanceEntryStatus, FinanceEntryType, FinanceOcrExtractedData,
   FinancePaymentMethod, FinanceRecurrence, FinanceSphere, PublicUser,
+  RoleManagerSettings,
 } from '@/types';
-import { canManageFinance } from '@/lib/roles';
+import { resolveEffectivePermissions } from '@/lib/roles';
 import {
   DEFAULT_PONY_NAMES, formatEur, formatIban, PAYMENT_METHOD_LABELS,
   RECURRENCE_FINANCE_LABELS, SKR42_PONY_CATEGORIES, SPHERE_META,
@@ -122,9 +123,10 @@ function todayYmd(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-export function FinanceModule({ user }: { user: PublicUser }) {
-  const allowed = canManageFinance(user.role);
-  const isAdmin = user.role === 'admin';
+export function FinanceModule({ user, roleSettings = null }: { user: PublicUser; roleSettings?: RoleManagerSettings | null }) {
+  const effPerms = resolveEffectivePermissions(user, roleSettings);
+  const allowed = effPerms.capabilities.canManageFinance;
+  const isAdmin = effPerms.capabilities.canUseFinanceVault;
   const currentYear = new Date().getFullYear();
 
   const [tab, setTab] = useState<FinanceTab>('journal');

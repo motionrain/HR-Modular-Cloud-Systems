@@ -8,6 +8,7 @@ import { getUnreadChatSummary, markChatChannelRead } from '@/lib/notifications';
 import { publishRealtimeEvent } from '@/lib/realtime';
 import { sendWebPushToUsers } from '@/lib/web-push';
 import { getChatCategories } from '@/lib/chat-categories';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 import { getEffectiveChatMuteStatus } from '@/lib/chat-moderation';
 
 const createChannelSchema = z.discriminatedUnion('mode', [
@@ -45,7 +46,7 @@ export async function GET() {
 
     const { channels, users, messages } = await getCollections();
 
-    const [visibleChannels, allActiveUsers, categories] = await Promise.all([
+    const [visibleChannels, allActiveUsers, categories, eff] = await Promise.all([
       channels
         .find({
           $or: [{ isPublic: true }, { members: user._id }],
@@ -57,6 +58,7 @@ export async function GET() {
         .sort({ username: 1 })
         .toArray(),
       getChatCategories(),
+      getEffectivePermissionsForUser(user),
     ]);
 
     const userMap = new Map(allActiveUsers.map((u) => [u._id, u]));
@@ -195,7 +197,7 @@ export async function GET() {
           role: u.role,
           chatMuted: muteSt.isMuted,
           chatMutedUntil: muteSt.mutedUntil,
-          warningCount: user.role === 'admin' ? (u.chatWarnings || []).length : 0,
+          warningCount: eff.capabilities.canModerateChat ? (u.chatWarnings || []).length : 0,
         };
       });
 
@@ -213,6 +215,13 @@ export async function GET() {
       users: directory,
       categories,
       myModeration,
+      chatCapabilities: {
+        canCreatePrivateGroups: eff.capabilities.canCreatePrivateGroups,
+        canManageGlobalChannels: eff.capabilities.canManageGlobalChannels,
+        canDeleteGlobalChannels: eff.capabilities.canDeleteGlobalChannels,
+        canClearChannels: eff.capabilities.canClearChannels,
+        canModerateChat: eff.capabilities.canModerateChat,
+      },
     });
   } catch (err) {
     console.error('GET /api/chat/channels error:', err);
@@ -290,8 +299,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ channel: dmChannel }, { status: 201 });
     }
 
-    // Neuer privater Gruppen-Chat (fuer ALLE Mitglieder mit Chat-Recht erlaubt!)
+    const postEff = await getEffectivePermissionsForUser(user);
+    // Neuer privater Gruppen-Chat
     if (parsed.data.mode === 'group') {
+      if (!postEff.capabilities.canCreatePrivateGroups) {
+        return NextResponse.json(
+          { error: 'Deine Rolle darf derzeit keine privaten Gruppen erstellen.' },
+          { status: 403 }
+        );
+      }
       const cleanName = parsed.data.name.trim();
       const cleanIcon = (parsed.data.groupIcon || '👥').trim() || '👥';
       const requestedOthers = Array.from(
@@ -379,10 +395,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ channel: groupChannel }, { status: 201 });
     }
 
-    // Neuer oeffentlicher Team-Kanal
-    if (user.role !== 'admin' && !user.permissions.canCreateChannels) {
+    // Neuer globaler oeffentlicher Team-Kanal (strikt ueber Rollen-Matrix!)
+    if (!postEff.capabilities.canManageGlobalChannels) {
       return NextResponse.json(
-        { error: 'Du hast keine Berechtigung, neue Team-Kanäle anzulegen.' },
+        { error: 'Normale Benutzer dürfen keine globalen Team-Kanäle anlegen. Nutze stattdessen „Deine Privaten Gruppen“.' },
         { status: 403 }
       );
     }

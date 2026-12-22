@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser, sanitizeUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 
 export const dynamic = 'force-dynamic';
 
@@ -107,9 +108,22 @@ export async function PATCH(req: NextRequest) {
     if (d.location !== undefined) setFields['profile.location'] = d.location.trim();
     if (d.status !== undefined) setFields['profile.status'] = d.status;
     if (d.statusMessage !== undefined) setFields['profile.statusMessage'] = d.statusMessage.trim();
-    if (d.theme !== undefined) setFields['profile.theme'] = d.theme;
+    const eff = await getEffectivePermissionsForUser(user);
+    if (eff.lockTheme) {
+      const triesThemeChange = d.theme !== undefined && d.theme !== (user.profile.theme || 'dark');
+      const triesFontChange =
+        d.fontFamily !== undefined &&
+        (d.fontFamily.trim() || 'system') !== (user.profile.fontFamily || 'system');
+      if (triesThemeChange || triesFontChange) {
+        return NextResponse.json(
+          { error: 'Das Design / Theme ist fuer deine Rolle vom System-Admin fixiert und kann nicht geaendert werden.' },
+          { status: 403 }
+        );
+      }
+    }
+    if (d.theme !== undefined && !eff.lockTheme) setFields['profile.theme'] = d.theme;
     if (d.language !== undefined) setFields['profile.language'] = d.language;
-    if (d.fontFamily !== undefined) setFields['profile.fontFamily'] = d.fontFamily.trim() || 'system';
+    if (d.fontFamily !== undefined && !eff.lockTheme) setFields['profile.fontFamily'] = d.fontFamily.trim() || 'system';
     if (d.fontSize !== undefined) setFields['profile.fontSize'] = d.fontSize;
     if (d.notificationSoundEnabled !== undefined) {
       setFields['profile.notificationSoundEnabled'] = d.notificationSoundEnabled;

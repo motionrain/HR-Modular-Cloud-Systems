@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 import { analyzeFinanceDocument } from '@/lib/finance-ocr';
 import { getFinanceOcrPublicSettings } from '@/lib/finance-ocr-settings';
 
@@ -10,7 +11,8 @@ export async function POST(req: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (user.role !== 'admin') {
+    const eff = await getEffectivePermissionsForUser(user);
+    if (!eff.capabilities.canUseFinanceVault) {
       return NextResponse.json(
         { error: 'Beleg-OCR ist nur fuer Administratoren im Admin-Tresor verfuegbar.' },
         { status: 403 }

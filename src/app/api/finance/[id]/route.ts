@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
-import { canManageFinance } from '@/lib/roles';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 import { isAdminVaultNode } from '@/lib/admin-vault';
 import { recordActivity } from '@/lib/activity';
 import { getNextRecurrenceDate } from '@/lib/finance';
@@ -47,7 +47,8 @@ export async function PATCH(
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (!canManageFinance(user.role)) {
+    const eff = await getEffectivePermissionsForUser(user);
+    if (!eff.capabilities.canManageFinance) {
       return NextResponse.json({ error: 'Keine Berechtigung.' }, { status: 403 });
     }
 
@@ -145,7 +146,7 @@ export async function PATCH(
     if (d.recurrence !== undefined) updates.recurrence = d.recurrence;
     if (d.attachmentNodeId !== undefined) {
       const existingWasVault = Boolean(existing.attachmentIsAdminVault);
-      if (existingWasVault && user.role !== 'admin' && d.attachmentNodeId !== existing.attachmentNodeId) {
+      if (existingWasVault && !eff.capabilities.canUseFinanceVault && d.attachmentNodeId !== existing.attachmentNodeId) {
         return NextResponse.json(
           { error: 'Ein Beleg aus dem Admin-Tresor kann nur von einem Admin geaendert oder entfernt werden.' },
           { status: 403 }
@@ -154,7 +155,7 @@ export async function PATCH(
       if (d.attachmentNodeId) {
         const attNode = await nodes.findOne({ _id: d.attachmentNodeId });
         const isVault = Boolean(attNode && isAdminVaultNode(attNode));
-        if (isVault && user.role !== 'admin') {
+        if (isVault && !eff.capabilities.canUseFinanceVault) {
           return NextResponse.json(
             { error: 'Nur Administratoren duerfen Belege aus dem Admin-Tresor verknuepfen.' },
             { status: 403 }
@@ -215,7 +216,8 @@ export async function DELETE(
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (!canManageFinance(user.role)) {
+    const eff = await getEffectivePermissionsForUser(user);
+    if (!eff.capabilities.canManageFinance) {
       return NextResponse.json({ error: 'Keine Berechtigung.' }, { status: 403 });
     }
 

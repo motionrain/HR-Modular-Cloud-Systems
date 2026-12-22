@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { canAccessAdminPanel, canManageFinance, getRoleLabel } from '@/lib/roles';
+import { getRoleLabel, resolveEffectivePermissions } from '@/lib/roles';
 import {
   LogOut,
   Search,
@@ -148,6 +148,7 @@ export function CloudShell({
   const [workspaceConfig, setWorkspaceConfig] = useState<WorkspaceCustomizationConfig>(
     DEFAULT_WORKSPACE_CONFIG
   );
+  const [roleSettings, setRoleSettings] = useState<RoleManagerSettings | null>(null);
   const initialDefaultAppliedRef = useRef(false);
 
   // Seitwaerts-Wischen fuer Handy-Seitenwechsel
@@ -163,16 +164,42 @@ export function CloudShell({
 
   const pwa = usePwaInstall();
 
-  const isAdmin = user.role === 'admin';
-  const hasAdminPanel = canAccessAdminPanel(user.role);
-  const hasFinanceAccess = canManageFinance(user.role);
-  const canChat = user.permissions.canUseChat || isAdmin;
+  const effPerms = resolveEffectivePermissions(user, roleSettings);
+  const isAdmin = effPerms.isDeveloperAdmin;
+  const hasAdminPanel = effPerms.canAccessAdminPanel;
+  const hasFinanceAccess = effPerms.isModuleAllowed('finance');
+  const canEditTheme = effPerms.canEditTheme;
+  const canChat = (user.permissions.canUseChat || isAdmin) && effPerms.isModuleAllowed('chat');
   const canUseOffice = user.permissions.canUseOffice || isAdmin;
 
   // Craft Office Suite (WordCraft / GridCraft / DeckCraft + Schriften) still im Leerlauf vorladen
   useEffect(() => {
     return scheduleCraftBackgroundPreload(canUseOffice);
   }, [canUseOffice]);
+
+  // Rollen- & Rechte-Matrix laden & live synchronisieren
+  useEffect(() => {
+    let active = true;
+    const loadRoles = async () => {
+      try {
+        const res = await fetch('/api/admin/roles', { cache: 'no-store' });
+        if (!res.ok) return;
+        const json = await res.json();
+        if (active && json?.settings) {
+          setRoleSettings(json.settings as RoleManagerSettings);
+        }
+      } catch {
+        // Fallback auf sichere Standard-Matrix
+      }
+    };
+    void loadRoles();
+    const onRolesChanged = () => void loadRoles();
+    window.addEventListener('hr-roles-changed', onRolesChanged);
+    return () => {
+      active = false;
+      window.removeEventListener('hr-roles-changed', onRolesChanged);
+    };
+  }, []);
 
   // Interaktive Menue-, Ueberschriften- & Branding-Konfiguration laden & live synchronisieren
   useEffect(() => {
@@ -479,7 +506,7 @@ export function CloudShell({
         shortLabel: cfgItem.shortLabel || base.shortLabel,
         mobileTitle: cfgItem.mobileTitle || MOBILE_MODULE_TITLES[base.id] || base.label,
         icon: base.icon,
-        visible: base.roleVisible && cfgItem.visible,
+        visible: base.roleVisible && cfgItem.visible && effPerms.isModuleAllowed(base.id),
         pinToMobileBar: cfgItem.pinToMobileBar,
         tileAccent: base.tileAccent,
       };
@@ -582,6 +609,7 @@ export function CloudShell({
   };
 
   const toggleTheme = () => {
+    if (!canEditTheme) return;
     const nextTheme = isDark ? 'light' : 'dark';
     onUserChange({
       ...user,
@@ -719,16 +747,18 @@ export function CloudShell({
               )}
             </button>
 
-            {/* Hell/Dunkel-Button ab Tablet/Desktop */}
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="hidden sm:flex p-1.5 h-9 w-9 rounded-lg border border-[#A8A8A8] dark:border-[#444444] bg-[#DCDCDC] dark:bg-[#2D2D2D] hover:bg-[#EAEAEA] dark:hover:bg-[#3A3A3A] text-[#333333] dark:text-[#DCDCDC] transition items-center justify-center shrink-0"
-              title={isDark ? 'Helles Design' : 'Dunkles Design'}
-              aria-label="Design umschalten"
-            >
-              {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
+            {/* Hell/Dunkel-Button ab Tablet/Desktop (nur wenn Design fuer diese Rolle nicht fixiert) */}
+            {canEditTheme && (
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="hidden sm:flex p-1.5 h-9 w-9 rounded-lg border border-[#A8A8A8] dark:border-[#444444] bg-[#DCDCDC] dark:bg-[#2D2D2D] hover:bg-[#EAEAEA] dark:hover:bg-[#3A3A3A] text-[#333333] dark:text-[#DCDCDC] transition items-center justify-center shrink-0"
+                title={isDark ? 'Helles Design' : 'Dunkles Design'}
+                aria-label="Design umschalten"
+              >
+                {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              </button>
+            )}
 
             <NotificationBell
               userId={user._id}
@@ -809,7 +839,7 @@ export function CloudShell({
                         {user.profile.displayName || user.username}
                       </div>
                       <div className="text-xs text-[#5C5C5C] dark:text-[#A3A3A3] truncate">
-                        @{user.username} • {getRoleLabel(user.role)}
+                        @{user.username} • {getRoleLabel(user.role, roleSettings)}
                       </div>
                     </div>
 
@@ -831,17 +861,19 @@ export function CloudShell({
                       </span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        toggleTheme();
-                        setUserMenuOpen(false);
-                      }}
-                      className="w-full px-4 py-2.5 text-left text-xs font-semibold hover:bg-[#DCDCDC] dark:hover:bg-[#3C3C3C] flex items-center gap-2.5"
-                    >
-                      {isDark ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-indigo-500" />}
-                      {isDark ? 'Helles Design aktivieren' : 'Dunkles Design aktivieren'}
-                    </button>
+                    {canEditTheme && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          toggleTheme();
+                          setUserMenuOpen(false);
+                        }}
+                        className="w-full px-4 py-2.5 text-left text-xs font-semibold hover:bg-[#DCDCDC] dark:hover:bg-[#3C3C3C] flex items-center gap-2.5"
+                      >
+                        {isDark ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-indigo-500" />}
+                        {isDark ? 'Helles Design aktivieren' : 'Dunkles Design aktivieren'}
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -1117,6 +1149,7 @@ export function CloudShell({
                     user={user}
                     summary={summary}
                     workspaceConfig={workspaceConfig}
+                    roleSettings={roleSettings}
                     onNavigate={navigateTo}
                     onRefresh={onRefresh}
                   />
@@ -1152,21 +1185,22 @@ export function CloudShell({
                 onClearInitialEventId={() => setPendingShiftEventId(null)}
               />
             )}
-            {activeModule === 'finance' && hasFinanceAccess && <FinanceModule user={user} />}
+            {activeModule === 'finance' && hasFinanceAccess && <FinanceModule user={user} roleSettings={roleSettings} />}
             {activeModule === 'mail' && <MailModule user={user} />}
             {activeModule === 'tasks' && <TasksModule user={user} />}
-            {activeModule === 'chat' && (
+            {activeModule === 'chat' && canChat && (
               <ChatModule
                 user={user}
+                roleSettings={roleSettings}
                 initialChannelId={pendingChatChannelId}
                 onClearInitialChannelId={() => setPendingChatChannelId(null)}
               />
             )}
             {activeModule === 'profile' && (
-              <ProfileModule user={user} onUserChange={onUserChange} onRefresh={onRefresh} />
+              <ProfileModule user={user} lockTheme={effPerms.lockTheme} onUserChange={onUserChange} onRefresh={onRefresh} />
             )}
             {activeModule === 'admin' && hasAdminPanel && (
-              <AdminModule currentUser={user} onRefresh={onRefresh} />
+              <AdminModule currentUser={user} onRefresh={async () => { window.dispatchEvent(new Event('hr-roles-changed')); await onRefresh(); }} />
             )}
             {activeModule === 'manual' && <ManualModule user={user} onNavigate={navigateTo} />}
             {activeModule === 'horse-skills' && <HorseSkillBoardModule user={user} workspaceConfig={workspaceConfig} />}
@@ -1238,7 +1272,7 @@ export function CloudShell({
                 <div>
                   <div className="font-extrabold text-base">Alle Bereiche</div>
                   <div className="text-xs text-[#5A5A5A] dark:text-[#B0B7C3]">
-                    Hallo {user.profile.displayName || user.username} • {getRoleLabel(user.role)}
+                    Hallo {user.profile.displayName || user.username} • {getRoleLabel(user.role, roleSettings)}
                   </div>
                 </div>
               </div>

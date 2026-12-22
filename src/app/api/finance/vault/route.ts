@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { getCurrentUser } from '@/lib/auth';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 import { getCollections } from '@/lib/db';
 import { sanitizeFileName } from '@/lib/access';
 import { saveFileBuffer } from '@/lib/storage';
@@ -22,7 +23,8 @@ export async function GET(req: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (user.role !== 'admin') {
+    const eff = await getEffectivePermissionsForUser(user);
+    if (!eff.capabilities.canUseFinanceVault) {
       return NextResponse.json(
         { error: 'Nur Administratoren haben Zugriff auf den Admin-Tresor.' },
         { status: 403 }
@@ -133,7 +135,8 @@ export async function POST(req: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (user.role !== 'admin') {
+    const eff = await getEffectivePermissionsForUser(user);
+    if (!eff.capabilities.canUseFinanceVault) {
       return NextResponse.json(
         { error: 'Nur Administratoren duerfen Belege im Admin-Tresor ablegen.' },
         { status: 403 }

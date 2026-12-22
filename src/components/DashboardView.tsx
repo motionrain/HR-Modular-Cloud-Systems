@@ -4,7 +4,7 @@ import React from 'react';
 import { RefreshCw, CheckCircle2 } from 'lucide-react';
 import { ModuleId, PublicUser, SystemSummary, WorkspaceCustomizationConfig } from '@/types';
 import { formatBytesClient } from '@/lib/format';
-import { canAccessAdminPanel, canManageFinance, getRoleLabel } from '@/lib/roles';
+import { getRoleLabel, resolveEffectivePermissions } from '@/lib/roles';
 import { WeatherWidget } from '@/components/dashboard/WeatherWidget';
 import { DEFAULT_WORKSPACE_CONFIG, getMenuConfigForModule } from '@/lib/workspace-config';
 import {
@@ -29,6 +29,7 @@ interface DashboardViewProps {
   user: PublicUser;
   summary: SystemSummary | null;
   workspaceConfig?: WorkspaceCustomizationConfig;
+  roleSettings?: RoleManagerSettings | null;
   onNavigate: (mod: ModuleId) => void;
   onRefresh: () => Promise<void>;
 }
@@ -37,6 +38,7 @@ export function DashboardView({
   user,
   summary,
   workspaceConfig,
+  roleSettings = null,
   onNavigate,
   onRefresh,
 }: DashboardViewProps) {
@@ -46,8 +48,9 @@ export function DashboardView({
   const greeting =
     hour < 11 ? 'Guten Morgen' : hour < 18 ? 'Guten Tag' : 'Guten Abend';
 
-  const hasAdminPanel = canAccessAdminPanel(user.role);
-  const hasFinanceAccess = canManageFinance(user.role);
+  const effPerms = resolveEffectivePermissions(user, roleSettings);
+  const hasAdminPanel = effPerms.canAccessAdminPanel;
+  const hasFinanceAccess = effPerms.isModuleAllowed('finance');
 
   const allModules: Array<{
     id: ModuleId;
@@ -142,7 +145,7 @@ export function DashboardView({
     },
   ];
 
-  const modules = allModules.filter((m) => getMenuConfigForModule(wsCfg, m.id).visible);
+  const modules = allModules.filter((m) => getMenuConfigForModule(wsCfg, m.id).visible && effPerms.isModuleAllowed(m.id));
 
   return (
     <div className="w-full space-y-5">
@@ -153,7 +156,7 @@ export function DashboardView({
           <div>
             <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#93C5FD] mb-1">
               <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-              {wsTexts.appName} • Rolle: {getRoleLabel(user.role)}
+              {wsTexts.appName} • Rolle: {getRoleLabel(user.role, roleSettings)}
             </div>
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
               {greeting}, {user.profile.displayName || user.username}

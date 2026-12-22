@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { getRoleManagerSettings, resolveUserCustomRoles } from '@/lib/role-manager';
+import { resolveEffectivePermissions } from '@/lib/roles';
 import { formatDateYmd } from '@/lib/shifts';
 import { DEFAULT_SYSTEM_ROLE_STYLES } from '@/lib/roles';
 import { getEffectiveChatMuteStatus } from '@/lib/chat-moderation';
@@ -55,6 +56,8 @@ export async function GET(
         .toArray(),
     ]);
 
+    const actorEff = resolveEffectivePermissions(currentUser, roleSettings);
+    const canModerateTarget = actorEff.capabilities.canModerateChat && targetUser.role !== 'admin' && actorEff.canTargetUser(targetUser.role, targetUser._id);
     const sysDef = DEFAULT_SYSTEM_ROLE_STYLES[targetUser.role];
     const sysCfg = roleSettings.systemRoles[targetUser.role];
     const customRoles = resolveUserCustomRoles(targetUser, roleSettings).map((cr) => ({
@@ -83,19 +86,19 @@ export async function GET(
           username: targetUser.username,
           active: targetUser.active,
           isSelf: targetUser._id === currentUser._id,
-          canModerate: currentUser.role === 'admin' && targetUser.role !== 'admin' && targetUser._id !== currentUser._id,
+          canModerate: canModerateTarget,
           chatMuted: getEffectiveChatMuteStatus(targetUser).isMuted,
           chatMutedUntil: getEffectiveChatMuteStatus(targetUser).mutedUntil,
           chatMuteReason:
-            currentUser.role === 'admin' || targetUser._id === currentUser._id
+            actorEff.capabilities.canModerateChat || targetUser._id === currentUser._id
               ? getEffectiveChatMuteStatus(targetUser).reason
               : null,
           chatMutedByName:
-            currentUser.role === 'admin' || targetUser._id === currentUser._id
+            actorEff.capabilities.canModerateChat || targetUser._id === currentUser._id
               ? getEffectiveChatMuteStatus(targetUser).mutedByName
               : null,
           chatWarnings:
-            currentUser.role === 'admin' || targetUser._id === currentUser._id
+            actorEff.capabilities.canModerateChat || targetUser._id === currentUser._id
               ? Array.isArray(targetUser.chatWarnings)
                 ? targetUser.chatWarnings
                 : []

@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
-import { canManageShifts } from '@/lib/roles';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 import { publishRealtimeEvent } from '@/lib/realtime';
 
 const patchBoardSchema = z.object({
@@ -80,7 +80,8 @@ export async function DELETE(
     const { taskBoards, taskCards } = await getCollections();
     const existing = await taskBoards.findOne({ _id: id });
     if (!existing) return NextResponse.json({ error: 'Board nicht gefunden' }, { status: 404 });
-    if (existing.createdBy !== user._id && !canManageShifts(user.role)) {
+    const eff = await getEffectivePermissionsForUser(user);
+    if (existing.createdBy !== user._id && !eff.capabilities.canManageTasks) {
       return NextResponse.json(
         { error: 'Nur der Ersteller oder Admin/Manager/Verwaltung darf ein Board loeschen.' },
         { status: 403 }

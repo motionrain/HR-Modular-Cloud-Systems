@@ -4,6 +4,7 @@ import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { publishRealtimeEvent } from '@/lib/realtime';
 import { formatMuteUntilDe, getEffectiveChatMuteStatus } from '@/lib/chat-moderation';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 
 const editMessageSchema = z.object({
   content: z
@@ -99,7 +100,8 @@ export async function DELETE(
     const msg = await messages.findOne({ _id: id });
     if (!msg) return NextResponse.json({ error: 'Nachricht nicht gefunden' }, { status: 404 });
 
-    if (msg.senderId !== user._id && user.role !== 'admin') {
+    const delEff = await getEffectivePermissionsForUser(user);
+    if (msg.senderId !== user._id && !delEff.capabilities.canModerateChat) {
       return NextResponse.json({ error: 'Du kannst nur eigene Nachrichten loeschen' }, { status: 403 });
     }
 

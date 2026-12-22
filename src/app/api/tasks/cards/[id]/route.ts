@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
-import { canManageShifts } from '@/lib/roles';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 import { publishRealtimeEvent } from '@/lib/realtime';
 
 const updateCardSchema = z.object({
@@ -63,7 +63,8 @@ export async function DELETE(
     const { taskCards } = await getCollections();
     const existing = await taskCards.findOne({ _id: id });
     if (!existing) return NextResponse.json({ error: 'Karte nicht gefunden' }, { status: 404 });
-    if (existing.createdBy !== user._id && !canManageShifts(user.role)) {
+    const eff = await getEffectivePermissionsForUser(user);
+    if (existing.createdBy !== user._id && !eff.capabilities.canManageTasks) {
       return NextResponse.json(
         { error: 'Nur der Ersteller oder Admin/Manager/Verwaltung darf diese Aufgabe loeschen.' },
         { status: 403 }

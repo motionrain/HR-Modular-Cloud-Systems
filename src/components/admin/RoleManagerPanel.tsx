@@ -2,34 +2,45 @@
 
 import React, { useEffect, useState } from 'react';
 import {
-  Calendar,
   Check,
   Crown,
   Edit3,
-  MessageSquare,
+  EyeOff,
+  Lock,
   Palette,
   Plus,
   RotateCcw,
   Save,
   Shield,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Users,
   X,
 } from 'lucide-react';
 import {
+  AdminSectionId,
   CustomRoleDefinition,
+  ModuleId,
   PublicUser,
+  RoleCapabilities,
   RoleManagerSettings,
+  SystemRolePolicy,
   SystemRoleStyleConfig,
   UserRole,
 } from '@/types';
 import {
   ALL_ROLES,
+  CONFIGURABLE_ADMIN_TABS,
+  CONFIGURABLE_HIDEABLE_MODULES,
   CUSTOM_ROLE_PRESETS,
+  DEFAULT_SYSTEM_ROLE_POLICIES,
   DEFAULT_SYSTEM_ROLE_STYLES,
+  DEVELOPER_ONLY_ADMIN_TABS,
+  getNormalizedPolicyForRole,
   getRoleBadgeStyle,
   normalizeRoleHex,
+  ROLE_CAPABILITY_GROUPS,
   ROLE_COLOR_PRESETS,
   ROLE_META,
 } from '@/lib/roles';
@@ -42,18 +53,18 @@ const ROLE_AWARD_EMOJIS: Array<{ emoji: string; label: string }> = [
   { emoji: '🏅', label: 'Sportmedaille' },
   { emoji: '🎖️', label: 'Ehrenmedaille' },
   { emoji: '⭐', label: 'Stern' },
-  { emoji: '🌟', label: 'Glitzerstern' },
   { emoji: '👑', label: 'Krone' },
   { emoji: '🐴', label: 'Pony / Pferd' },
   { emoji: '🦄', label: 'Einhorn' },
-  { emoji: '🥕', label: 'Karotte' },
-  { emoji: '❤️', label: 'Herz' },
+  { emoji: '🛡️', label: 'Schutz / Mod' },
+  { emoji: '💶', label: 'Kasse / Finanzen' },
   { emoji: '🔥', label: 'Feuer' },
   { emoji: '🍀', label: 'Kleeblatt' },
-  { emoji: '🎉', label: 'Party' },
+  { emoji: '🎉', label: 'Event' },
   { emoji: '✨', label: 'Funkeln' },
-  { emoji: '💎', label: 'Diamant' },
 ];
+
+const NON_ADMIN_ROLES: UserRole[] = ['vorstand', 'vorstand2', 'manager', 'verwaltung', 'user'];
 
 interface RoleManagerPanelProps {
   users: PublicUser[];
@@ -62,38 +73,64 @@ interface RoleManagerPanelProps {
   onToast: (type: 'ok' | 'err', text: string) => void;
 }
 
+function buildInitialPolicies(settings: RoleManagerSettings | null): Record<UserRole, SystemRolePolicy> {
+  return {
+    admin: getNormalizedPolicyForRole('admin', settings),
+    vorstand: getNormalizedPolicyForRole('vorstand', settings),
+    vorstand2: getNormalizedPolicyForRole('vorstand2', settings),
+    manager: getNormalizedPolicyForRole('manager', settings),
+    verwaltung: getNormalizedPolicyForRole('verwaltung', settings),
+    user: getNormalizedPolicyForRole('user', settings),
+  };
+}
+
+function countEnabledCaps(caps?: Partial<RoleCapabilities> | null): number {
+  if (!caps) return 0;
+  return Object.values(caps).filter((v) => v === true).length;
+}
+
 export function RoleManagerPanel({
   users,
   roleSettings,
   onChanged,
   onToast,
 }: RoleManagerPanelProps) {
+  const [subTab, setSubTab] = useState<'matrix' | 'custom' | 'styles'>('matrix');
+
+  // 1. System-Rollennamen & Farben (alle 6 Hauptrollen)
   const [sysDraft, setSysDraft] = useState<Record<UserRole, SystemRoleStyleConfig>>({
     admin: { ...DEFAULT_SYSTEM_ROLE_STYLES.admin },
+    vorstand: { ...DEFAULT_SYSTEM_ROLE_STYLES.vorstand },
+    vorstand2: { ...DEFAULT_SYSTEM_ROLE_STYLES.vorstand2 },
     manager: { ...DEFAULT_SYSTEM_ROLE_STYLES.manager },
     verwaltung: { ...DEFAULT_SYSTEM_ROLE_STYLES.verwaltung },
     user: { ...DEFAULT_SYSTEM_ROLE_STYLES.user },
   });
   const [savingSystem, setSavingSystem] = useState(false);
 
-  // Neue Rolle anlegen
+  // 2. Rechte- & Sichtbarkeits-Matrix fuer die 5 Nicht-Entwickler-Hauptrollen
+  const [policiesDraft, setPoliciesDraft] = useState<Record<UserRole, SystemRolePolicy>>(() =>
+    buildInitialPolicies(roleSettings)
+  );
+  const [selectedMatrixRole, setSelectedMatrixRole] = useState<UserRole>('vorstand');
+  const [savingPolicies, setSavingPolicies] = useState(false);
+
+  // 3. Neue Zusatz-Rolle anlegen (mit vollem 23-Rechte-Baukasten)
   const [newName, setNewName] = useState('');
-  const [newColor, setNewColor] = useState('#DB2777');
+  const [newColor, setNewColor] = useState('#7C3AED');
   const [newDesc, setNewDesc] = useState('');
   const [newShowInChat, setNewShowInChat] = useState(true);
-  const [newCanShifts, setNewCanShifts] = useState(false);
-  const [newCanPony, setNewCanPony] = useState(false);
+  const [newCaps, setNewCaps] = useState<Partial<RoleCapabilities>>({});
   const [newMemberIds, setNewMemberIds] = useState<string[]>([]);
   const [creatingRole, setCreatingRole] = useState(false);
 
-  // Bestehende Rolle bearbeiten
+  // Bestehende Zusatz-Rolle bearbeiten
   const [editingRoleId, setEditingRoleId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editColor, setEditColor] = useState('#1473E6');
   const [editDesc, setEditDesc] = useState('');
   const [editShowInChat, setEditShowInChat] = useState(true);
-  const [editCanShifts, setEditCanShifts] = useState(false);
-  const [editCanPony, setEditCanPony] = useState(false);
+  const [editCaps, setEditCaps] = useState<Partial<RoleCapabilities>>({});
   const [savingRoleId, setSavingRoleId] = useState<string | null>(null);
 
   // Mitglieder-Zuweisung direkt auf Rollenkarte
@@ -104,61 +141,129 @@ export function RoleManagerPanel({
   useEffect(() => {
     if (!roleSettings) return;
     setSysDraft({
-      admin: { ...roleSettings.systemRoles.admin },
-      manager: { ...roleSettings.systemRoles.manager },
-      verwaltung: { ...roleSettings.systemRoles.verwaltung },
-      user: { ...roleSettings.systemRoles.user },
+      admin: { ...(roleSettings.systemRoles.admin || DEFAULT_SYSTEM_ROLE_STYLES.admin) },
+      vorstand: { ...(roleSettings.systemRoles.vorstand || DEFAULT_SYSTEM_ROLE_STYLES.vorstand) },
+      vorstand2: { ...(roleSettings.systemRoles.vorstand2 || DEFAULT_SYSTEM_ROLE_STYLES.vorstand2) },
+      manager: { ...(roleSettings.systemRoles.manager || DEFAULT_SYSTEM_ROLE_STYLES.manager) },
+      verwaltung: { ...(roleSettings.systemRoles.verwaltung || DEFAULT_SYSTEM_ROLE_STYLES.verwaltung) },
+      user: { ...(roleSettings.systemRoles.user || DEFAULT_SYSTEM_ROLE_STYLES.user) },
     });
+    setPoliciesDraft(buildInitialPolicies(roleSettings));
   }, [roleSettings]);
 
-  const customRoles = roleSettings?.customRoles || [];
-  const activeUsers = users.filter((u) => u.active);
+  const activePolicy = policiesDraft[selectedMatrixRole] || DEFAULT_SYSTEM_ROLE_POLICIES.user;
 
-  const handleSaveSystemRoles = async () => {
-    setSavingSystem(true);
+  const updatePolicyForRole = (
+    role: UserRole,
+    updater: (cur: SystemRolePolicy) => SystemRolePolicy
+  ) => {
+    if (role === 'admin') return;
+    setPoliciesDraft((prev) => ({
+      ...prev,
+      [role]: updater(prev[role] || DEFAULT_SYSTEM_ROLE_POLICIES[role]),
+    }));
+  };
+
+  const toggleMatrixCapability = (role: UserRole, key: keyof RoleCapabilities) => {
+    updatePolicyForRole(role, (cur) => ({
+      ...cur,
+      capabilities: {
+        ...cur.capabilities,
+        [key]: !cur.capabilities[key],
+      },
+    }));
+  };
+
+  const toggleMatrixHiddenAdminTab = (role: UserRole, tabId: AdminSectionId) => {
+    if (DEVELOPER_ONLY_ADMIN_TABS.includes(tabId)) return;
+    updatePolicyForRole(role, (cur) => {
+      const exists = cur.hiddenAdminTabs.includes(tabId);
+      const next = exists
+        ? cur.hiddenAdminTabs.filter((id) => id !== tabId)
+        : [...cur.hiddenAdminTabs, tabId];
+      return { ...cur, hiddenAdminTabs: next };
+    });
+  };
+
+  const toggleMatrixHiddenModule = (role: UserRole, modId: ModuleId) => {
+    updatePolicyForRole(role, (cur) => {
+      const exists = cur.hiddenModules.includes(modId);
+      const next = exists
+        ? cur.hiddenModules.filter((id) => id !== modId)
+        : [...cur.hiddenModules, modId];
+      return { ...cur, hiddenModules: next };
+    });
+  };
+
+  const handleSavePolicies = async () => {
+    setSavingPolicies(true);
     try {
-      const normalized = {
-        admin: {
-          label: sysDraft.admin.label.trim() || 'Admin',
-          colorHex: normalizeRoleHex(sysDraft.admin.colorHex, DEFAULT_SYSTEM_ROLE_STYLES.admin.colorHex),
-        },
-        manager: {
-          label: sysDraft.manager.label.trim() || 'Manager',
-          colorHex: normalizeRoleHex(sysDraft.manager.colorHex, DEFAULT_SYSTEM_ROLE_STYLES.manager.colorHex),
-        },
-        verwaltung: {
-          label: sysDraft.verwaltung.label.trim() || 'Verwaltung',
-          colorHex: normalizeRoleHex(
-            sysDraft.verwaltung.colorHex,
-            DEFAULT_SYSTEM_ROLE_STYLES.verwaltung.colorHex
-          ),
-        },
-        user: {
-          label: sysDraft.user.label.trim() || 'Benutzer',
-          colorHex: normalizeRoleHex(sysDraft.user.colorHex, DEFAULT_SYSTEM_ROLE_STYLES.user.colorHex),
-        },
-      };
-
       const res = await fetch('/api/admin/roles', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'update_system_roles', systemRoles: normalized }),
+        body: JSON.stringify({
+          action: 'update_role_policies',
+          rolePolicies: policiesDraft,
+        }),
       });
       const json = await res.json();
       if (!res.ok) {
-        onToast('err', json.error || 'System-Rollen konnten nicht gespeichert werden.');
+        onToast('err', json.error || 'Rechte-Matrix konnte nicht gespeichert werden.');
         return;
       }
-      onToast('ok', 'System-Rollenfarben & Namen mit Kontrast-Garantie gespeichert!');
+      onToast('ok', 'Rechte- & Sichtbarkeits-Matrix für alle Rollen gespeichert!');
       await onChanged();
     } catch {
-      onToast('err', 'Netzwerkfehler beim Speichern.');
+      onToast('err', 'Netzwerkfehler beim Speichern der Matrix.');
+    } finally {
+      setSavingPolicies(false);
+    }
+  };
+
+  const handleResetPolicies = async () => {
+    if (!window.confirm('Alle Rollen-Berechtigungen, Admin-Tab-Filter und Theme-Sperren auf sichere Standardwerte zurücksetzen?')) {
+      return;
+    }
+    setSavingPolicies(true);
+    try {
+      const res = await fetch('/api/admin/roles', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'reset_role_policies' }),
+      });
+      if (res.ok) {
+        onToast('ok', 'Rechte-Matrix auf sichere Standardwerte zurückgesetzt.');
+        await onChanged();
+      }
+    } finally {
+      setSavingPolicies(false);
+    }
+  };
+
+  const handleSaveSystemStyles = async () => {
+    setSavingSystem(true);
+    try {
+      const res = await fetch('/api/admin/roles', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update_system_roles',
+          systemRoles: sysDraft,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        onToast('err', json.error || 'Systemrollen konnten nicht gespeichert werden.');
+        return;
+      }
+      onToast('ok', 'Namen und Farben der 6 Hauptrollen gespeichert.');
+      await onChanged();
     } finally {
       setSavingSystem(false);
     }
   };
 
-  const handleResetSystemRoles = async () => {
+  const handleResetSystemStyles = async () => {
     setSavingSystem(true);
     try {
       const res = await fetch('/api/admin/roles', {
@@ -166,12 +271,10 @@ export function RoleManagerPanel({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'reset_system_roles' }),
       });
-      if (!res.ok) {
-        onToast('err', 'Zuruecksetzen fehlgeschlagen.');
-        return;
+      if (res.ok) {
+        onToast('ok', 'Farben & Namen der Hauptrollen zurückgesetzt.');
+        await onChanged();
       }
-      onToast('ok', 'Standardfarben wiederhergestellt.');
-      await onChanged();
     } finally {
       setSavingSystem(false);
     }
@@ -179,8 +282,8 @@ export function RoleManagerPanel({
 
   const handleCreateCustomRole = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newName.trim().length < 1) {
-      onToast('err', 'Bitte mindestens 1 Zeichen oder Emoji eingeben.');
+    if (!newName.trim()) {
+      onToast('err', 'Bitte einen Namen für die Zusatzrolle eingeben.');
       return;
     }
     setCreatingRole(true);
@@ -191,148 +294,89 @@ export function RoleManagerPanel({
         body: JSON.stringify({
           action: 'create_custom_role',
           name: newName.trim(),
-          colorHex: normalizeRoleHex(newColor, '#1473E6'),
+          colorHex: normalizeRoleHex(newColor, '#7C3AED'),
           description: newDesc.trim(),
           showInChat: newShowInChat,
-          canManageShifts: newCanShifts,
-          canManagePonyPlan: newCanPony,
+          canManageShifts: Boolean(newCaps.canManageShifts),
+          canManagePonyPlan: Boolean(newCaps.canManagePonyPlan),
+          capabilities: newCaps,
           memberIds: newMemberIds,
         }),
       });
       const json = await res.json();
       if (!res.ok) {
-        onToast('err', json.error || 'Rolle konnte nicht angelegt werden.');
+        onToast('err', json.error || 'Zusatzrolle konnte nicht erstellt werden.');
         return;
       }
       setNewName('');
       setNewDesc('');
+      setNewCaps({});
       setNewMemberIds([]);
-      setNewCanShifts(false);
-      setNewCanPony(false);
-      setNewShowInChat(true);
-      onToast('ok', `Neue Zusatz-Rolle „${newName.trim()}“ angelegt!`);
-      await onChanged();
-    } catch {
-      onToast('err', 'Netzwerkfehler beim Anlegen der Rolle.');
-    } finally {
-      setCreatingRole(false);
-    }
-  };
-
-  const handleQuickAddPreset = async (preset: (typeof CUSTOM_ROLE_PRESETS)[number]) => {
-    if (customRoles.some((r) => r.name.toLowerCase() === preset.name.toLowerCase())) {
-      onToast('err', `Die Rolle „${preset.name}“ gibt es bereits.`);
-      return;
-    }
-    setCreatingRole(true);
-    try {
-      const res = await fetch('/api/admin/roles', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'create_custom_role',
-          ...preset,
-          memberIds: [],
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        onToast('err', json.error || 'Vorlage konnte nicht angelegt werden.');
-        return;
-      }
-      onToast('ok', `Vorlage „${preset.name}“ hinzugefuegt — weise jetzt einfach Mitglieder zu!`);
+      onToast('ok', `Zusatzrolle „${newName.trim()}“ angelegt.`);
       await onChanged();
     } finally {
       setCreatingRole(false);
     }
   };
 
-  const startEditRole = (role: CustomRoleDefinition) => {
-    setEditingRoleId(role.id);
-    setEditName(role.name);
-    setEditColor(role.colorHex);
-    setEditDesc(role.description);
-    setEditShowInChat(role.showInChat);
-    setEditCanShifts(role.canManageShifts);
-    setEditCanPony(role.canManagePonyPlan);
+  const startEditCustom = (cr: CustomRoleDefinition) => {
+    setEditingRoleId(cr.id);
+    setEditName(cr.name);
+    setEditColor(cr.colorHex);
+    setEditDesc(cr.description || '');
+    setEditShowInChat(cr.showInChat !== false);
+    const merged: Partial<RoleCapabilities> = { ...(cr.capabilities || {}) };
+    if (cr.canManageShifts) merged.canManageShifts = true;
+    if (cr.canManagePonyPlan) merged.canManagePonyPlan = true;
+    setEditCaps(merged);
   };
 
-  const handleSaveEditRole = async (roleId: string) => {
-    if (editName.trim().length < 1) {
-      onToast('err', 'Bitte mindestens 1 Zeichen oder Emoji eingeben.');
-      return;
-    }
-    setSavingRoleId(roleId);
+  const handleSaveCustomEdit = async (id: string) => {
+    if (!editName.trim()) return;
+    setSavingRoleId(id);
     try {
       const res = await fetch('/api/admin/roles', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'update_custom_role',
-          id: roleId,
+          id,
           name: editName.trim(),
           colorHex: normalizeRoleHex(editColor, '#1473E6'),
           description: editDesc.trim(),
           showInChat: editShowInChat,
-          canManageShifts: editCanShifts,
-          canManagePonyPlan: editCanPony,
+          canManageShifts: Boolean(editCaps.canManageShifts),
+          canManagePonyPlan: Boolean(editCaps.canManagePonyPlan),
+          capabilities: editCaps,
         }),
       });
       const json = await res.json();
       if (!res.ok) {
-        onToast('err', json.error || 'Aenderungen konnten nicht gespeichert werden.');
+        onToast('err', json.error || 'Änderung konnte nicht gespeichert werden.');
         return;
       }
       setEditingRoleId(null);
-      onToast('ok', `Rolle „${editName.trim()}“ aktualisiert.`);
+      onToast('ok', `Zusatzrolle „${editName.trim()}“ aktualisiert.`);
       await onChanged();
     } finally {
       setSavingRoleId(null);
     }
   };
 
-  const handleDeleteRole = async (role: CustomRoleDefinition) => {
-    if (
-      !window.confirm(
-        `Zusatz-Rolle „${role.name}“ wirklich loeschen? Sie wird automatisch bei allen Benutzern entfernt.`
-      )
-    ) {
-      return;
-    }
-    setSavingRoleId(role.id);
-    try {
-      const res = await fetch('/api/admin/roles', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'delete_custom_role', id: role.id }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        onToast('err', json.error || 'Loeschen fehlgeschlagen.');
-        return;
-      }
-      if (editingRoleId === role.id) setEditingRoleId(null);
-      if (openMembersRoleId === role.id) setOpenMembersRoleId(null);
-      onToast('ok', `Rolle „${role.name}“ geloescht.`);
+  const handleDeleteCustom = async (cr: CustomRoleDefinition) => {
+    if (!window.confirm(`Zusatzrolle „${cr.name}“ dauerhaft löschen?`)) return;
+    const res = await fetch('/api/admin/roles', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'delete_custom_role', id: cr.id }),
+    });
+    if (res.ok) {
+      onToast('ok', `Zusatzrolle „${cr.name}“ entfernt.`);
       await onChanged();
-    } finally {
-      setSavingRoleId(null);
     }
   };
 
-  const openMembersEditor = (roleId: string) => {
-    if (openMembersRoleId === roleId) {
-      setOpenMembersRoleId(null);
-      return;
-    }
-    const assigned = users
-      .filter((u) => (u.customRoleIds || []).includes(roleId))
-      .map((u) => u._id);
-    setMemberDraftIds(assigned);
-    setOpenMembersRoleId(roleId);
-  };
-
-  const handleSaveRoleMembers = async (roleId: string) => {
+  const handleSaveMembers = async (roleId: string) => {
     setSavingMembers(true);
     try {
       const res = await fetch('/api/admin/roles', {
@@ -344,651 +388,819 @@ export function RoleManagerPanel({
           memberIds: memberDraftIds,
         }),
       });
-      const json = await res.json();
-      if (!res.ok) {
-        onToast('err', json.error || 'Mitglieder-Zuweisung fehlgeschlagen.');
-        return;
+      if (res.ok) {
+        setOpenMembersRoleId(null);
+        onToast('ok', 'Rollen-Mitglieder aktualisiert.');
+        await onChanged();
       }
-      setOpenMembersRoleId(null);
-      onToast('ok', `Mitglieder-Zuweisung gespeichert (${memberDraftIds.length} Personen).`);
-      await onChanged();
     } finally {
       setSavingMembers(false);
     }
   };
 
-  return (
-    <div className="space-y-5">
-      {/* ====================================================================
-          SEKTION 1: SYSTEM-ROLLENFARBEN & KONTRAST-GARANTIE
-         ==================================================================== */}
-      <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] p-4 sm:p-5 shadow-sm space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <div className="h-10 w-10 rounded-xl bg-[#1473e6]/15 text-[#1473e6] flex items-center justify-center shrink-0">
-              <Palette className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="text-sm sm:text-base font-extrabold">
-                System-Rollenfarben &amp; Kontrast-Garantie
-              </h2>
-              <p className="text-xs text-[#5A5A5A] dark:text-[#A3A3A3] mt-0.5">
-                Waehle fuer jede System-Rolle deine Wunschfarbe. Die Schriftfarbe (Weiss oder Dunkel) wird automatisch fuer maximale Lesbarkeit berechnet.
-              </p>
-            </div>
-          </div>
+  const customRoles = roleSettings?.customRoles || [];
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={savingSystem}
-              onClick={() => void handleResetSystemRoles()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#A8A8A8] dark:border-[#525252] bg-white dark:bg-[#262626] px-3 py-2 text-xs font-bold"
-            >
-              <RotateCcw className="h-3.5 w-3.5" /> Standard
-            </button>
-            <button
-              type="button"
-              disabled={savingSystem}
-              onClick={() => void handleSaveSystemRoles()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#1473e6] hover:bg-[#0d66d0] disabled:opacity-60 text-white px-4 py-2 text-xs font-extrabold shadow-sm"
-            >
-              <Save className="h-4 w-4" />
-              {savingSystem ? 'Speichert...' : 'System-Farben speichern'}
-            </button>
-          </div>
+  return (
+    <div className="space-y-4 text-xs">
+      {/* Sub-Navigation innerhalb des Rollenmanagers */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#E4E6EC] dark:bg-[#232730] border border-[#BDBDBD] dark:border-[#3F4552] p-2.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSubTab('matrix')}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
+              subTab === 'matrix'
+                ? 'bg-[#1473e6] text-white shadow-sm'
+                : 'bg-white dark:bg-[#2E333E] hover:bg-[#F4F6FA] dark:hover:bg-[#383E4B]'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>Rechte- &amp; Admin-Matrix (6 Hauptrollen)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('custom')}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
+              subTab === 'custom'
+                ? 'bg-[#1473e6] text-white shadow-sm'
+                : 'bg-white dark:bg-[#2E333E] hover:bg-[#F4F6FA] dark:hover:bg-[#383E4B]'
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>Eigene Zusatzrollen ({customRoles.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('styles')}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
+              subTab === 'styles'
+                ? 'bg-[#1473e6] text-white shadow-sm'
+                : 'bg-white dark:bg-[#2E333E] hover:bg-[#F4F6FA] dark:hover:bg-[#383E4B]'
+            }`}
+          >
+            <Palette className="h-3.5 w-3.5" />
+            <span>Namen &amp; Farben</span>
+          </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          {ALL_ROLES.map((r) => {
-            const cfg = sysDraft[r];
-            const style = getRoleBadgeStyle(cfg.colorHex);
-            const count = users.filter((u) => u.role === r).length;
-            return (
-              <div
-                key={r}
-                className="rounded-xl bg-white dark:bg-[#262930] border border-[#C8C8C8] dark:border-[#424854] p-3.5 space-y-3"
+        <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 px-2">
+          <Crown className="h-3.5 w-3.5" />
+          <span>Entwickler-Admin ist immer unantastbar</span>
+        </div>
+      </div>
+
+      {/* ====================================================================
+          TAB 1: RECHTE- & SICHTBARKEITS-MATRIX FUER ALLE HAUPTROLLEN
+         ==================================================================== */}
+      {subTab === 'matrix' && (
+        <div className="space-y-4">
+          {/* Rollen-Auswahlleiste (1. Vorstand, 2. Vorstand, Manager, Verwaltung, Benutzer) */}
+          <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#2B2F37] border border-[#B8B8B8] dark:border-[#444A56] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-extrabold text-[#141414] dark:text-white flex items-center gap-1.5">
+                  <Shield className="h-4 w-4 text-[#1473e6]" />
+                  <span>Hauptrolle gezielt konfigurieren</span>
+                </h3>
+                <p className="text-[11px] text-[#555] dark:text-[#A3ACB8] mt-0.5">
+                  Wähle eine der 5 Rollen, blende einzelne Admin-Tabs oder Module aus, fixiere das Theme und schalte exakte Einzelrechte frei.
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={savingPolicies}
+                  onClick={() => void handleResetPolicies()}
+                  className="inline-flex items-center gap-1 rounded-xl border border-[#B0B0B0] dark:border-[#4A505E] bg-white dark:bg-[#20242B] px-3 py-1.5 text-xs font-bold hover:border-amber-500"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" /> Standard
+                </button>
+                <button
+                  type="button"
+                  disabled={savingPolicies}
+                  onClick={() => void handleSavePolicies()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-extrabold px-4 py-1.5 text-xs shadow-sm transition"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  <span>{savingPolicies ? 'Speichert...' : 'Matrix speichern'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              {NON_ADMIN_ROLES.map((r) => {
+                const styleCfg = sysDraft[r] || DEFAULT_SYSTEM_ROLE_STYLES[r];
+                const pol = policiesDraft[r] || DEFAULT_SYSTEM_ROLE_POLICIES[r];
+                const active = selectedMatrixRole === r;
+                const userCount = users.filter((u) => u.role === r).length;
+                return (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => setSelectedMatrixRole(r)}
+                    className={`rounded-xl border-2 p-2.5 text-left transition ${
+                      active
+                        ? 'border-[#1473e6] bg-[#1473e6]/12 shadow-sm'
+                        : 'border-[#C4C4C4] dark:border-[#404652] bg-white dark:bg-[#20242B] hover:border-[#1473e6]/60'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        style={getRoleBadgeStyle(styleCfg.colorHex)}
+                        className="text-[10.5px] font-extrabold px-2 py-0.5 rounded-full border truncate"
+                      >
+                        {styleCfg.label}
+                      </span>
+                      <span className="text-[10px] font-bold opacity-65">{userCount}</span>
+                    </div>
+                    <div className="mt-1.5 text-[10.5px] opacity-80 flex items-center justify-between">
+                      <span>{countEnabledCaps(pol.capabilities)} Rechte</span>
+                      {pol.lockTheme && (
+                        <span className="inline-flex items-center gap-0.5 text-amber-600 dark:text-amber-400 font-bold">
+                          <Lock className="h-2.5 w-2.5" /> Theme
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Matrix-Detailkarte fuer die ausgewaehlte Hauptrolle */}
+          <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#2B2F37] border border-[#B8B8B8] dark:border-[#444A56] p-4 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#CCCCCC] dark:border-[#3E4450]">
+              <div className="flex items-center gap-2">
+                <span
+                  style={getRoleBadgeStyle(
+                    (sysDraft[selectedMatrixRole] || DEFAULT_SYSTEM_ROLE_STYLES[selectedMatrixRole]).colorHex
+                  )}
+                  className="text-xs font-extrabold px-3 py-1 rounded-full border shadow-sm"
+                >
+                  {(sysDraft[selectedMatrixRole] || DEFAULT_SYSTEM_ROLE_STYLES[selectedMatrixRole]).label}
+                </span>
+                <span className="text-xs opacity-75">
+                  {ROLE_META[selectedMatrixRole].shortDesc}
+                </span>
+              </div>
+            </div>
+
+            {/* A. Theme-Schutz & Technik-Tresor Hinweis */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              <label className="rounded-xl bg-white dark:bg-[#20242B] border-2 border-amber-500/45 p-3.5 flex items-start gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={activePolicy.lockTheme}
+                  onChange={() =>
+                    updatePolicyForRole(selectedMatrixRole, (cur) => ({
+                      ...cur,
+                      lockTheme: !cur.lockTheme,
+                    }))
+                  }
+                  className="mt-0.5 h-4 w-4 accent-amber-600 shrink-0"
+                />
+                <div>
+                  <div className="font-extrabold text-xs flex items-center gap-1.5 text-amber-900 dark:text-amber-200">
+                    <Lock className="h-3.5 w-3.5 text-amber-500" />
+                    <span>Design &amp; Theme fixieren (darf Theme nicht verändern)</span>
+                  </div>
+                  <p className="text-[11px] opacity-80 mt-0.5">
+                    Blendet den Hell-/Dunkel-Schalter in der Kopfleiste &amp; im Menü aus und sperrt Theme- und Schriftart-Änderungen im Profil serverseitig. (Die Sehhilfe A+ bleibt nutzbar.)
+                  </p>
+                </div>
+              </label>
+
+              <div className="rounded-xl bg-indigo-500/10 border border-indigo-500/40 p-3.5 flex items-start gap-2.5">
+                <Crown className="h-4 w-4 text-indigo-500 shrink-0 mt-0.5" />
+                <div className="text-[11px]">
+                  <div className="font-extrabold text-indigo-900 dark:text-indigo-200">
+                    Entwickler-Technik-Tresor (immer gesperrt für diese Rolle)
+                  </div>
+                  <p className="opacity-85 mt-0.5">
+                    <strong>Rollenmanager, Menü &amp; Texte, Backup &amp; Restore, System-Updates &amp; Auto-Deploy, Handy &amp; LAN, GIF-APIs und Beleg-OCR</strong> sind immer unsichtbar und per API blockiert.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* B. Gezieltes Ein-/Ausblenden einzelner Admin-Tabs/Sektionen */}
+            <div className="space-y-2">
+              <div className="font-extrabold uppercase tracking-wider text-[10.5px] text-[#555] dark:text-[#9CA3AF] flex items-center gap-1.5">
+                <EyeOff className="h-3.5 w-3.5 text-[#1473e6]" />
+                <span>Admin-Bereich: Sichtbare Unterbereiche für diese Rolle (angehakt = sichtbar)</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                {CONFIGURABLE_ADMIN_TABS.map((t) => {
+                  const isVisible = !activePolicy.hiddenAdminTabs.includes(t.id);
+                  return (
+                    <label
+                      key={t.id}
+                      className={`rounded-xl border p-2.5 flex items-start gap-2 cursor-pointer transition ${
+                        isVisible
+                          ? 'bg-emerald-500/10 border-emerald-500/45'
+                          : 'bg-white/60 dark:bg-[#1C2026] border-[#C4C4C4] dark:border-[#3D424E] opacity-75'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isVisible}
+                        onChange={() => toggleMatrixHiddenAdminTab(selectedMatrixRole, t.id)}
+                        className="mt-0.5 h-4 w-4 accent-emerald-600 shrink-0"
+                      />
+                      <div>
+                        <div className="font-bold text-xs">{t.label}</div>
+                        <div className="text-[10.5px] opacity-75">{t.desc}</div>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* C. Sichtbare Hauptmodule (Navigation, Dashboard & Handy-Leiste) */}
+            <div className="space-y-2">
+              <div className="font-extrabold uppercase tracking-wider text-[10.5px] text-[#555] dark:text-[#9CA3AF] flex items-center gap-1.5">
+                <EyeOff className="h-3.5 w-3.5 text-rose-500" />
+                <span>Sichtbare Hauptmodule für diese Rolle (abwählen = komplett ausblenden)</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {CONFIGURABLE_HIDEABLE_MODULES.map((m) => {
+                  const isVisible = !activePolicy.hiddenModules.includes(m.id);
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => toggleMatrixHiddenModule(selectedMatrixRole, m.id)}
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                        isVisible
+                          ? 'bg-[#1473e6]/15 border-[#1473e6]/50 text-[#1473e6] dark:text-[#93C5FD]'
+                          : 'bg-rose-500/10 border-rose-500/40 text-rose-700 dark:text-rose-300 line-through opacity-80'
+                      }`}
+                    >
+                      {isVisible ? <Check className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+                      <span>{m.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* D. 23 Einzelfunktionen in 4 thematischen Gruppen */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+              {ROLE_CAPABILITY_GROUPS.map((grp) => (
+                <div
+                  key={grp.id}
+                  className="rounded-xl bg-white dark:bg-[#20242B] border border-[#C6C6C6] dark:border-[#3C424E] p-3.5 space-y-2"
+                >
+                  <div className="font-extrabold text-xs text-[#1473e6] dark:text-[#60A5FA] uppercase tracking-wide pb-1 border-b border-[#E2E2E2] dark:border-[#323844]">
+                    {grp.title}
+                  </div>
+                  <div className="space-y-1.5">
+                    {grp.items.map((item) => {
+                      const checked = Boolean(activePolicy.capabilities[item.key]);
+                      return (
+                        <label
+                          key={item.key}
+                          className="flex items-start gap-2.5 p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleMatrixCapability(selectedMatrixRole, item.key)}
+                            className="mt-0.5 h-4 w-4 accent-[#1473e6] shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <div className="font-bold text-xs leading-tight">{item.label}</div>
+                            <div className="text-[10.5px] opacity-70 leading-snug">{item.desc}</div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex justify-end pt-2">
+              <button
+                type="button"
+                disabled={savingPolicies}
+                onClick={() => void handleSavePolicies()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-extrabold px-5 py-2.5 text-xs shadow-md transition"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                <Save className="h-4 w-4" />
+                <span>{savingPolicies ? 'Speichert...' : 'Alle Matrix-Änderungen speichern'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ====================================================================
+          TAB 2: EIGENE ZUSATZROLLEN (MIT 23-RECHTE-BAUKASTEN)
+         ==================================================================== */}
+      {subTab === 'custom' && (
+        <div className="space-y-4">
+          {/* Neue Zusatzrolle anlegen */}
+          <form
+            onSubmit={handleCreateCustomRole}
+            className="rounded-2xl bg-[#EDEDED] dark:bg-[#2B2F37] border border-[#B8B8B8] dark:border-[#444A56] p-4 space-y-4"
+          >
+            <div>
+              <h3 className="text-sm font-extrabold text-[#141414] dark:text-white flex items-center gap-1.5">
+                <Plus className="h-4 w-4 text-[#1473e6]" />
+                <span>Eigene Zusatzrolle mit Einzelrechten anlegen</span>
+              </h3>
+              <p className="text-[11px] opacity-75 mt-0.5">
+                Zusatzrollen wirken additiv zur Hauptrolle — so kannst du z. B. einem normalen Benutzer gezielt nur „Chat-Moderator“ oder „Kassenwart“ geben.
+              </p>
+            </div>
+
+            {/* Schnell-Vorlagen */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10.5px] font-bold opacity-70 mr-1">Vorlagen:</span>
+              {CUSTOM_ROLE_PRESETS.map((preset) => (
+                <button
+                  key={preset.name}
+                  type="button"
+                  onClick={() => {
+                    setNewName(preset.name);
+                    setNewColor(preset.colorHex);
+                    setNewDesc(preset.description);
+                    setNewShowInChat(preset.showInChat);
+                    setNewCaps({ ...(preset.capabilities || {}) });
+                  }}
+                  style={getRoleBadgeStyle(preset.colorHex)}
+                  className="text-[10.5px] font-extrabold px-2.5 py-1 rounded-full border shadow-sm hover:opacity-90 transition"
+                >
+                  + {preset.name}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block font-bold mb-1">Rollenname (auch mit Emoji) *</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={40}
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="z. B. 🛡️ Chat-Moderator oder 💶 Kassenwart"
+                  className="w-full rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#20242B] px-3 py-2 text-xs font-bold outline-none focus:border-[#1473e6]"
+                />
+                <div className="flex flex-wrap gap-1 mt-1.5">
+                  {ROLE_AWARD_EMOJIS.slice(0, 10).map((em) => (
+                    <button
+                      key={em.emoji}
+                      type="button"
+                      onClick={() => setNewName((prev) => `${em.emoji} ${prev.trim()}`.trim())}
+                      title={em.label}
+                      className="h-6 w-6 rounded bg-white dark:bg-[#20242B] border border-[#C6C6C6] dark:border-[#444A56] text-xs hover:scale-110 transition"
+                    >
+                      {em.emoji}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold mb-1">Beschreibung</label>
+                <input
+                  type="text"
+                  maxLength={200}
+                  value={newDesc}
+                  onChange={(e) => setNewDesc(e.target.value)}
+                  placeholder="Kurzbeschreibung der Aufgaben..."
+                  className="w-full rounded-xl border border-[#A8A8A8] dark:border-[#525660] bg-white dark:bg-[#20242B] px-3 py-2 text-xs outline-none focus:border-[#1473e6]"
+                />
+                <label className="inline-flex items-center gap-2 mt-2 font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={newShowInChat}
+                    onChange={(e) => setNewShowInChat(e.target.checked)}
+                    className="h-4 w-4 accent-[#1473e6]"
+                  />
+                  <span>Rollen-Badge im Team-Chat anzeigen</span>
+                </label>
+              </div>
+
+              <div>
+                <label className="block font-bold mb-1">Badge-Farbe</label>
+                <div className="flex flex-wrap gap-1">
+                  {ROLE_COLOR_PRESETS.map((c) => (
+                    <button
+                      key={c.hex}
+                      type="button"
+                      onClick={() => setNewColor(c.hex)}
+                      title={c.name}
+                      style={{ backgroundColor: c.hex }}
+                      className={`h-6 w-6 rounded-full border-2 transition ${
+                        newColor.toUpperCase() === c.hex.toUpperCase()
+                          ? 'border-white ring-2 ring-[#1473e6] scale-110'
+                          : 'border-black/20'
+                      }`}
+                    />
+                  ))}
+                </div>
+                {newName.trim() && (
+                  <div className="mt-2">
                     <span
-                      style={style}
-                      className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-extrabold border shadow-sm"
+                      style={getRoleBadgeStyle(newColor)}
+                      className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border shadow-sm"
+                    >
+                      {newName}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* 23-Rechte-Baukasten fuer neue Zusatzrolle */}
+            <div className="space-y-2">
+              <div className="font-extrabold text-xs">
+                Berechtigungen dieser Zusatzrolle ({countEnabledCaps(newCaps)} aktiv):
+              </div>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+                {ROLE_CAPABILITY_GROUPS.map((grp) => (
+                  <div
+                    key={grp.id}
+                    className="rounded-xl bg-white dark:bg-[#20242B] border border-[#C6C6C6] dark:border-[#3C424E] p-3 space-y-1"
+                  >
+                    <div className="font-extrabold text-[10.5px] uppercase tracking-wider text-[#1473e6] dark:text-[#60A5FA] mb-1">
+                      {grp.title}
+                    </div>
+                    {grp.items.map((it) => (
+                      <label key={it.key} className="flex items-start gap-2 py-0.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(newCaps[it.key])}
+                          onChange={() =>
+                            setNewCaps((prev) => ({ ...prev, [it.key]: !prev[it.key] }))
+                          }
+                          className="mt-0.5 h-3.5 w-3.5 accent-[#1473e6] shrink-0"
+                        />
+                        <span className="text-[11px] font-semibold leading-snug">{it.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={creatingRole || !newName.trim()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#1473e6] hover:bg-[#0d66d0] disabled:opacity-50 text-white font-extrabold px-5 py-2 text-xs shadow-sm transition"
+              >
+                <Plus className="h-4 w-4" />
+                <span>{creatingRole ? 'Erstellt...' : 'Zusatzrolle anlegen'}</span>
+              </button>
+            </div>
+          </form>
+
+          {/* Bestehende Zusatzrollen */}
+          <div className="space-y-2.5">
+            {customRoles.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-[#B0B0B0] dark:border-[#484D5A] p-8 text-center opacity-75">
+                Noch keine eigenen Zusatzrollen angelegt. Nutze oben eine Vorlage (z. B. Chat-Moderator oder Kassenwart) oder erstelle eine eigene Rolle.
+              </div>
+            ) : (
+              customRoles.map((cr) => {
+                const isEditing = editingRoleId === cr.id;
+                const assignedUsers = users.filter((u) => (u.customRoleIds || []).includes(cr.id));
+                const enabledCount = countEnabledCaps(cr.capabilities);
+
+                return (
+                  <div
+                    key={cr.id}
+                    className="rounded-2xl bg-[#EDEDED] dark:bg-[#2B2F37] border border-[#B8B8B8] dark:border-[#444A56] p-4 space-y-3"
+                  >
+                    {isEditing ? (
+                      <div className="space-y-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          <input
+                            type="text"
+                            value={editName}
+                            onChange={(e) => setEditName(e.target.value)}
+                            className="rounded-xl border border-[#1473e6] bg-white dark:bg-[#20242B] px-3 py-1.5 text-xs font-bold outline-none"
+                          />
+                          <input
+                            type="text"
+                            value={editDesc}
+                            onChange={(e) => setEditDesc(e.target.value)}
+                            placeholder="Beschreibung..."
+                            className="rounded-xl border border-[#A8A8A8] dark:border-[#505662] bg-white dark:bg-[#20242B] px-3 py-1.5 text-xs outline-none"
+                          />
+                          <div className="flex flex-wrap items-center gap-1">
+                            {ROLE_COLOR_PRESETS.slice(0, 10).map((c) => (
+                              <button
+                                key={c.hex}
+                                type="button"
+                                onClick={() => setEditColor(c.hex)}
+                                style={{ backgroundColor: c.hex }}
+                                className={`h-5 w-5 rounded-full border ${
+                                  editColor.toUpperCase() === c.hex.toUpperCase()
+                                    ? 'ring-2 ring-[#1473e6] border-white'
+                                    : 'border-black/20'
+                                }`}
+                              />
+                            ))}
+                          </div>
+                        </div>
+
+                        <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={editShowInChat}
+                            onChange={(e) => setEditShowInChat(e.target.checked)}
+                            className="h-4 w-4 accent-[#1473e6]"
+                          />
+                          <span>Badge im Team-Chat anzeigen</span>
+                        </label>
+
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+                          {ROLE_CAPABILITY_GROUPS.map((grp) => (
+                            <div
+                              key={grp.id}
+                              className="rounded-xl bg-white dark:bg-[#20242B] border border-[#C6C6C6] dark:border-[#3C424E] p-3 space-y-1"
+                            >
+                              <div className="font-extrabold text-[10.5px] uppercase tracking-wider text-[#1473e6] dark:text-[#60A5FA]">
+                                {grp.title}
+                              </div>
+                              {grp.items.map((it) => (
+                                <label key={it.key} className="flex items-start gap-2 py-0.5 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(editCaps[it.key])}
+                                    onChange={() =>
+                                      setEditCaps((prev) => ({ ...prev, [it.key]: !prev[it.key] }))
+                                    }
+                                    className="mt-0.5 h-3.5 w-3.5 accent-[#1473e6] shrink-0"
+                                  />
+                                  <span className="text-[11px] font-semibold">{it.label}</span>
+                                </label>
+                              ))}
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingRoleId(null)}
+                            className="rounded-xl border border-[#A8A8A8] dark:border-[#505662] px-3 py-1.5 font-bold"
+                          >
+                            Abbrechen
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingRoleId === cr.id}
+                            onClick={() => void handleSaveCustomEdit(cr.id)}
+                            className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold px-4 py-1.5"
+                          >
+                            <Check className="h-3.5 w-3.5" /> Speichern
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                style={getRoleBadgeStyle(cr.colorHex)}
+                                className="inline-flex items-center px-3 py-0.5 rounded-full text-xs font-extrabold border shadow-sm"
+                              >
+                                {cr.name}
+                              </span>
+                              <span className="text-[10.5px] font-bold px-2 py-0.5 rounded bg-black/8 dark:bg-white/10">
+                                {assignedUsers.length} Mitglieder
+                              </span>
+                              <span className="text-[10.5px] font-bold px-2 py-0.5 rounded bg-[#1473e6]/15 text-[#1473e6] dark:text-[#93C5FD]">
+                                {enabledCount} Sonderrechte
+                              </span>
+                            </div>
+                            {cr.description && (
+                              <p className="text-[11px] opacity-75">{cr.description}</p>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (openMembersRoleId === cr.id) {
+                                  setOpenMembersRoleId(null);
+                                } else {
+                                  setOpenMembersRoleId(cr.id);
+                                  setMemberDraftIds(assignedUsers.map((u) => u._id));
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 rounded-xl border border-[#B0B0B0] dark:border-[#4A505E] bg-white dark:bg-[#20242B] px-2.5 py-1.5 font-bold hover:border-[#1473e6]"
+                            >
+                              <Users className="h-3.5 w-3.5" /> Mitglieder
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => startEditCustom(cr)}
+                              className="inline-flex items-center gap-1 rounded-xl bg-[#1473e6] hover:bg-[#0d66d0] text-white px-2.5 py-1.5 font-bold"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" /> Rechte
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteCustom(cr)}
+                              className="p-1.5 rounded-xl text-rose-500 hover:bg-rose-500/15"
+                              title="Rolle löschen"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Aktive Sonderrechte als kompakte Pills */}
+                        {enabledCount > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            {ROLE_CAPABILITY_GROUPS.flatMap((g) => g.items)
+                              .filter((it) => Boolean(cr.capabilities?.[it.key]))
+                              .map((it) => (
+                                <span
+                                  key={it.key}
+                                  className="text-[10px] font-semibold px-2 py-0.5 rounded-lg bg-white dark:bg-[#20242B] border border-[#CCCCCC] dark:border-[#3E4452]"
+                                >
+                                  ✓ {it.label}
+                                </span>
+                              ))}
+                          </div>
+                        )}
+
+                        {/* Mitglieder-Zuweisung aufklappbar */}
+                        {openMembersRoleId === cr.id && (
+                          <div className="rounded-xl bg-white dark:bg-[#20242B] border border-[#C2C2C2] dark:border-[#3E4452] p-3 space-y-2.5">
+                            <div className="flex items-center justify-between">
+                              <span className="font-bold text-xs">
+                                Mitglieder für „{cr.name}“ auswählen:
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setOpenMembersRoleId(null)}
+                                className="p-1 rounded hover:bg-black/10"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5 max-h-52 overflow-y-auto">
+                              {users.map((u) => {
+                                const checked = memberDraftIds.includes(u._id);
+                                return (
+                                  <label
+                                    key={u._id}
+                                    className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 cursor-pointer text-[11px] ${
+                                      checked
+                                        ? 'border-[#1473e6] bg-[#1473e6]/10 font-bold'
+                                        : 'border-[#D0D0D0] dark:border-[#3A404D]'
+                                    }`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() =>
+                                        setMemberDraftIds((prev) =>
+                                          prev.includes(u._id)
+                                            ? prev.filter((id) => id !== u._id)
+                                            : [...prev, u._id]
+                                        )
+                                      }
+                                      className="h-3.5 w-3.5 accent-[#1473e6]"
+                                    />
+                                    <span className="truncate">
+                                      {u.profile.displayName || u.username}
+                                    </span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                            <div className="flex justify-end">
+                              <button
+                                type="button"
+                                disabled={savingMembers}
+                                onClick={() => void handleSaveMembers(cr.id)}
+                                className="rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold px-4 py-1.5 text-xs"
+                              >
+                                {savingMembers ? 'Speichert...' : 'Zuweisung speichern'}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ====================================================================
+          TAB 3: NAMEN & FARBEN DER 6 HAUPTROLLEN
+         ==================================================================== */}
+      {subTab === 'styles' && (
+        <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#2B2F37] border border-[#B8B8B8] dark:border-[#444A56] p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-extrabold text-[#141414] dark:text-white">
+                Anzeigenamen &amp; Badge-Farben der 6 Hauptrollen
+              </h3>
+              <p className="text-[11px] opacity-75">
+                Passe die Namen frei an euren Verein oder Betrieb an (z. B. „Entwickler“, „1. Vorstand“, „2. Vorstand“, „Abteilungsleitung“).
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={savingSystem}
+                onClick={() => void handleResetSystemStyles()}
+                className="inline-flex items-center gap-1 rounded-xl border border-[#B0B0B0] dark:border-[#4A505E] bg-white dark:bg-[#20242B] px-3 py-1.5 text-xs font-bold"
+              >
+                <RotateCcw className="h-3.5 w-3.5" /> Standard
+              </button>
+              <button
+                type="button"
+                disabled={savingSystem}
+                onClick={() => void handleSaveSystemStyles()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#1473e6] hover:bg-[#0d66d0] text-white font-extrabold px-4 py-1.5 text-xs shadow-sm"
+              >
+                <Save className="h-3.5 w-3.5" />
+                <span>{savingSystem ? 'Speichert...' : 'Speichern'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {ALL_ROLES.map((r) => {
+              const cfg = sysDraft[r] || DEFAULT_SYSTEM_ROLE_STYLES[r];
+              return (
+                <div
+                  key={r}
+                  className="rounded-xl bg-white dark:bg-[#20242B] border border-[#C6C6C6] dark:border-[#3E4452] p-3.5 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10.5px] font-mono uppercase opacity-65">
+                      Intern: {r} (Rang {ROLE_META[r].rank})
+                    </span>
+                    <span
+                      style={getRoleBadgeStyle(cfg.colorHex)}
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border shadow-sm"
                     >
                       {r === 'admin' && <Crown className="h-3 w-3" />}
-                      {cfg.label || ROLE_META[r].label}
+                      {cfg.label}
                     </span>
-                    <span className="text-[11px] opacity-65">({count} Konten)</span>
                   </div>
-                  <span className="text-[10.5px] font-mono opacity-60">{cfg.colorHex}</span>
-                </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     type="text"
-                    value={cfg.label}
                     maxLength={40}
+                    value={cfg.label}
                     onChange={(e) =>
                       setSysDraft((prev) => ({
                         ...prev,
                         [r]: { ...prev[r], label: e.target.value },
                       }))
                     }
-                    className="rounded-lg border border-[#BDBDBD] dark:border-[#4A505C] bg-[#F7F7F7] dark:bg-[#1E2126] px-2.5 py-1.5 text-xs font-bold outline-none focus:border-[#1473e6]"
-                    placeholder={ROLE_META[r].label}
+                    className="w-full rounded-lg border border-[#B0B0B0] dark:border-[#4A505E] bg-[#F7F8FA] dark:bg-[#171A20] px-2.5 py-1.5 text-xs font-bold outline-none focus:border-[#1473e6]"
                   />
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="color"
-                      value={normalizeRoleHex(cfg.colorHex, DEFAULT_SYSTEM_ROLE_STYLES[r].colorHex)}
-                      onChange={(e) =>
-                        setSysDraft((prev) => ({
-                          ...prev,
-                          [r]: { ...prev[r], colorHex: e.target.value.toUpperCase() },
-                        }))
-                      }
-                      className="h-8 w-10 rounded-lg border border-[#BDBDBD] dark:border-[#4A505C] bg-transparent cursor-pointer shrink-0"
-                    />
-                    <input
-                      type="text"
-                      value={cfg.colorHex}
-                      maxLength={7}
-                      onChange={(e) =>
-                        setSysDraft((prev) => ({
-                          ...prev,
-                          [r]: { ...prev[r], colorHex: e.target.value.toUpperCase() },
-                        }))
-                      }
-                      className="flex-1 min-w-0 rounded-lg border border-[#BDBDBD] dark:border-[#4A505C] bg-[#F7F7F7] dark:bg-[#1E2126] px-2.5 py-1.5 text-xs font-mono outline-none focus:border-[#1473e6]"
-                    />
-                  </div>
-                </div>
 
-                {/* Farb-Palette Schnellauswahl */}
-                <div className="flex flex-wrap gap-1.5">
-                  {ROLE_COLOR_PRESETS.map((preset) => {
-                    const active = normalizeRoleHex(cfg.colorHex) === preset.hex;
-                    return (
+                  <div className="flex flex-wrap gap-1">
+                    {ROLE_COLOR_PRESETS.map((c) => (
                       <button
-                        key={`${r}_${preset.hex}`}
+                        key={c.hex}
                         type="button"
                         onClick={() =>
                           setSysDraft((prev) => ({
                             ...prev,
-                            [r]: { ...prev[r], colorHex: preset.hex },
+                            [r]: { ...prev[r], colorHex: c.hex },
                           }))
                         }
-                        title={preset.name}
-                        style={{ backgroundColor: preset.hex }}
-                        className={`h-5 w-5 rounded-full border-2 transition ${
-                          active ? 'border-white ring-2 ring-[#1473e6] scale-110' : 'border-black/20 hover:scale-110'
+                        title={c.name}
+                        style={{ backgroundColor: c.hex }}
+                        className={`h-5 w-5 rounded-full border ${
+                          cfg.colorHex.toUpperCase() === c.hex.toUpperCase()
+                            ? 'ring-2 ring-[#1473e6] border-white scale-110'
+                            : 'border-black/20'
                         }`}
                       />
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* ====================================================================
-          SEKTION 2: EIGENE ZUSATZ-ROLLEN ANLEGEN (EVENTS, CHAT, PONY-PLAN)
-         ==================================================================== */}
-      <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] p-4 sm:p-5 shadow-sm space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <div className="h-10 w-10 rounded-xl bg-pink-500/15 text-pink-500 flex items-center justify-center shrink-0">
-              <Sparkles className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="text-sm sm:text-base font-extrabold">
-                Eigene Zusatz-Rollen ({customRoles.length}) — z. B. Event-Team, Ponyführer, Vorstand
-              </h2>
-              <p className="text-xs text-[#5A5A5A] dark:text-[#A3A3A3] mt-0.5">
-                Zusatz-Rollen koennen Nutzern mehrfach zugewiesen werden, erscheinen auf Wunsch als farbige Badges im <strong>Team-Chat</strong>, ermoeglichen <strong>1-Klick-Einteilung im Eventplaner</strong> und koennen optional Event-/Pony-Planungsrechte vergeben.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* 1-Klick-Vorlagen fuer typische Vereins-/Ponyhof-Rollen */}
-        <div className="space-y-1.5">
-          <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#5A5A5A] dark:text-[#A3A3A3]">
-            Schnell-Vorlagen (1 Klick zum Anlegen):
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {CUSTOM_ROLE_PRESETS.map((preset) => {
-              const exists = customRoles.some(
-                (r) => r.name.toLowerCase() === preset.name.toLowerCase()
-              );
-              return (
-                <button
-                  key={preset.name}
-                  type="button"
-                  disabled={exists || creatingRole}
-                  onClick={() => void handleQuickAddPreset(preset)}
-                  style={exists ? undefined : getRoleBadgeStyle(preset.colorHex)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-extrabold border transition ${
-                    exists
-                      ? 'bg-black/10 dark:bg-white/10 text-[#666666] dark:text-[#999999] border-transparent opacity-60 cursor-default'
-                      : 'shadow-sm hover:opacity-90 active:scale-95'
-                  }`}
-                >
-                  {exists ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-                  <span>{preset.name}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Formular: Eigene Rolle frei erstellen */}
-        <form
-          onSubmit={handleCreateCustomRole}
-          className="rounded-xl bg-white dark:bg-[#262930] border border-[#C8C8C8] dark:border-[#424854] p-4 space-y-3"
-        >
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <span className="text-xs font-extrabold uppercase tracking-wider text-[#444444] dark:text-[#CCCCCC] flex items-center gap-1.5">
-              <Plus className="h-4 w-4 text-[#1473e6]" /> Neue eigene Rolle erstellen
-            </span>
-            {newName.trim() && (
-              <div className="inline-flex items-center gap-1.5">
-                <span className="text-[11px] font-semibold opacity-70">Vorschau:</span>
-                <span
-                  style={getRoleBadgeStyle(newColor)}
-                  className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-extrabold border shadow-sm"
-                >
-                  {newName.trim()}
-                </span>
-              </div>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
-            <div className="md:col-span-4">
-              <label className="text-[11px] font-bold opacity-80 block mb-1">Rollenname *</label>
-              <input
-                type="text"
-                required
-                maxLength={40}
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="z. B. 🏆, 🥇, ⭐, Pony-Profi, 1..."
-                className="w-full rounded-lg border border-[#BDBDBD] dark:border-[#4A505C] bg-[#F7F7F7] dark:bg-[#1E2126] px-3 py-2 text-xs font-semibold outline-none focus:border-[#1473e6]"
-              />
-            </div>
-
-            <div className="md:col-span-5">
-              <label className="text-[11px] font-bold opacity-80 block mb-1">Beschreibung (optional)</label>
-              <input
-                type="text"
-                maxLength={200}
-                value={newDesc}
-                onChange={(e) => setNewDesc(e.target.value)}
-                placeholder="Wofuer ist diese Rolle gedacht?"
-                className="w-full rounded-lg border border-[#BDBDBD] dark:border-[#4A505C] bg-[#F7F7F7] dark:bg-[#1E2126] px-3 py-2 text-xs outline-none focus:border-[#1473e6]"
-              />
-            </div>
-
-            <div className="md:col-span-3">
-              <label className="text-[11px] font-bold opacity-80 block mb-1">Rollenfarbe</label>
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="color"
-                  value={normalizeRoleHex(newColor, '#DB2777')}
-                  onChange={(e) => setNewColor(e.target.value.toUpperCase())}
-                  className="h-8 w-10 rounded-lg border border-[#BDBDBD] dark:border-[#4A505C] bg-transparent cursor-pointer shrink-0"
-                />
-                <input
-                  type="text"
-                  maxLength={7}
-                  value={newColor}
-                  onChange={(e) => setNewColor(e.target.value.toUpperCase())}
-                  className="flex-1 min-w-0 rounded-lg border border-[#BDBDBD] dark:border-[#4A505C] bg-[#F7F7F7] dark:bg-[#1E2126] px-2 py-2 text-xs font-mono outline-none focus:border-[#1473e6]"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Schnellauswahl: Emojis & Auszeichnungen (1 Klick fuer Pokale, Medaillen, Sterne, Ponys) */}
-          <div className="space-y-1">
-            <div className="text-[10.5px] font-bold opacity-75">
-              Auszeichnungs- &amp; Kinder-Emojis (1 Klick fuegt das Emoji ein — auch als einzelnes Zeichen moeglich):
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {ROLE_AWARD_EMOJIS.map((item) => (
-                <button
-                  key={`create_em_${item.emoji}`}
-                  type="button"
-                  onClick={() =>
-                    setNewName((prev) => {
-                      const trimmed = prev.trim();
-                      return trimmed ? `${prev}${item.emoji}` : item.emoji;
-                    })
-                  }
-                  title={item.label}
-                  className="h-8 w-8 rounded-lg border border-[#CCCCCC] dark:border-[#424854] bg-[#F7F7F7] dark:bg-[#1E2126] hover:border-[#1473e6] hover:scale-105 text-base flex items-center justify-center transition"
-                >
-                  {item.emoji}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            {ROLE_COLOR_PRESETS.map((p) => (
-              <button
-                key={`new_${p.hex}`}
-                type="button"
-                onClick={() => setNewColor(p.hex)}
-                title={p.name}
-                style={{ backgroundColor: p.hex }}
-                className={`h-5 w-5 rounded-full border-2 transition ${
-                  normalizeRoleHex(newColor) === p.hex
-                    ? 'border-white ring-2 ring-[#1473e6] scale-110'
-                    : 'border-black/20 hover:scale-110'
-                }`}
-              />
-            ))}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-            <label className="flex items-center gap-2 rounded-lg border border-[#CCCCCC] dark:border-[#424854] px-3 py-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={newShowInChat}
-                onChange={(e) => setNewShowInChat(e.target.checked)}
-              />
-              <span className="font-semibold">Als Badge im Team-Chat zeigen</span>
-            </label>
-            <label className="flex items-center gap-2 rounded-lg border border-[#CCCCCC] dark:border-[#424854] px-3 py-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={newCanShifts}
-                onChange={(e) => setNewCanShifts(e.target.checked)}
-              />
-              <span className="font-semibold">Darf Events / Schichten planen</span>
-            </label>
-            <label className="flex items-center gap-2 rounded-lg border border-[#CCCCCC] dark:border-[#424854] px-3 py-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={newCanPony}
-                onChange={(e) => setNewCanPony(e.target.checked)}
-              />
-              <span className="font-semibold">Darf Pony-Plan verwalten</span>
-            </label>
-          </div>
-
-          <div className="flex justify-end">
-            <button
-              type="submit"
-              disabled={creatingRole}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#1473e6] hover:bg-[#0d66d0] disabled:opacity-60 text-white px-4 py-2 text-xs font-extrabold shadow-sm"
-            >
-              <Plus className="h-4 w-4" />
-              {creatingRole ? 'Erstelle...' : 'Rolle anlegen'}
-            </button>
-          </div>
-        </form>
-
-        {/* Liste aller angelegten Zusatz-Rollen */}
-        {customRoles.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[#B0B0B0] dark:border-[#4A505C] p-6 text-center text-xs opacity-75">
-            Noch keine eigenen Zusatz-Rollen angelegt. Nutze oben eine 1-Klick-Vorlage (z. B. <strong>Event-Team</strong> oder <strong>Ponyführer</strong>) oder erstelle deine eigene Rolle!
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-            {customRoles.map((role) => {
-              const assignedUsers = users.filter((u) => (u.customRoleIds || []).includes(role.id));
-              const isEditing = editingRoleId === role.id;
-              const isMembersOpen = openMembersRoleId === role.id;
-              const busy = savingRoleId === role.id;
-
-              return (
-                <div
-                  key={role.id}
-                  className="rounded-xl bg-white dark:bg-[#262930] border border-[#C8C8C8] dark:border-[#424854] p-4 space-y-3 shadow-sm"
-                >
-                  {isEditing ? (
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          style={getRoleBadgeStyle(editColor)}
-                          className="px-3 py-1 rounded-full text-xs font-extrabold border"
-                        >
-                          {editName || role.name}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setEditingRoleId(null)}
-                          className="p-1 rounded-lg hover:bg-black/10"
-                        >
-                          <X className="h-4 w-4" />
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <input
-                          type="text"
-                          value={editName}
-                          maxLength={40}
-                          onChange={(e) => setEditName(e.target.value)}
-                          className="rounded-lg border border-[#BDBDBD] dark:border-[#4A505C] bg-[#F7F7F7] dark:bg-[#1E2126] px-2.5 py-1.5 text-xs font-bold"
-                        />
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="color"
-                            value={normalizeRoleHex(editColor, role.colorHex)}
-                            onChange={(e) => setEditColor(e.target.value.toUpperCase())}
-                            className="h-8 w-10 rounded-lg border cursor-pointer shrink-0"
-                          />
-                          <input
-                            type="text"
-                            value={editColor}
-                            maxLength={7}
-                            onChange={(e) => setEditColor(e.target.value.toUpperCase())}
-                            className="flex-1 rounded-lg border border-[#BDBDBD] dark:border-[#4A505C] bg-[#F7F7F7] dark:bg-[#1E2126] px-2 py-1.5 text-xs font-mono"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap gap-1">
-                        {ROLE_AWARD_EMOJIS.map((item) => (
-                          <button
-                            key={`edit_em_${role.id}_${item.emoji}`}
-                            type="button"
-                            onClick={() => setEditName((prev) => `${prev}${item.emoji}`)}
-                            title={item.label}
-                            className="h-7 w-7 rounded-md border border-[#CCCCCC] dark:border-[#424854] bg-[#F7F7F7] dark:bg-[#1E2126] hover:border-[#1473e6] text-sm flex items-center justify-center transition"
-                          >
-                            {item.emoji}
-                          </button>
-                        ))}
-                      </div>
-
-                      <div className="flex flex-wrap gap-1.5">
-                        {ROLE_COLOR_PRESETS.map((p) => (
-                          <button
-                            key={`ed_${role.id}_${p.hex}`}
-                            type="button"
-                            onClick={() => setEditColor(p.hex)}
-                            style={{ backgroundColor: p.hex }}
-                            className={`h-5 w-5 rounded-full border-2 ${
-                              normalizeRoleHex(editColor) === p.hex
-                                ? 'border-white ring-2 ring-[#1473e6]'
-                                : 'border-black/20'
-                            }`}
-                          />
-                        ))}
-                      </div>
-
-                      <input
-                        type="text"
-                        value={editDesc}
-                        maxLength={200}
-                        onChange={(e) => setEditDesc(e.target.value)}
-                        placeholder="Beschreibung..."
-                        className="w-full rounded-lg border border-[#BDBDBD] dark:border-[#4A505C] bg-[#F7F7F7] dark:bg-[#1E2126] px-2.5 py-1.5 text-xs"
-                      />
-
-                      <div className="space-y-1.5 text-xs">
-                        <label className="flex items-center gap-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={editShowInChat}
-                            onChange={(e) => setEditShowInChat(e.target.checked)}
-                          />
-                          <span>Badge im Team-Chat anzeigen</span>
-                        </label>
-                        <label className="flex items-center gap-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={editCanShifts}
-                            onChange={(e) => setEditCanShifts(e.target.checked)}
-                          />
-                          <span>Darf Events / Schichten im Eventplaner verwalten</span>
-                        </label>
-                        <label className="flex items-center gap-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={editCanPony}
-                            onChange={(e) => setEditCanPony(e.target.checked)}
-                          />
-                          <span>Darf Pony-Plan verwalten</span>
-                        </label>
-                      </div>
-
-                      <div className="flex justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setEditingRoleId(null)}
-                          className="rounded-lg border border-[#BDBDBD] dark:border-[#4A505C] px-3 py-1.5 text-xs font-semibold"
-                        >
-                          Abbrechen
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleSaveEditRole(role.id)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-[#1473e6] text-white px-3.5 py-1.5 text-xs font-extrabold"
-                        >
-                          <Save className="h-3.5 w-3.5" /> Speichern
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="space-y-1 min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span
-                              style={getRoleBadgeStyle(role.colorHex)}
-                              className="inline-flex items-center px-3 py-1 rounded-full text-xs font-extrabold border shadow-sm"
-                            >
-                              {role.name}
-                            </span>
-                            <span className="text-[11px] font-semibold opacity-70">
-                              {assignedUsers.length} Mitglied{assignedUsers.length === 1 ? '' : 'er'}
-                            </span>
-                          </div>
-                          {role.description && (
-                            <p className="text-xs text-[#5A5A5A] dark:text-[#B0B7C3] leading-snug">
-                              {role.description}
-                            </p>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => startEditRole(role)}
-                            className="p-1.5 rounded-lg hover:bg-black/10 dark:hover:bg-white/10"
-                            title="Rolle bearbeiten"
-                          >
-                            <Edit3 className="h-4 w-4" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void handleDeleteRole(role)}
-                            className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/15"
-                            title="Rolle loeschen"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Berechtigungs-Chips */}
-                      <div className="flex flex-wrap gap-1.5 text-[10.5px] font-bold">
-                        {role.showInChat && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-700 dark:text-indigo-300">
-                            <MessageSquare className="h-3 w-3" /> Chat-Badge
-                          </span>
-                        )}
-                        {role.canManageShifts && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
-                            <Calendar className="h-3 w-3" /> Eventplaner verwalten
-                          </span>
-                        )}
-                        {role.canManagePonyPlan && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-800 dark:text-amber-300">
-                            <Shield className="h-3 w-3" /> Pony-Plan verwalten
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Zugewiesene Mitglieder + Button zum schnellen Zuweisen */}
-                      <div className="pt-2 border-t border-[#E0E0E0] dark:border-[#3A3F4A] space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex flex-wrap gap-1 min-w-0">
-                            {assignedUsers.length === 0 ? (
-                              <span className="text-[11px] opacity-60 italic">
-                                Noch keine Mitglieder zugewiesen
-                              </span>
-                            ) : (
-                              assignedUsers.map((u) => (
-                                <span
-                                  key={`${role.id}_${u._id}`}
-                                  className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-black/5 dark:bg-white/10"
-                                >
-                                  {u.profile.displayName || u.username}
-                                </span>
-                              ))
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => openMembersEditor(role.id)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[#1473e6]/60 bg-[#1473e6]/10 hover:bg-[#1473e6] hover:text-white text-[#1473e6] dark:text-[#60A5FA] px-2.5 py-1 text-[11px] font-extrabold shrink-0 transition"
-                          >
-                            <Users className="h-3.5 w-3.5" />
-                            {isMembersOpen ? 'Schliessen' : 'Mitglieder'}
-                          </button>
-                        </div>
-
-                        {isMembersOpen && (
-                          <div className="rounded-xl bg-[#F4F5F7] dark:bg-[#1E2126] border border-[#CCCCCC] dark:border-[#3D434F] p-3 space-y-2.5">
-                            <div className="text-[11px] font-bold opacity-80">
-                              Klicke Benutzer an, um sie der Rolle „{role.name}“ zuzuweisen:
-                            </div>
-                            <div className="flex flex-wrap gap-1.5 max-h-44 overflow-y-auto">
-                              {activeUsers.map((u) => {
-                                const selected = memberDraftIds.includes(u._id);
-                                return (
-                                  <button
-                                    key={`pick_${role.id}_${u._id}`}
-                                    type="button"
-                                    onClick={() =>
-                                      setMemberDraftIds((prev) =>
-                                        prev.includes(u._id)
-                                          ? prev.filter((id) => id !== u._id)
-                                          : [...prev, u._id]
-                                      )
-                                    }
-                                    style={selected ? getRoleBadgeStyle(role.colorHex) : undefined}
-                                    className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition ${
-                                      selected
-                                        ? 'shadow-sm'
-                                        : 'bg-white dark:bg-[#2A2E36] border-[#C4C4C4] dark:border-[#444A54]'
-                                    }`}
-                                  >
-                                    {u.profile.displayName || u.username}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                            <div className="flex justify-end gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setOpenMembersRoleId(null)}
-                                className="rounded-lg border border-[#BDBDBD] dark:border-[#4A505C] px-3 py-1 text-xs font-semibold"
-                              >
-                                Abbrechen
-                              </button>
-                              <button
-                                type="button"
-                                disabled={savingMembers}
-                                onClick={() => void handleSaveRoleMembers(role.id)}
-                                className="inline-flex items-center gap-1 rounded-lg bg-[#1473e6] text-white px-3 py-1 text-xs font-extrabold"
-                              >
-                                <Check className="h-3.5 w-3.5" />
-                                {savingMembers ? 'Speichert...' : 'Zuweisung speichern'}
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </>
-                  )}
+                    ))}
+                  </div>
                 </div>
               );
             })}
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

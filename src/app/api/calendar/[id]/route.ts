@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
-import { canManageShifts } from '@/lib/roles';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 import { publishRealtimeEvent } from '@/lib/realtime';
 
 const updateEventSchema = z.object({
@@ -29,7 +29,8 @@ export async function PATCH(
     const existing = await calendarEvents.findOne({ _id: id });
     if (!existing) return NextResponse.json({ error: 'Termin nicht gefunden' }, { status: 404 });
 
-    const isStaff = canManageShifts(user.role);
+    const eff = await getEffectivePermissionsForUser(user);
+    const isStaff = eff.capabilities.canManageCalendar;
     if (existing.sourceShiftEventId && !isStaff) {
       return NextResponse.json(
         { error: 'Verknuepfte Eventplaner-Termine duerfen nur durch Admin, Manager oder Verwaltung bearbeitet werden.' },
@@ -83,7 +84,8 @@ export async function DELETE(
     const existing = await calendarEvents.findOne({ _id: id });
     if (!existing) return NextResponse.json({ error: 'Termin nicht gefunden' }, { status: 404 });
 
-    if (existing.createdBy !== user._id && !canManageShifts(user.role)) {
+    const eff = await getEffectivePermissionsForUser(user);
+    if (existing.createdBy !== user._id && !eff.capabilities.canManageCalendar) {
       return NextResponse.json(
         { error: 'Nur der Ersteller oder ein Administrator darf diesen Termin loeschen.' },
         { status: 403 }

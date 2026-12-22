@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
-import { canViewPonyHistory, getRoleRank } from '@/lib/roles';
+import { getRoleRank } from '@/lib/roles';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 import { formatCareActivitiesText, PONY_CARE_MOOD_MAP, PONY_TASK_META, sortPonyHorses } from '@/lib/pony';
 import { formatDateYmd } from '@/lib/shifts';
 
@@ -11,7 +12,8 @@ export async function GET(req: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (!canViewPonyHistory(user.role)) {
+    const eff = await getEffectivePermissionsForUser(user);
+    if (!eff.capabilities.canViewPonyHistory) {
       return NextResponse.json(
         { error: 'Zugriff verweigert: Die Pony-Historie ist nur fuer Administrator und Manager sichtbar.' },
         { status: 403 }

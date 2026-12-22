@@ -7,7 +7,7 @@ import {
   getGlobalFolderSettings,
   GLOBAL_FOLDER_ROOT_ID,
 } from '@/lib/global-folder';
-import { canAccessAdminPanel, canFullManageUsers, canWriteGlobalFolder } from '@/lib/roles';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
 
 const updateGlobalFolderSchema = z.object({
@@ -21,9 +21,9 @@ export async function GET() {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
 
-    const settings = await getGlobalFolderSettings();
+    const [settings, eff] = await Promise.all([getGlobalFolderSettings(), getEffectivePermissionsForUser(user)]);
     let itemCount = 0;
-    if (settings.enabled || canAccessAdminPanel(user.role)) {
+    if (settings.enabled || eff.canAccessAdminPanel) {
       const { nodes } = await getCollections();
       itemCount = await nodes.countDocuments({ ancestors: GLOBAL_FOLDER_ROOT_ID });
     }
@@ -32,8 +32,8 @@ export async function GET() {
       settings,
       rootId: GLOBAL_FOLDER_ROOT_ID,
       itemCount,
-      canWrite: canWriteGlobalFolder(user.role, user.permissions),
-      canManageSettings: canFullManageUsers(user.role),
+      canWrite: eff.capabilities.canWriteGlobalFolder,
+      canManageSettings: eff.capabilities.canManageGlobalFolderSettings,
     });
   } catch (err) {
     console.error('GET /api/admin/global-folder error:', err);
@@ -45,7 +45,8 @@ export async function PATCH(req: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (!canFullManageUsers(user.role)) {
+    const eff = await getEffectivePermissionsForUser(user);
+    if (!eff.capabilities.canManageGlobalFolderSettings) {
       return NextResponse.json(
         { error: 'Nur Administratoren duerfen den Globalen Ordner freischalten oder umbenennen.' },
         { status: 403 }

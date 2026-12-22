@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 import { getCollections } from '@/lib/db';
 import { getPluginById } from '@/lib/plugins';
 
@@ -15,7 +16,8 @@ export async function PATCH(
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (user.role !== 'admin' && !user.permissions.canManagePlugins) {
+    const eff = await getEffectivePermissionsForUser(user);
+    if (!eff.capabilities.canManagePlugins) {
       return NextResponse.json({ error: 'Keine Berechtigung zur Plugin-Verwaltung' }, { status: 403 });
     }
 

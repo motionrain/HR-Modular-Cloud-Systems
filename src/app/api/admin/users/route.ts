@@ -5,7 +5,8 @@ import { z } from 'zod';
 import { getCurrentUser, sanitizeUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { gbToBytes } from '@/lib/storage';
-import { canAccessAdminPanel, canFullManageUsers, getRoleLabel, getRoleRank } from '@/lib/roles';
+import { getRoleLabel, getRoleRank } from '@/lib/roles';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
 import { createNotifications } from '@/lib/notifications';
 import {
@@ -35,7 +36,7 @@ const createUserSchema = z.object({
   password: z.string().min(6, 'Passwort muss mindestens 6 Zeichen lang sein').max(128),
   displayName: z.string().max(80).optional().default(''),
   email: z.string().max(120).optional().default(''),
-  role: z.enum(['admin', 'manager', 'verwaltung', 'user']).default('user'),
+  role: z.enum(['admin', 'vorstand', 'vorstand2', 'manager', 'verwaltung', 'user']).default('user'),
   unlimited: z.boolean().default(false),
   quotaGb: z.number().min(0.1).max(100000).optional().default(10),
   isChild: z.boolean().optional().default(false),
@@ -50,7 +51,8 @@ export async function GET() {
     if (!currentUser) {
       return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
     }
-    if (!canAccessAdminPanel(currentUser.role)) {
+    const eff = await getEffectivePermissionsForUser(currentUser);
+    if (!eff.canAccessAdminPanel || !eff.allowedAdminTabs.includes('users')) {
       return NextResponse.json(
         { error: 'Zugriff nur fuer Admin, Manager oder Verwaltung.' },
         { status: 403 }
@@ -97,7 +99,8 @@ export async function POST(req: NextRequest) {
     if (!currentUser) {
       return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
     }
-    if (!canFullManageUsers(currentUser.role)) {
+    const eff = await getEffectivePermissionsForUser(currentUser);
+    if (!eff.capabilities.canCreateUsers) {
       return NextResponse.json(
         { error: 'Nur Administratoren duerfen neue Benutzerkonten anlegen.' },
         { status: 403 }
@@ -112,6 +115,12 @@ export async function POST(req: NextRequest) {
     }
 
     const data = parsed.data;
+    if (!eff.canAssignRole(data.role)) {
+      return NextResponse.json(
+        { error: `Deine Rolle darf keine Konten mit der Rolle „${getRoleLabel(data.role)}“ anlegen.` },
+        { status: 403 }
+      );
+    }
     const username = data.username.trim().toLowerCase();
     const { users, nodes } = await getCollections();
 

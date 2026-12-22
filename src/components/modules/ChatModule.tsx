@@ -32,11 +32,11 @@ import {
   VolumeX,
   AlertTriangle,
 } from 'lucide-react';
-import { ChatCategory, ChatChannel, ChatMessage, ChatWarningRecord, CloudNode, PublicUser, UserRole } from '@/types';
+import { ChatCategory, ChatChannel, ChatMessage, ChatWarningRecord, CloudNode, PublicUser, RoleManagerSettings, UserRole } from '@/types';
 import { subscribeRealtimeTopics } from '@/lib/realtime-client';
 import { playNotificationSound } from '@/lib/sound';
 import { getInitials, isUserOnline } from '@/lib/format';
-import { DEFAULT_SYSTEM_ROLE_STYLES, getRoleBadgeStyle } from '@/lib/roles';
+import { DEFAULT_SYSTEM_ROLE_STYLES, getRoleBadgeStyle, resolveEffectivePermissions } from '@/lib/roles';
 import { AttachableFile, AttachFileModal } from '@/components/chat/AttachFileModal';
 import { ChatUserItem, NewChannelModal } from '@/components/chat/NewChannelModal';
 import { GroupMemberDetail, GroupSettingsModal } from '@/components/chat/GroupSettingsModal';
@@ -54,6 +54,7 @@ import { FilePreviewModal } from '@/components/files/FilePreviewModal';
 
 export interface ChatModuleProps {
   user: PublicUser;
+  roleSettings?: RoleManagerSettings | null;
   initialChannelId?: string | null;
   onClearInitialChannelId?: () => void;
 }
@@ -101,7 +102,7 @@ function getSystemChatBadge(
   roleColor?: string | null,
   isChild?: boolean
 ): { label: string; colorHex: string } | null {
-  if (role === 'admin' || role === 'manager' || role === 'verwaltung') {
+  if (role === 'admin' || role === 'vorstand' || role === 'vorstand2' || role === 'manager' || role === 'verwaltung') {
     const def = DEFAULT_SYSTEM_ROLE_STYLES[role];
     return {
       label: (roleLabel || def.label).toUpperCase(),
@@ -114,7 +115,7 @@ function getSystemChatBadge(
   return null;
 }
 
-export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: ChatModuleProps) {
+export function ChatModule({ user, roleSettings = null, initialChannelId, onClearInitialChannelId }: ChatModuleProps) {
   const [channels, setChannels] = useState<EnrichedChannel[]>([]);
   const [categories, setCategories] = useState<ChatCategory[]>([]);
   const [directoryUsers, setDirectoryUsers] = useState<ChatUserItem[]>([]);
@@ -188,7 +189,20 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
   const sendingRef = useRef<boolean>(false);
   activeChannelIdRef.current = activeChannelId;
 
-  const canCreateChannels = user.role === 'admin' || user.permissions.canCreateChannels;
+  const [chatCaps, setChatCaps] = useState<{
+    canCreatePrivateGroups: boolean;
+    canManageGlobalChannels: boolean;
+    canDeleteGlobalChannels: boolean;
+    canClearChannels: boolean;
+    canModerateChat: boolean;
+  } | null>(null);
+
+  const effChat = resolveEffectivePermissions(user, roleSettings);
+  const canCreatePrivateGroups = chatCaps?.canCreatePrivateGroups ?? effChat.capabilities.canCreatePrivateGroups;
+  const canCreateChannels = chatCaps?.canManageGlobalChannels ?? effChat.capabilities.canManageGlobalChannels;
+  const canDeleteGlobalChannels = chatCaps?.canDeleteGlobalChannels ?? effChat.capabilities.canDeleteGlobalChannels;
+  const canClearChannels = chatCaps?.canClearChannels ?? effChat.capabilities.canClearChannels;
+  const canModerateChat = chatCaps?.canModerateChat ?? effChat.capabilities.canModerateChat;
   const activeChannel = channels.find((c) => c._id === activeChannelId) || null;
 
   const loadChannels = useCallback(async (selectIfEmpty = true) => {
@@ -202,6 +216,9 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
       setDirectoryUsers(json.users || []);
       if (json.myModeration) {
         setMyModeration(json.myModeration);
+      }
+      if (json.chatCapabilities) {
+        setChatCaps(json.chatCapabilities);
       }
       if (selectIfEmpty && list.length > 0) {
         setActiveChannelId((prev) =>
@@ -1115,16 +1132,18 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
               <Lock className="h-3 w-3 shrink-0 opacity-80" />
               <span>Deine Privaten Gruppen ({groupChannels.length})</span>
             </span>
-            <button
-              type="button"
-              onClick={() => {
-                setDrawerOpen(false);
-                setPreselectedGroupMemberIds([]); setNewModalMode('group');
-              }}
-              className="text-[11px] font-bold text-[#1473e6] dark:text-[#60A5FA] hover:underline"
-            >
-              + Gruppe
-            </button>
+            {canCreatePrivateGroups && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDrawerOpen(false);
+                  setPreselectedGroupMemberIds([]); setNewModalMode('group');
+                }}
+                className="text-[11px] font-bold text-[#1473e6] dark:text-[#60A5FA] hover:underline"
+              >
+                + Gruppe
+              </button>
+            )}
           </div>
 
           {groupChannels.length === 0 ? (
@@ -1376,7 +1395,7 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                           <VolumeX className="h-2.5 w-2.5" /> Stumm
                         </span>
                       )}
-                      {user.role === 'admin' && (member.warningCount || 0) > 0 && (
+                      {canModerateChat && (member.warningCount || 0) > 0 && (
                         <span
                           title={`${member.warningCount} Verwarnung(en)`}
                           className="inline-flex items-center gap-0.5 rounded bg-orange-500/20 text-orange-700 dark:text-orange-300 border border-orange-500/40 px-1 py-0.2 text-[9px] font-extrabold shrink-0"
@@ -1564,7 +1583,7 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                     </button>
                   );
                 })()}
-                {!activeChannel.isDirect && !isActiveGroup && canCreateChannels && (
+                {!activeChannel.isDirect && !isActiveGroup && (canCreateChannels || canClearChannels || canDeleteGlobalChannels) && (
                   <button
                     type="button"
                     onClick={() => setChannelSettingsOpen(true)}
@@ -1815,7 +1834,7 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                     timeDiffMs < 5 * 60 * 1000;
 
                   const isMine = msg.senderId === user._id;
-                  const canDelete = isMine || user.role === 'admin';
+                  const canDelete = isMine || canModerateChat;
                   const isHighlighted = highlightedMsgId === msg._id;
                   const roleTag = getSystemChatBadge(msg.senderRole, msg.senderRoleLabel, msg.senderRoleColor, msg.senderIsChild);
                   const customBadges = msg.senderCustomRoles || [];
@@ -2579,7 +2598,7 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
                 </button>
               )}
 
-              {(mobileActionMsg.senderId === user._id || user.role === 'admin') && (
+              {(mobileActionMsg.senderId === user._id || canModerateChat) && (
                 <button
                   type="button"
                   onClick={() => void handleDeleteMessage(mobileActionMsg._id)}
@@ -2616,11 +2635,14 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
         />
       )}
 
-      {channelSettingsOpen && activeChannel && !activeChannel.isDirect && !isActiveGroup && canCreateChannels && (
+      {channelSettingsOpen && activeChannel && !activeChannel.isDirect && !isActiveGroup && (canCreateChannels || canClearChannels || canDeleteGlobalChannels) && (
         <ChannelSettingsModal
           channel={activeChannel}
           categories={categories}
           currentUser={user}
+          canManageGlobalChannels={canCreateChannels}
+          canClearChannels={canClearChannels}
+          canDeleteGlobalChannels={canDeleteGlobalChannels}
           onUpdated={async () => {
             await loadChannels(false);
           }}
@@ -2688,6 +2710,7 @@ export function ChatModule({ user, initialChannelId, onClearInitialChannelId }: 
           initialCategoryId={newModalCategoryId}
           categories={categories}
           canCreateChannels={canCreateChannels}
+          canCreatePrivateGroups={canCreatePrivateGroups}
           users={directoryUsers}
           onCreated={async (channelId) => {
             setNewModalMode(null);

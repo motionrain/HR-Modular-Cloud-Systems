@@ -1,13 +1,14 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
-import { canAccessAdminPanel } from '@/lib/roles';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 
 export async function GET() {
   try {
     const currentUser = await getCurrentUser();
     if (!currentUser) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (!canAccessAdminPanel(currentUser.role)) {
+    const eff = await getEffectivePermissionsForUser(currentUser);
+    if (!eff.canAccessAdminPanel || !eff.allowedAdminTabs.includes('logs')) {
       return NextResponse.json({ error: 'Keine Berechtigung fuer Aktivitaets-Logs.' }, { status: 403 });
     }
 

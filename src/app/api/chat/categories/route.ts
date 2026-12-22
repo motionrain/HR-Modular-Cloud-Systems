@@ -10,6 +10,7 @@ import {
   reorderChatCategories,
 } from '@/lib/chat-categories';
 import { publishRealtimeEvent } from '@/lib/realtime';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 
 export const dynamic = 'force-dynamic';
 
@@ -49,7 +50,8 @@ export async function POST(req: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (user.role !== 'admin' && !user.permissions.canCreateChannels) {
+    const eff = await getEffectivePermissionsForUser(user);
+    if (!eff.capabilities.canManageGlobalChannels) {
       return NextResponse.json(
         { error: 'Nur Admins oder Benutzer mit Kanal-Recht dürfen Kategorien anlegen.' },
         { status: 403 }
@@ -79,7 +81,8 @@ export async function PATCH(req: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (user.role !== 'admin' && !user.permissions.canCreateChannels) {
+    const eff = await getEffectivePermissionsForUser(user);
+    if (!eff.capabilities.canManageGlobalChannels) {
       return NextResponse.json(
         { error: 'Keine Berechtigung zum Bearbeiten von Kategorien.' },
         { status: 403 }
@@ -113,7 +116,8 @@ export async function DELETE(req: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (user.role !== 'admin' && !user.permissions.canCreateChannels) {
+    const eff = await getEffectivePermissionsForUser(user);
+    if (!eff.capabilities.canManageGlobalChannels) {
       return NextResponse.json(
         { error: 'Keine Berechtigung zum Löschen von Kategorien.' },
         { status: 403 }

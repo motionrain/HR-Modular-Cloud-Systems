@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 import { checkPluginHealth, discoverPlugins } from '@/lib/plugins';
 
 export async function GET(req: NextRequest) {
@@ -20,7 +21,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       plugins: enriched,
-      canManage: user.role === 'admin' || user.permissions.canManagePlugins,
+      canManage: (await getEffectivePermissionsForUser(user)).capabilities.canManagePlugins,
     });
   } catch (err) {
     console.error('GET /api/plugins error:', err);

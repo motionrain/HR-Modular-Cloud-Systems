@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
-import { canManageFinance } from '@/lib/roles';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
 import { FinanceAccountRecord } from '@/types';
 
@@ -27,7 +27,8 @@ export async function POST(req: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (!canManageFinance(user.role)) {
+    const eff = await getEffectivePermissionsForUser(user);
+    if (!eff.capabilities.canManageFinance) {
       return NextResponse.json({ error: 'Keine Berechtigung.' }, { status: 403 });
     }
 
@@ -119,7 +120,8 @@ export async function DELETE(req: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (!canManageFinance(user.role)) {
+    const eff = await getEffectivePermissionsForUser(user);
+    if (!eff.capabilities.canManageFinance) {
       return NextResponse.json({ error: 'Keine Berechtigung.' }, { status: 403 });
     }
 

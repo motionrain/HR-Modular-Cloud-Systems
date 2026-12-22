@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
-import { canManagePonyPlan } from '@/lib/roles';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
 import {
   notifyAbsenceDecision,
@@ -29,7 +29,8 @@ export async function PATCH(
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
 
-    if (user.role !== 'admin') {
+    const eff = await getEffectivePermissionsForUser(user);
+    if (!eff.capabilities.canApproveAbsences) {
       return NextResponse.json(
         { error: 'Nur Administratoren duerfen Urlaubs- oder Frei-Antraege genehmigen oder ablehnen.' },
         { status: 403 }
@@ -314,7 +315,8 @@ export async function DELETE(
       return NextResponse.json({ error: 'Abwesenheit nicht gefunden' }, { status: 404 });
     }
 
-    const isManager = canManagePonyPlan(user.role);
+    const delEff = await getEffectivePermissionsForUser(user);
+    const isManager = delEff.capabilities.canManagePonyPlan;
     if (!isManager && existing.userId !== user._id) {
       return NextResponse.json(
         { error: 'Du kannst nur deine eigene Abwesenheit aufheben.' },

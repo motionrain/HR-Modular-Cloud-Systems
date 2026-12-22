@@ -4,26 +4,94 @@ import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { recordActivity } from '@/lib/activity';
-import { DEFAULT_SYSTEM_ROLE_STYLES, normalizeRoleHex } from '@/lib/roles';
+import {
+  DEFAULT_SYSTEM_ROLE_POLICIES,
+  DEFAULT_SYSTEM_ROLE_STYLES,
+  normalizeRoleHex,
+} from '@/lib/roles';
 import { getRoleManagerSettings, saveRoleManagerSettings } from '@/lib/role-manager';
-import { UserRole } from '@/types';
+import {
+  AdminSectionId,
+  ModuleId,
+  RoleCapabilities,
+  SystemRolePolicy,
+  UserRole,
+} from '@/types';
 
 export const dynamic = 'force-dynamic';
 
 const hexSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Bitte eine gueltige Hex-Farbe (#RRGGBB) waehlen.');
 
+const roleStyleSchema = z.object({
+  label: z.string().min(1).max(40),
+  colorHex: hexSchema,
+});
+
+const capabilitiesPartialSchema = z
+  .object({
+    canCreatePrivateGroups: z.boolean().optional(),
+    canManageGlobalChannels: z.boolean().optional(),
+    canDeleteGlobalChannels: z.boolean().optional(),
+    canClearChannels: z.boolean().optional(),
+    canModerateChat: z.boolean().optional(),
+    canManagePonyPlan: z.boolean().optional(),
+    canViewPonyHistory: z.boolean().optional(),
+    canApproveAbsences: z.boolean().optional(),
+    canManageShifts: z.boolean().optional(),
+    canManageSkillBoard: z.boolean().optional(),
+    canManageCalendar: z.boolean().optional(),
+    canManageTasks: z.boolean().optional(),
+    canWriteGlobalFolder: z.boolean().optional(),
+    canManageFinance: z.boolean().optional(),
+    canUseFinanceVault: z.boolean().optional(),
+    canViewUsers: z.boolean().optional(),
+    canCreateUsers: z.boolean().optional(),
+    canEditUsers: z.boolean().optional(),
+    canLockUsers: z.boolean().optional(),
+    canDeleteUsers: z.boolean().optional(),
+    canViewLogs: z.boolean().optional(),
+    canManageGlobalFolderSettings: z.boolean().optional(),
+    canManagePlugins: z.boolean().optional(),
+  })
+  .optional();
+
+const systemRolePolicySchema = z.object({
+  capabilities: capabilitiesPartialSchema,
+  hiddenModules: z.array(z.string()).optional().default([]),
+  hiddenAdminTabs: z.array(z.string()).optional().default([]),
+  lockTheme: z.boolean().optional().default(true),
+});
+
 const systemRolePatchSchema = z.object({
   action: z.literal('update_system_roles'),
   systemRoles: z.object({
-    admin: z.object({ label: z.string().min(1).max(40), colorHex: hexSchema }),
-    manager: z.object({ label: z.string().min(1).max(40), colorHex: hexSchema }),
-    verwaltung: z.object({ label: z.string().min(1).max(40), colorHex: hexSchema }),
-    user: z.object({ label: z.string().min(1).max(40), colorHex: hexSchema }),
+    admin: roleStyleSchema,
+    vorstand: roleStyleSchema,
+    vorstand2: roleStyleSchema,
+    manager: roleStyleSchema,
+    verwaltung: roleStyleSchema,
+    user: roleStyleSchema,
   }),
 });
 
 const resetSystemColorsSchema = z.object({
   action: z.literal('reset_system_roles'),
+});
+
+const updateRolePoliciesSchema = z.object({
+  action: z.literal('update_role_policies'),
+  rolePolicies: z.object({
+    admin: systemRolePolicySchema.optional(),
+    vorstand: systemRolePolicySchema,
+    vorstand2: systemRolePolicySchema,
+    manager: systemRolePolicySchema,
+    verwaltung: systemRolePolicySchema,
+    user: systemRolePolicySchema,
+  }),
+});
+
+const resetRolePoliciesSchema = z.object({
+  action: z.literal('reset_role_policies'),
 });
 
 const createCustomRoleSchema = z.object({
@@ -34,6 +102,7 @@ const createCustomRoleSchema = z.object({
   showInChat: z.boolean().optional().default(true),
   canManageShifts: z.boolean().optional().default(false),
   canManagePonyPlan: z.boolean().optional().default(false),
+  capabilities: capabilitiesPartialSchema,
   memberIds: z.array(z.string()).optional().default([]),
 });
 
@@ -46,6 +115,7 @@ const updateCustomRoleSchema = z.object({
   showInChat: z.boolean().optional(),
   canManageShifts: z.boolean().optional(),
   canManagePonyPlan: z.boolean().optional(),
+  capabilities: capabilitiesPartialSchema,
 });
 
 const deleteCustomRoleSchema = z.object({
@@ -62,6 +132,8 @@ const setRoleMembersSchema = z.object({
 const patchBodySchema = z.discriminatedUnion('action', [
   systemRolePatchSchema,
   resetSystemColorsSchema,
+  updateRolePoliciesSchema,
+  resetRolePoliciesSchema,
   createCustomRoleSchema,
   updateCustomRoleSchema,
   deleteCustomRoleSchema,
@@ -90,7 +162,7 @@ export async function PATCH(req: NextRequest) {
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
     if (user.role !== 'admin') {
       return NextResponse.json(
-        { error: 'Nur Administratoren duerfen Rollen und Rollenfarben aendern.' },
+        { error: 'Nur Entwickler-Administratoren duerfen Rollen und die Rechte-Matrix aendern.' },
         { status: 403 }
       );
     }
@@ -112,6 +184,7 @@ export async function PATCH(req: NextRequest) {
       const updated = await saveRoleManagerSettings(
         {
           systemRoles: data.systemRoles,
+          rolePolicies: current.rolePolicies,
           customRoles: current.customRoles,
         },
         user.username
@@ -119,21 +192,24 @@ export async function PATCH(req: NextRequest) {
       await recordActivity({
         action: 'roles_updated',
         actor: user,
-        details: 'System-Rollenfarben und Bezeichnungen im Rollenmanager aktualisiert.',
+        details: 'System-Rollenfarben und Bezeichnungen (6 Hauptrollen) aktualisiert.',
       });
       return NextResponse.json({ settings: updated });
     }
 
     if (data.action === 'reset_system_roles') {
-      const resetMap = {
+      const resetMap: Record<UserRole, { label: string; colorHex: string }> = {
         admin: { ...DEFAULT_SYSTEM_ROLE_STYLES.admin },
+        vorstand: { ...DEFAULT_SYSTEM_ROLE_STYLES.vorstand },
+        vorstand2: { ...DEFAULT_SYSTEM_ROLE_STYLES.vorstand2 },
         manager: { ...DEFAULT_SYSTEM_ROLE_STYLES.manager },
         verwaltung: { ...DEFAULT_SYSTEM_ROLE_STYLES.verwaltung },
         user: { ...DEFAULT_SYSTEM_ROLE_STYLES.user },
-      } as Record<UserRole, { label: string; colorHex: string }>;
+      };
       const updated = await saveRoleManagerSettings(
         {
           systemRoles: resetMap,
+          rolePolicies: current.rolePolicies,
           customRoles: current.customRoles,
         },
         user.username
@@ -141,7 +217,66 @@ export async function PATCH(req: NextRequest) {
       await recordActivity({
         action: 'roles_updated',
         actor: user,
-        details: 'System-Rollenfarben auf kontrastreiche Standardfarben zurueckgesetzt.',
+        details: 'System-Rollenfarben und Namen auf Standard zurueckgesetzt.',
+      });
+      return NextResponse.json({ settings: updated });
+    }
+
+    if (data.action === 'update_role_policies') {
+      const rp = data.rolePolicies;
+      const toPolicy = (role: UserRole): SystemRolePolicy => {
+        if (role === 'admin') return DEFAULT_SYSTEM_ROLE_POLICIES.admin;
+        const incoming = rp[role];
+        const def = DEFAULT_SYSTEM_ROLE_POLICIES[role];
+        return {
+          capabilities: {
+            ...def.capabilities,
+            ...(incoming?.capabilities || {}),
+          } as RoleCapabilities,
+          hiddenModules: (incoming?.hiddenModules || []) as ModuleId[],
+          hiddenAdminTabs: (incoming?.hiddenAdminTabs || []) as AdminSectionId[],
+          lockTheme: incoming?.lockTheme ?? def.lockTheme,
+        };
+      };
+
+      const nextPolicies: Record<UserRole, SystemRolePolicy> = {
+        admin: toPolicy('admin'),
+        vorstand: toPolicy('vorstand'),
+        vorstand2: toPolicy('vorstand2'),
+        manager: toPolicy('manager'),
+        verwaltung: toPolicy('verwaltung'),
+        user: toPolicy('user'),
+      };
+
+      const updated = await saveRoleManagerSettings(
+        {
+          systemRoles: current.systemRoles,
+          rolePolicies: nextPolicies,
+          customRoles: current.customRoles,
+        },
+        user.username
+      );
+      await recordActivity({
+        action: 'roles_updated',
+        actor: user,
+        details: 'Rechte- & Sichtbarkeits-Matrix (Admin-Funktionen, Module, Theme-Schutz & Chat) gespeichert.',
+      });
+      return NextResponse.json({ settings: updated });
+    }
+
+    if (data.action === 'reset_role_policies') {
+      const updated = await saveRoleManagerSettings(
+        {
+          systemRoles: current.systemRoles,
+          rolePolicies: DEFAULT_SYSTEM_ROLE_POLICIES,
+          customRoles: current.customRoles,
+        },
+        user.username
+      );
+      await recordActivity({
+        action: 'roles_updated',
+        actor: user,
+        details: 'Rechte-Matrix aller Hauptrollen auf sichere Standardwerte zurueckgesetzt.',
       });
       return NextResponse.json({ settings: updated });
     }
@@ -156,6 +291,12 @@ export async function PATCH(req: NextRequest) {
       }
       const newId = `role_${crypto.randomUUID().slice(0, 8)}`;
       const now = new Date().toISOString();
+      const mergedCaps: Partial<RoleCapabilities> = {
+        ...(data.capabilities || {}),
+      };
+      if (data.canManageShifts) mergedCaps.canManageShifts = true;
+      if (data.canManagePonyPlan) mergedCaps.canManagePonyPlan = true;
+
       const nextCustom = [
         ...current.customRoles,
         {
@@ -164,14 +305,19 @@ export async function PATCH(req: NextRequest) {
           colorHex: normalizeRoleHex(data.colorHex, '#1473E6'),
           description: data.description.trim(),
           showInChat: data.showInChat,
-          canManageShifts: data.canManageShifts,
-          canManagePonyPlan: data.canManagePonyPlan,
+          canManageShifts: Boolean(mergedCaps.canManageShifts),
+          canManagePonyPlan: Boolean(mergedCaps.canManagePonyPlan),
+          capabilities: mergedCaps,
           order: current.customRoles.length,
           createdAt: now,
         },
       ];
       const updated = await saveRoleManagerSettings(
-        { systemRoles: current.systemRoles, customRoles: nextCustom },
+        {
+          systemRoles: current.systemRoles,
+          rolePolicies: current.rolePolicies,
+          customRoles: nextCustom,
+        },
         user.username
       );
 
@@ -207,6 +353,19 @@ export async function PATCH(req: NextRequest) {
           { status: 409 }
         );
       }
+
+      const nextCaps: Partial<RoleCapabilities> =
+        data.capabilities !== undefined
+          ? { ...data.capabilities }
+          : { ...(existing.capabilities || {}) };
+
+      if (data.canManageShifts !== undefined) {
+        nextCaps.canManageShifts = data.canManageShifts;
+      }
+      if (data.canManagePonyPlan !== undefined) {
+        nextCaps.canManagePonyPlan = data.canManagePonyPlan;
+      }
+
       const nextCustom = [...current.customRoles];
       nextCustom[idx] = {
         ...existing,
@@ -214,15 +373,16 @@ export async function PATCH(req: NextRequest) {
         colorHex: data.colorHex ? normalizeRoleHex(data.colorHex, existing.colorHex) : existing.colorHex,
         description: data.description !== undefined ? data.description.trim() : existing.description,
         showInChat: data.showInChat !== undefined ? data.showInChat : existing.showInChat,
-        canManageShifts:
-          data.canManageShifts !== undefined ? data.canManageShifts : existing.canManageShifts,
-        canManagePonyPlan:
-          data.canManagePonyPlan !== undefined
-            ? data.canManagePonyPlan
-            : existing.canManagePonyPlan,
+        canManageShifts: Boolean(nextCaps.canManageShifts),
+        canManagePonyPlan: Boolean(nextCaps.canManagePonyPlan),
+        capabilities: nextCaps,
       };
       const updated = await saveRoleManagerSettings(
-        { systemRoles: current.systemRoles, customRoles: nextCustom },
+        {
+          systemRoles: current.systemRoles,
+          rolePolicies: current.rolePolicies,
+          customRoles: nextCustom,
+        },
         user.username
       );
       await recordActivity({
@@ -240,7 +400,11 @@ export async function PATCH(req: NextRequest) {
       }
       const nextCustom = current.customRoles.filter((r) => r.id !== data.id);
       const updated = await saveRoleManagerSettings(
-        { systemRoles: current.systemRoles, customRoles: nextCustom },
+        {
+          systemRoles: current.systemRoles,
+          rolePolicies: current.rolePolicies,
+          customRoles: nextCustom,
+        },
         user.username
       );
       await users.updateMany(

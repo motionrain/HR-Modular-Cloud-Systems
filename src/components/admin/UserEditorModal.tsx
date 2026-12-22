@@ -25,6 +25,7 @@ import {
   getRoleBadgeStyle,
   getSystemRoleVisual,
   ROLE_META,
+  resolveEffectivePermissions,
 } from '@/lib/roles';
 
 interface UserEditorModalProps {
@@ -32,6 +33,7 @@ interface UserEditorModalProps {
   initialUser?: PublicUser;
   allUsers?: PublicUser[];
   roleSettings?: RoleManagerSettings | null;
+  currentUser?: PublicUser | null;
   onClose: () => void;
   onSaved: () => Promise<void>;
 }
@@ -41,7 +43,7 @@ const PERMISSION_LABELS: Array<{ key: keyof UserPermissions; label: string; desc
   { key: 'canShareInternal', label: 'Intern an Benutzer teilen', desc: 'Freigaben innerhalb der Cloud' },
   { key: 'canSharePublic', label: 'Oeffentliche Freigabelinks', desc: 'Externe Links erstellen duerfen' },
   { key: 'canUseChat', label: 'Internen Team-Chat nutzen', desc: 'Nachrichten lesen & schreiben' },
-  { key: 'canCreateChannels', label: 'Neue Chat-Kanaele erstellen', desc: 'Eigene Themen-Kanaele anlegen' },
+  { key: 'canCreateChannels', label: 'Private Gruppen / Chat-Kanäle (Legacy)', desc: 'Globale Team-Kanäle werden ab v64 zentral über die Rollen-Matrix gesteuert' },
   { key: 'canUseOffice', label: 'Craft Office Suite (Word, Grid, Deck)', desc: 'Dokumente direkt im Browser bearbeiten' },
   { key: 'canManagePlugins', label: 'Plugins verwalten', desc: 'Module aktivieren & pruefen' },
   { key: 'canEditGlobalFolder', label: 'Globaler Ordner: Hochladen & Bearbeiten', desc: 'Darf im Globalen Ordner Dateien hochladen, erstellen & aendern (Standard fuer Benutzer: nur Einsehen)' },
@@ -54,6 +56,7 @@ export function UserEditorModal({
   initialUser,
   allUsers = [],
   roleSettings = null,
+  currentUser = null,
   onClose,
   onSaved,
 }: UserEditorModalProps) {
@@ -66,6 +69,8 @@ export function UserEditorModal({
   const [displayName, setDisplayName] = useState(initialUser?.profile.displayName || '');
   const [email, setEmail] = useState(initialUser?.profile.email || '');
   const [password, setPassword] = useState('');
+  const actorEff = currentUser ? resolveEffectivePermissions(currentUser, roleSettings) : null;
+  const selectableRoles = actorEff ? ALL_ROLES.filter((r) => actorEff.canAssignRole(r) || (mode === 'edit' && initialUser?.role === r)) : ALL_ROLES;
   const [role, setRole] = useState<UserRole>(initialUser?.role || 'user');
   const [active, setActive] = useState<boolean>(initialUser ? initialUser.active : true);
   const [unlimited, setUnlimited] = useState<boolean>(
@@ -91,7 +96,7 @@ export function UserEditorModal({
 
   const togglePerm = (key: keyof UserPermissions) => {
     if (role === 'admin') return;
-    if (key === 'canEditGlobalFolder' && (role === 'manager' || role === 'verwaltung')) return;
+    if (key === 'canEditGlobalFolder' && (role === 'vorstand' || role === 'vorstand2' || role === 'manager' || role === 'verwaltung')) return;
     setPermissions((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
@@ -268,7 +273,7 @@ export function UserEditorModal({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {ALL_ROLES.map((r) => {
+              {selectableRoles.map((r) => {
                 const meta = ROLE_META[r];
                 const visual = getSystemRoleVisual(r, roleSettings);
                 const selected = role === r;
@@ -506,8 +511,8 @@ export function UserEditorModal({
                 >
                   <input
                     type="checkbox"
-                    checked={item.key === 'canEditGlobalFolder' && (role === 'admin' || role === 'manager' || role === 'verwaltung') ? true : Boolean(permissions[item.key])}
-                    disabled={role === 'admin' || (item.key === 'canEditGlobalFolder' && (role === 'manager' || role === 'verwaltung'))}
+                    checked={item.key === 'canEditGlobalFolder' && (role === 'admin' || role === 'vorstand' || role === 'vorstand2' || role === 'manager' || role === 'verwaltung') ? true : Boolean(permissions[item.key])}
+                    disabled={role === 'admin' || (item.key === 'canEditGlobalFolder' && (role === 'vorstand' || role === 'vorstand2' || role === 'manager' || role === 'verwaltung'))}
                     onChange={() => togglePerm(item.key)}
                     className="h-4 w-4 mt-0.5 rounded accent-brand-600"
                   />

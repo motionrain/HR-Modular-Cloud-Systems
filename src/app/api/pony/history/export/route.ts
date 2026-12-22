@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
-import { canViewPonyHistory } from '@/lib/roles';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 import {
   formatCareActivitiesText,
   getWeekParityInfo,
@@ -21,7 +21,8 @@ export async function GET(req: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (!canViewPonyHistory(user.role)) {
+    const eff = await getEffectivePermissionsForUser(user);
+    if (!eff.capabilities.canViewPonyHistory) {
       return NextResponse.json(
         { error: 'Export der Pony-Historie ist nur fuer Administrator und Manager erlaubt.' },
         { status: 403 }

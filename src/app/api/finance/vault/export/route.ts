@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import fs from 'fs';
 import { getCurrentUser } from '@/lib/auth';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 import { getCollections } from '@/lib/db';
 import { getFileDiskPath } from '@/lib/storage';
 import { createZipBuffer, ZipInputEntry } from '@/lib/zip';
@@ -19,7 +20,8 @@ export async function GET(req: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (user.role !== 'admin') {
+    const eff = await getEffectivePermissionsForUser(user);
+    if (!eff.capabilities.canUseFinanceVault) {
       return NextResponse.json(
         { error: 'Nur Administratoren duerfen den Admin-Tresor exportieren.' },
         { status: 403 }

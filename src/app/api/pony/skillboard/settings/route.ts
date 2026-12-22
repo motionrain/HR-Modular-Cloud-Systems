@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 import {
   getHorseSkillConfig,
   resetHorseSkillConfig,
@@ -34,7 +35,7 @@ export async function GET() {
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
     const config = await getHorseSkillConfig();
     return NextResponse.json(
-      { config, canEditConfig: user.role === 'admin' },
+      { config, canEditConfig: (await getEffectivePermissionsForUser(user)).capabilities.canManageSkillBoard },
       { headers: { 'Cache-Control': 'no-store, must-revalidate' } }
     );
   } catch (err) {
@@ -50,7 +51,8 @@ export async function PUT(req: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (user.role !== 'admin') {
+    const eff = await getEffectivePermissionsForUser(user);
+    if (!eff.capabilities.canManageSkillBoard) {
       return NextResponse.json(
         { error: 'Nur Administratoren duerfen XP-Punkte und Stufen-Kurve anpassen.' },
         { status: 403 }

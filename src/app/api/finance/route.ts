@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
-import { canManageFinance } from '@/lib/roles';
+import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 import { isAdminVaultNode } from '@/lib/admin-vault';
 import { recordActivity } from '@/lib/activity';
 import {
@@ -103,7 +103,8 @@ export async function GET(req: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (!canManageFinance(user.role)) {
+    const eff = await getEffectivePermissionsForUser(user);
+    if (!eff.capabilities.canManageFinance) {
       return NextResponse.json(
         { error: 'Zugriff verweigert: Der Vereins-Finanzplaner ist nur fuer Admin, Manager und Verwaltung freigeschaltet.' },
         { status: 403 }
@@ -403,7 +404,7 @@ export async function GET(req: NextRequest) {
 
     const enrichedEntries = filteredEntries.map((e) => {
       const isVault = Boolean(e.attachmentIsAdminVault || (e.attachmentNodeId && vaultNodeIdSet.has(e.attachmentNodeId)));
-      if (isVault && user.role !== 'admin') {
+      if (isVault && !eff.capabilities.canUseFinanceVault) {
         return {
           ...e,
           attachmentIsAdminVault: true,
@@ -448,7 +449,8 @@ export async function POST(req: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 });
-    if (!canManageFinance(user.role)) {
+    const eff = await getEffectivePermissionsForUser(user);
+    if (!eff.capabilities.canManageFinance) {
       return NextResponse.json({ error: 'Keine Berechtigung fuer den Finanzplaner.' }, { status: 403 });
     }
 
@@ -483,7 +485,7 @@ export async function POST(req: NextRequest) {
     if (resolvedAttachmentId) {
       const attNode = await nodes.findOne({ _id: resolvedAttachmentId });
       if (attNode && isAdminVaultNode(attNode)) {
-        if (user.role !== 'admin') {
+        if (!eff.capabilities.canUseFinanceVault) {
           return NextResponse.json(
             { error: 'Nur Administratoren duerfen Dateien aus dem Admin-Tresor verknuepfen.' },
             { status: 403 }

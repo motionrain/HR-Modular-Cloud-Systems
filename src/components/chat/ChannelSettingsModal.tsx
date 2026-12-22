@@ -16,6 +16,9 @@ interface Props {
   channel: ChatChannel & { displayName: string; messageCount?: number };
   categories: ChatCategory[];
   currentUser: PublicUser;
+  canManageGlobalChannels?: boolean;
+  canClearChannels?: boolean;
+  canDeleteGlobalChannels?: boolean;
   onUpdated: () => Promise<void>;
   onCleared: (deletedCount: number) => Promise<void>;
   onDeleted: () => Promise<void>;
@@ -26,12 +29,16 @@ export function ChannelSettingsModal({
   channel,
   categories,
   currentUser,
+  canManageGlobalChannels = true,
+  canClearChannels,
+  canDeleteGlobalChannels,
   onUpdated,
   onCleared,
   onDeleted,
   onClose,
 }: Props) {
-  const isAdmin = currentUser.role === 'admin';
+  const isAdmin = canClearChannels ?? currentUser.role === 'admin';
+  const canDeleteThisGlobal = canDeleteGlobalChannels ?? currentUser.role === 'admin';
   const isDefaultGeneral = channel.name.toLowerCase() === 'allgemein';
 
   const [name, setName] = useState(channel.name);
@@ -185,6 +192,7 @@ export function ChannelSettingsModal({
           )}
 
           {/* 1. Umbenennen & Kategorie */}
+          {canManageGlobalChannels && (
           <form onSubmit={handleSave} className="space-y-3">
             <div>
               <label className="block font-bold mb-1">Kanalname *</label>
@@ -239,6 +247,7 @@ export function ChannelSettingsModal({
               <span>{saving ? 'Speichert...' : 'Änderungen speichern'}</span>
             </button>
           </form>
+          )}
 
           {/* 2. Kanal saeubern (nur Admin) */}
           {isAdmin && (
@@ -285,7 +294,7 @@ export function ChannelSettingsModal({
           )}
 
           {/* 3. Kanal loeschen (nicht fuer #Allgemein) */}
-          {!isDefaultGeneral && (isAdmin || channel.createdBy === currentUser._id) && (
+          {!isDefaultGeneral && canDeleteThisGlobal && (
             <div className="pt-3 border-t border-[#CCCCCC] dark:border-[#3E434E] flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-[11px] text-rose-600 dark:text-rose-300 font-semibold">
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
