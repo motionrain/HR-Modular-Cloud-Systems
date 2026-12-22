@@ -252,9 +252,9 @@ export function normalizeAvatarEffectConfig(
 
 export function hasAnyActiveAvatarEffect(cfg?: UserAvatarEffectConfig | null): boolean {
   if (!cfg) return false;
-  return (
+  return Boolean(
     (cfg.effect && cfg.effect !== 'none') ||
-    (cfg.statusEffect && cfg.statusEffect !== 'solid') ||
-    (cfg.nameEffect && cfg.nameEffect !== 'none')
+      (cfg.statusEffect && cfg.statusEffect !== 'solid') ||
+      (cfg.nameEffect && cfg.nameEffect !== 'none')
   );
 }
