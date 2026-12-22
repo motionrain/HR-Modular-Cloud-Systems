@@ -31,6 +31,40 @@ export interface UserPermissions {
 }
 
 export type UserFontSize = 'normal' | 'large' | 'xlarge';
+
+export type AvatarEffectType =
+  | 'none'
+  | 'flames'
+  | 'lightning'
+  | 'matrix'
+  | 'aurora'
+  | 'cyber_radar'
+  | 'royal_crown'
+  | 'galaxy_orbit'
+  | 'frost'
+  | 'rune_ring'
+  | 'neon_pulse';
+
+export type StatusLightEffectType =
+  | 'solid'
+  | 'blink'
+  | 'pulse'
+  | 'ping'
+  | 'strobe'
+  | 'rainbow';
+
+export type NameStyleEffectType = 'none' | 'glow' | 'gradient';
+
+export type AvatarEffectIntensity = 'subtle' | 'normal' | 'intense';
+
+export interface UserAvatarEffectConfig {
+  effect: AvatarEffectType;
+  color: string;
+  secondaryColor?: string;
+  statusEffect: StatusLightEffectType;
+  nameEffect?: NameStyleEffectType;
+  intensity?: AvatarEffectIntensity;
+}
 export type NotificationSoundPreset = 'chime' | 'pop' | 'melody' | 'bell' | 'stall' | 'mute';
 
 export interface UserProfile {
@@ -55,6 +89,8 @@ export interface UserProfile {
   notificationSoundPreset?: NotificationSoundPreset;
   /** Lautstaerke 0.2 .. 1.0 (Standard: 0.65) */
   notificationSoundVolume?: number;
+  /** Exklusive Admin-/VIP-Avatar-Effekte, Status-Leuchte & Namens-Schimmer */
+  avatarEffect?: UserAvatarEffectConfig | null;
 }
 
 export interface UserRecord {
@@ -199,6 +235,7 @@ export interface ChatMessage {
   senderUsername: string;
   senderDisplayName: string;
   senderAvatarUrl: string | null;
+  senderAvatarEffect?: UserAvatarEffectConfig | null;
   senderRole?: UserRole;
   senderRoleLabel?: string;
   senderRoleColor?: string | null;

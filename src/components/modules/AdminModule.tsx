@@ -82,7 +82,9 @@ const ACTION_BADGE: Record<string, { label: string; cls: string }> = {
 };
 
 export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
-  const [tab, setTab] = useState<'users' | 'workspace' | 'ocr' | 'roles' | 'logs' | 'backups' | 'updates' | 'lan' | 'gifs' | 'plugins'>('users');
+  type AdminTabId = 'users' | 'workspace' | 'ocr' | 'roles' | 'logs' | 'backups' | 'updates' | 'lan' | 'gifs' | 'plugins';
+  const [tab, setTab] = useState<AdminTabId>('users');
+  const adminTabHydratedRef = React.useRef(false);
   const [users, setUsers] = useState<PublicUser[]>([]);
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [logs, setLogs] = useState<ActivityLogRecord[]>([]);
@@ -156,8 +158,55 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
     }
   }, []);
 
+  // Aktiven Admin-Tab beim Reload (F5) aus URL (?tab=...) oder sessionStorage wiederherstellen
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const validTabs: AdminTabId[] = [
+      'users', 'workspace', 'ocr', 'roles', 'logs', 'backups', 'updates', 'lan', 'gifs', 'plugins',
+    ];
+    const urlTab = new URLSearchParams(window.location.search).get('tab') as AdminTabId | null;
+    let savedTab: AdminTabId | null = null;
+    try {
+      savedTab = window.sessionStorage.getItem('hr_cloud_admin_tab_v1') as AdminTabId | null;
+    } catch {
+      savedTab = null;
+    }
+    const chosen =
+      urlTab && validTabs.includes(urlTab)
+        ? urlTab
+        : savedTab && validTabs.includes(savedTab)
+        ? savedTab
+        : null;
+    if (chosen) {
+      setTab(chosen);
+    }
+    adminTabHydratedRef.current = true;
+  }, []);
+
+  // Aktiven Admin-Tab in URL (?module=admin&tab=...) & sessionStorage sichern
+  useEffect(() => {
+    if (!adminTabHydratedRef.current || typeof window === 'undefined') return;
+    try {
+      window.sessionStorage.setItem('hr_cloud_admin_tab_v1', tab);
+      const url = new URL(window.location.href);
+      if (url.searchParams.get('module') === 'admin') {
+        url.searchParams.set('tab', tab);
+        window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}`);
+      }
+    } catch {
+      // ignorieren
+    }
+  }, [tab]);
+
   useEffect(() => {
     if (!roleSettings && !isFullAdmin) return;
+    const devOnlyTabs: AdminTabId[] = ['workspace', 'ocr', 'roles', 'backups', 'updates', 'lan', 'gifs'];
+    if (!isFullAdmin && devOnlyTabs.includes(tab)) {
+      if (canSeeUsersTab) setTab('users');
+      else if (canSeeLogsTab) setTab('logs');
+      else if (canSeePluginsTab) setTab('plugins');
+      return;
+    }
     if (tab === 'users' && !canSeeUsersTab) {
       if (canSeeLogsTab) setTab('logs');
       else if (canSeePluginsTab) setTab('plugins');

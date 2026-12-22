@@ -76,6 +76,7 @@ export async function GET() {
             website: u.profile.website || '',
             bio: u.profile.bio || '',
             avatarUrl: u.profile.avatarUrl || null,
+            avatarEffect: u.profile.avatarEffect || null,
             status: u.profile.status || 'online',
             statusMessage: u.profile.statusMessage || '',
             lastSeenAt: u.lastSeenAt || null,

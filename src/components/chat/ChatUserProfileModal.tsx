@@ -21,8 +21,9 @@ import {
   ShieldAlert,
   Trash2,
 } from 'lucide-react';
-import { ChatWarningRecord, UserAbsenceReason, UserRole } from '@/types';
-import { formatRelativeLastSeen, getInitials, isUserOnline } from '@/lib/format';
+import { ChatWarningRecord, UserAbsenceReason, UserAvatarEffectConfig, UserRole } from '@/types';
+import { formatRelativeLastSeen, isUserOnline } from '@/lib/format';
+import { getStyledNameProps, UserAvatar } from '@/components/UserAvatar';
 import { getRoleBadgeStyle } from '@/lib/roles';
 import { formatYmdShortDe, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
 import { formatMuteUntilDe, MUTE_DURATION_PRESETS } from '@/lib/chat-moderation';
@@ -32,6 +33,7 @@ export interface ChatProfileSeed {
   username?: string;
   displayName: string;
   avatarUrl?: string | null;
+  avatarEffect?: UserAvatarEffectConfig | null;
   role?: UserRole;
   roleLabel?: string;
   roleColor?: string | null;
@@ -54,6 +56,7 @@ interface FullChatUserProfile {
   chatWarnings?: ChatWarningRecord[];
   displayName: string;
   avatarUrl: string | null;
+  avatarEffect?: UserAvatarEffectConfig | null;
   role: UserRole;
   roleLabel: string;
   roleColor: string;
@@ -174,6 +177,7 @@ export function ChatUserProfileModal({
   const displayName = profile?.displayName || seed?.displayName || 'Benutzer';
   const username = profile?.username || seed?.username || '';
   const avatarUrl = profile ? profile.avatarUrl : seed?.avatarUrl || null;
+  const avatarEffect = profile ? profile.avatarEffect || null : seed?.avatarEffect || null;
   const accentColor = profile?.roleColor || seed?.roleColor || '#1473e6';
   const isSelf = profile ? profile.isSelf : userId === currentUserId;
   const status = profile?.status || seed?.status || 'invisible';
@@ -273,30 +277,18 @@ export function ChatUserProfileModal({
               }`}
               title={avatarUrl ? 'Profilbild vergrößern' : displayName}
             >
-              {avatarUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={avatarUrl}
-                  alt={displayName}
-                  className="h-24 w-24 sm:h-28 sm:w-28 rounded-full object-cover group-hover:brightness-105 transition"
-                />
-              ) : (
-                <div
-                  className="h-24 w-24 sm:h-28 sm:w-28 rounded-full text-white text-3xl font-extrabold flex items-center justify-center"
-                  style={{ backgroundColor: accentColor }}
-                >
-                  {getInitials(displayName)}
-                </div>
-              )}
-              <span
-                className={`h-6 w-6 rounded-full absolute bottom-1 right-1 ring-4 ring-[#F0F1F4] dark:ring-[#23262D] ${
-                  profile?.activeAbsence
-                    ? 'bg-rose-600'
-                    : online
-                    ? STATUS_DOT[status] || 'bg-emerald-500'
-                    : 'bg-neutral-500'
-                }`}
-                title={profile?.activeAbsence ? 'Aktuell abwesend gemeldet' : statusLabel}
+              <UserAvatar
+                avatarUrl={avatarUrl}
+                displayName={displayName}
+                size="2xl"
+                effect={avatarEffect}
+                showStatusDot
+                status={status}
+                online={online}
+                isAbsent={Boolean(profile?.activeAbsence)}
+                ringBgClass="ring-[#F0F1F4] dark:ring-[#23262D]"
+                fallbackStyle={{ backgroundColor: accentColor }}
+                fallbackBgClass="text-white"
               />
             </button>
 
@@ -331,9 +323,17 @@ export function ChatUserProfileModal({
             {/* Name, Handle & Status-Spruch */}
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-xl font-extrabold text-[#141414] dark:text-white leading-tight">
-                  {displayName}
-                </h2>
+                {(() => {
+                  const nst = getStyledNameProps(avatarEffect);
+                  return (
+                    <h2
+                      className={`text-xl font-extrabold text-[#141414] dark:text-white leading-tight ${nst.className}`}
+                      style={nst.style}
+                    >
+                      {displayName}
+                    </h2>
+                  );
+                })()}
                 {isSelf && (
                   <span className="text-[10.5px] font-extrabold px-2 py-0.5 rounded-full bg-[#1473e6]/15 text-[#1473e6] dark:text-[#93C5FD]">
                     Du

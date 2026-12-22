@@ -76,6 +76,7 @@ export async function GET(
         ...m,
         senderDisplayName: u ? u.profile.displayName || u.username : m.senderDisplayName,
         senderAvatarUrl: u ? u.profile.avatarUrl || null : m.senderAvatarUrl,
+        senderAvatarEffect: u ? u.profile.avatarEffect || null : m.senderAvatarEffect || null,
         senderRole: u ? u.role : m.senderRole,
         senderRoleLabel: u
           ? roleSettings.systemRoles[u.role]?.label
@@ -251,6 +252,7 @@ export async function POST(
       senderUsername: user.username,
       senderDisplayName: user.profile.displayName || user.username,
       senderAvatarUrl: user.profile.avatarUrl || null,
+      senderAvatarEffect: user.profile.avatarEffect || null,
       senderRole: user.role,
       senderRoleLabel: roleSettings.systemRoles[user.role]?.label,
       senderRoleColor: roleSettings.systemRoles[user.role]?.colorHex || null,

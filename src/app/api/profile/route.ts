@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getCurrentUser, sanitizeUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { getEffectivePermissionsForUser } from '@/lib/role-manager';
+import { hasAnyActiveAvatarEffect, normalizeAvatarEffectConfig } from '@/lib/avatar-effects';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,6 +23,29 @@ const updateProfileSchema = z.object({
   notificationSoundEnabled: z.boolean().optional(),
   notificationSoundPreset: z.enum(['chime', 'pop', 'melody', 'bell', 'stall', 'mute']).optional(),
   notificationSoundVolume: z.number().min(0.1).max(1.0).optional(),
+  avatarEffect: z
+    .object({
+      effect: z.enum([
+        'none',
+        'flames',
+        'lightning',
+        'matrix',
+        'aurora',
+        'cyber_radar',
+        'royal_crown',
+        'galaxy_orbit',
+        'frost',
+        'rune_ring',
+        'neon_pulse',
+      ]),
+      color: z.string().regex(/^#[0-9a-fA-F]{3,6}$/),
+      secondaryColor: z.string().regex(/^#[0-9a-fA-F]{3,6}$/).optional(),
+      statusEffect: z.enum(['solid', 'blink', 'pulse', 'ping', 'strobe', 'rainbow']),
+      nameEffect: z.enum(['none', 'glow', 'gradient']).optional(),
+      intensity: z.enum(['subtle', 'normal', 'intense']).optional(),
+    })
+    .nullable()
+    .optional(),
 });
 
 export async function GET() {
@@ -53,10 +77,12 @@ export async function GET() {
           avatarUrl: u.profile.avatarUrl || null,
         }));
 
+  const getEff = await getEffectivePermissionsForUser(user);
   return NextResponse.json(
     {
       user: sanitizeUser(user),
       isChildAccount,
+      canUseAvatarEffects: getEff.canAccessAdminPanel,
       myParents,
       myChildren,
     },
@@ -133,6 +159,17 @@ export async function PATCH(req: NextRequest) {
     }
     if (d.notificationSoundVolume !== undefined) {
       setFields['profile.notificationSoundVolume'] = d.notificationSoundVolume;
+    }
+    if (d.avatarEffect !== undefined) {
+      const normalizedFx = d.avatarEffect ? normalizeAvatarEffectConfig(d.avatarEffect) : null;
+      if (normalizedFx && hasAnyActiveAvatarEffect(normalizedFx) && !eff.canAccessAdminPanel) {
+        return NextResponse.json(
+          { error: 'Animierte Profil-Effekte und Status-Leuchten sind exklusiv für Benutzer mit Admin-Zugang freigeschaltet.' },
+          { status: 403 }
+        );
+      }
+      setFields['profile.avatarEffect'] =
+        normalizedFx && hasAnyActiveAvatarEffect(normalizedFx) ? normalizedFx : null;
     }
 
     const { users } = await getCollections();

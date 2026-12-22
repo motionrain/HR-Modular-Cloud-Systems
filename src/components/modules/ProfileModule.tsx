@@ -19,7 +19,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { NotificationSoundPreset, PublicUser, UserFontSize, UserStatusType } from '@/types';
+import { NotificationSoundPreset, PublicUser, UserAvatarEffectConfig, UserFontSize, UserStatusType } from '@/types';
 import {
   NOTIFICATION_SOUND_PRESETS,
   playTestSound,
@@ -27,12 +27,16 @@ import {
   SOUND_VOLUME_LEVELS,
 } from '@/lib/sound';
 import { applyUserTypography, USER_FONT_PRESETS, USER_FONT_SIZES } from '@/lib/fonts';
-import { formatBytesClient, getInitials, getQuotaPercent } from '@/lib/format';
-import { getRoleLabel } from '@/lib/roles';
+import { formatBytesClient, getQuotaPercent } from '@/lib/format';
+import { canAccessAdminPanel, getRoleLabel } from '@/lib/roles';
+import { normalizeAvatarEffectConfig } from '@/lib/avatar-effects';
+import { getStyledNameProps, UserAvatar } from '@/components/UserAvatar';
+import { AvatarEffectStudioCard } from '@/components/profile/AvatarEffectStudioCard';
 
 export interface ProfileModuleProps {
   user: PublicUser;
   lockTheme?: boolean;
+  canUseAvatarEffects?: boolean;
   onUserChange: (u: PublicUser) => void;
   onRefresh: () => Promise<void>;
 }
@@ -44,7 +48,7 @@ const STATUS_OPTIONS: Array<{ id: UserStatusType; label: string; dot: string }> 
   { id: 'invisible', label: 'Unsichtbar', dot: 'bg-slate-400' },
 ];
 
-export function ProfileModule({ user, lockTheme = false, onUserChange, onRefresh }: ProfileModuleProps) {
+export function ProfileModule({ user, lockTheme = false, canUseAvatarEffects, onUserChange, onRefresh }: ProfileModuleProps) {
   const [displayName, setDisplayName] = useState(user.profile.displayName || '');
   const [email, setEmail] = useState(user.profile.email || '');
   const [phone, setPhone] = useState(user.profile.phone || '');
@@ -56,6 +60,13 @@ export function ProfileModule({ user, lockTheme = false, onUserChange, onRefresh
   const [theme, setTheme] = useState<'light' | 'dark'>(user.profile.theme || 'dark');
   const [fontFamily, setFontFamily] = useState<string>(user.profile.fontFamily || 'system');
   const [fontSize, setFontSize] = useState<UserFontSize>(user.profile.fontSize || 'normal');
+  const [avatarEffect, setAvatarEffect] = useState<UserAvatarEffectConfig>(() =>
+    normalizeAvatarEffectConfig(user.profile.avatarEffect)
+  );
+  const [serverCanUseFx, setServerCanUseFx] = useState<boolean>(
+    canUseAvatarEffects ?? canAccessAdminPanel(user.role)
+  );
+  const [savingFx, setSavingFx] = useState<boolean>(false);
   const [cloudFonts, setCloudFonts] = useState<Array<{ name: string; url: string }>>([]);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(
     user.profile.notificationSoundEnabled !== false
@@ -107,6 +118,32 @@ export function ProfileModule({ user, lockTheme = false, onUserChange, onRefresh
     setTimeout(() => setToast(null), 4500);
   };
 
+  const effectiveCanUseAvatarEffects =
+    canUseAvatarEffects !== undefined ? canUseAvatarEffects : serverCanUseFx;
+
+  const handleQuickSaveAvatarEffect = async (nextFx: UserAvatarEffectConfig) => {
+    setAvatarEffect(nextFx);
+    setSavingFx(true);
+    try {
+      const res = await fetch('/api/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ avatarEffect: nextFx }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        showToast('err', json.error || 'Effekt konnte nicht gespeichert werden.');
+        return;
+      }
+      onUserChange(json.user);
+      showToast('ok', 'Admin-Profil-Effekt aktiviert und überall in der Cloud sichtbar!');
+    } catch {
+      showToast('err', 'Netzwerkfehler beim Speichern des Effekts.');
+    } finally {
+      setSavingFx(false);
+    }
+  };
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingProfile(true);
@@ -124,6 +161,7 @@ export function ProfileModule({ user, lockTheme = false, onUserChange, onRefresh
           status,
           statusMessage,
           ...(lockTheme ? {} : { theme, fontFamily }),
+          ...(canUseAvatarEffects || serverCanUseFx ? { avatarEffect } : {}),
           fontSize,
           notificationSoundEnabled: soundEnabled,
           notificationSoundPreset: soundPreset,
@@ -247,19 +285,18 @@ export function ProfileModule({ user, lockTheme = false, onUserChange, onRefresh
         {/* LINKE SPALTE: Avatar, Status-Vorschau & Speicher */}
         <div className="lg:col-span-4 xl:col-span-3 space-y-5">
           <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] p-6 shadow-sm flex flex-col items-center text-center">
-            <div className="relative mb-4">
-              {user.profile.avatarUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={user.profile.avatarUrl}
-                  alt={displayName}
-                  className="h-28 w-28 rounded-full object-cover border-4 border-brand-100 dark:border-slate-800 shadow-md"
-                />
-              ) : (
-                <div className="h-28 w-28 rounded-full bg-brand-600 text-white text-3xl font-bold flex items-center justify-center border-4 border-brand-100 dark:border-slate-800 shadow-md">
-                  {getInitials(displayName || user.username)}
-                </div>
-              )}
+            <div className="relative mb-4 p-2">
+              <UserAvatar
+                avatarUrl={user.profile.avatarUrl}
+                displayName={displayName || user.username}
+                size="2xl"
+                effect={effectiveCanUseAvatarEffects ? avatarEffect : user.profile.avatarEffect}
+                showStatusDot
+                status={status}
+                online={status !== 'invisible'}
+                ringBgClass="ring-[#EDEDED] dark:ring-[#323232]"
+                fallbackBgClass="bg-brand-600 text-white"
+              />
 
               <input
                 ref={avatarInputRef}
@@ -272,16 +309,26 @@ export function ProfileModule({ user, lockTheme = false, onUserChange, onRefresh
                 type="button"
                 disabled={uploadingAvatar}
                 onClick={() => avatarInputRef.current?.click()}
-                className="absolute bottom-0 right-0 h-9 w-9 rounded-full bg-brand-600 hover:bg-brand-700 text-white flex items-center justify-center shadow-lg border-2 border-white dark:border-slate-900 transition"
+                className="absolute bottom-1 left-1 z-40 h-9 w-9 rounded-full bg-brand-600 hover:bg-brand-700 text-white flex items-center justify-center shadow-lg border-2 border-white dark:border-slate-900 transition"
                 title="Neues Avatar-Bild hochladen"
               >
                 <Camera className="h-4 w-4" />
               </button>
             </div>
 
-            <h2 className="font-bold text-lg text-[#1E1E1E] dark:text-[#F2F2F2]">
-              {displayName || user.username}
-            </h2>
+            {(() => {
+              const nameSt = getStyledNameProps(
+                effectiveCanUseAvatarEffects ? avatarEffect : user.profile.avatarEffect
+              );
+              return (
+                <h2
+                  className={`font-bold text-lg text-[#1E1E1E] dark:text-[#F2F2F2] ${nameSt.className}`}
+                  style={nameSt.style}
+                >
+                  {displayName || user.username}
+                </h2>
+              );
+            })()}
             <p className="text-xs text-[#5A5A5A] dark:text-[#A3A3A3]">
               @{user.username} • {getRoleLabel(user.role)}
             </p>
@@ -362,6 +409,19 @@ export function ProfileModule({ user, lockTheme = false, onUserChange, onRefresh
 
         {/* RECHTE SPALTE: Profilformular + Passwortwechsel */}
         <div className="lg:col-span-8 xl:col-span-9 space-y-5">
+          {/* EXKLUSIVES ADMIN-STYLE STUDIO (fuer alle Konten mit Admin-Zugang) */}
+          {effectiveCanUseAvatarEffects && (
+            <AvatarEffectStudioCard
+              avatarUrl={user.profile.avatarUrl}
+              displayName={displayName || user.username}
+              status={status}
+              value={avatarEffect}
+              onChange={setAvatarEffect}
+              onQuickSave={handleQuickSaveAvatarEffect}
+              saving={savingFx}
+            />
+          )}
+
           {/* Profildaten */}
           <form
             onSubmit={handleSaveProfile}

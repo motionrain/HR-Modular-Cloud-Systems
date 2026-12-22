@@ -144,3 +144,142 @@ html.hr-large-text .opacity-80 {
     background: #888888;
   }
 }
+
+
+/* ============================================================================
+   Admin / VIP Avatar-Effekte, Animierte Status-Leuchten & Namens-Schimmer (v65)
+   ============================================================================ */
+
+@keyframes hrFxSpinSlow {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes hrFxSpinReverse {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes hrFxFlameFlicker {
+  0%, 100% { transform: scale(1) rotate(0deg); opacity: 0.92; }
+  25% { transform: scale(1.06, 1.1) rotate(-3deg); opacity: 1; }
+  50% { transform: scale(0.98, 1.07) rotate(3deg); opacity: 0.86; }
+  75% { transform: scale(1.05, 1.12) rotate(-2deg); opacity: 1; }
+}
+
+@keyframes hrFxEmberRise {
+  0% { transform: translateY(4px) scale(0.7); opacity: 0; }
+  25% { opacity: 1; }
+  80% { opacity: 0.85; }
+  100% { transform: translateY(-16px) scale(0.2); opacity: 0; }
+}
+
+@keyframes hrFxLightningFlash {
+  0%, 18%, 24%, 61%, 66%, 100% { opacity: 0.28; filter: brightness(1); }
+  20%, 63% { opacity: 1; filter: brightness(1.6); }
+  22%, 65% { opacity: 0.55; filter: brightness(1.2); }
+}
+
+@keyframes hrFxLightningArcB {
+  0%, 35%, 42%, 82%, 88%, 100% { opacity: 0.15; }
+  38%, 85% { opacity: 1; }
+}
+
+@keyframes hrFxMatrixFall {
+  0% { transform: translateY(-45%); opacity: 0.15; }
+  25% { opacity: 1; }
+  85% { opacity: 0.9; }
+  100% { transform: translateY(45%); opacity: 0.1; }
+}
+
+@keyframes hrFxCrownFloat {
+  0%, 100% { transform: translate(-50%, 0px) rotate(-4deg); }
+  50% { transform: translate(-50%, -4px) rotate(4deg); }
+}
+
+@keyframes hrFxSparkleTwinkle {
+  0%, 100% { opacity: 0.2; transform: scale(0.65); }
+  50% { opacity: 1; transform: scale(1.2); }
+}
+
+@keyframes hrFxNeonWave {
+  0% { transform: scale(0.96); opacity: 0.9; }
+  70% { transform: scale(1.24); opacity: 0; }
+  100% { transform: scale(1.24); opacity: 0; }
+}
+
+@keyframes hrFxFrostShimmer {
+  0%, 100% { opacity: 0.72; filter: brightness(1); }
+  50% { opacity: 1; filter: brightness(1.35); }
+}
+
+/* Status-Leuchten Animationen */
+@keyframes hrStatusBlink {
+  0%, 49% { opacity: 1; transform: scale(1.06); }
+  50%, 100% { opacity: 0.2; transform: scale(0.9); }
+}
+
+@keyframes hrStatusPulse {
+  0%, 100% { transform: scale(0.95); filter: brightness(0.95); }
+  50% { transform: scale(1.18); filter: brightness(1.35); }
+}
+
+@keyframes hrStatusPingRing {
+  0% { transform: scale(0.9); opacity: 0.88; }
+  85%, 100% { transform: scale(2.35); opacity: 0; }
+}
+
+@keyframes hrStatusStrobe {
+  0%, 12%, 24%, 100% { opacity: 1; filter: brightness(1.5); transform: scale(1.12); }
+  6%, 18% { opacity: 0.12; filter: brightness(0.8); transform: scale(0.9); }
+  30%, 88% { opacity: 0.85; filter: brightness(1); transform: scale(1); }
+}
+
+@keyframes hrStatusRainbow {
+  0% { background-color: #ef4444; box-shadow: 0 0 8px #ef4444; }
+  17% { background-color: #f59e0b; box-shadow: 0 0 8px #f59e0b; }
+  33% { background-color: #22c55e; box-shadow: 0 0 8px #22c55e; }
+  50% { background-color: #06b6d4; box-shadow: 0 0 8px #06b6d4; }
+  67% { background-color: #6366f1; box-shadow: 0 0 8px #6366f1; }
+  83% { background-color: #ec4899; box-shadow: 0 0 8px #ec4899; }
+  100% { background-color: #ef4444; box-shadow: 0 0 8px #ef4444; }
+}
+
+@keyframes hrNameGradientFlow {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+.hr-fx-spin-slow { animation: hrFxSpinSlow 9s linear infinite; }
+.hr-fx-spin-med { animation: hrFxSpinSlow 3.6s linear infinite; }
+.hr-fx-spin-fast { animation: hrFxSpinSlow 2.1s linear infinite; }
+.hr-fx-spin-rev { animation: hrFxSpinReverse 12s linear infinite; }
+.hr-fx-flame { animation: hrFxFlameFlicker 1.35s ease-in-out infinite; }
+.hr-fx-ember-1 { animation: hrFxEmberRise 1.6s ease-out infinite; }
+.hr-fx-ember-2 { animation: hrFxEmberRise 2.1s ease-out 0.55s infinite; }
+.hr-fx-ember-3 { animation: hrFxEmberRise 1.85s ease-out 1.05s infinite; }
+.hr-fx-lightning-a { animation: hrFxLightningFlash 1.9s linear infinite; }
+.hr-fx-lightning-b { animation: hrFxLightningArcB 2.3s linear infinite; }
+.hr-fx-matrix-a { animation: hrFxMatrixFall 2.4s linear infinite; }
+.hr-fx-matrix-b { animation: hrFxMatrixFall 3.1s linear 0.9s infinite; }
+.hr-fx-crown { animation: hrFxCrownFloat 2.4s ease-in-out infinite; }
+.hr-fx-sparkle-a { animation: hrFxSparkleTwinkle 1.7s ease-in-out infinite; }
+.hr-fx-sparkle-b { animation: hrFxSparkleTwinkle 2.2s ease-in-out 0.7s infinite; }
+.hr-fx-neon-wave-a { animation: hrFxNeonWave 1.9s cubic-bezier(0.2, 0.7, 0.3, 1) infinite; }
+.hr-fx-neon-wave-b { animation: hrFxNeonWave 1.9s cubic-bezier(0.2, 0.7, 0.3, 1) 0.75s infinite; }
+.hr-fx-frost { animation: hrFxFrostShimmer 2.6s ease-in-out infinite; }
+
+.hr-status-blink { animation: hrStatusBlink 1s steps(2, end) infinite; }
+.hr-status-pulse { animation: hrStatusPulse 1.8s ease-in-out infinite; }
+.hr-status-ping-ring { animation: hrStatusPingRing 1.5s cubic-bezier(0, 0, 0.2, 1) infinite; }
+.hr-status-strobe { animation: hrStatusStrobe 1.4s linear infinite; }
+.hr-status-rainbow { animation: hrStatusRainbow 3.2s linear infinite; }
+
+.hr-name-gradient {
+  background-size: 220% 220%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  animation: hrNameGradientFlow 3.5s ease infinite;
+}

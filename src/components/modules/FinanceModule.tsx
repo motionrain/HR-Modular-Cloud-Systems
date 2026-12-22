@@ -130,6 +130,43 @@ export function FinanceModule({ user, roleSettings = null }: { user: PublicUser;
   const currentYear = new Date().getFullYear();
 
   const [tab, setTab] = useState<FinanceTab>('journal');
+  const finTabHydratedRef = React.useRef(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const validTabs: FinanceTab[] = ['journal', 'planned', 'reports', 'accounts', 'vault'];
+    const urlTab = new URLSearchParams(window.location.search).get('tab') as FinanceTab | null;
+    let savedTab: FinanceTab | null = null;
+    try {
+      savedTab = window.sessionStorage.getItem('hr_cloud_finance_tab_v1') as FinanceTab | null;
+    } catch {
+      savedTab = null;
+    }
+    const chosen =
+      urlTab && validTabs.includes(urlTab)
+        ? urlTab
+        : savedTab && validTabs.includes(savedTab)
+        ? savedTab
+        : null;
+    if (chosen && (chosen !== 'vault' || isAdmin)) {
+      setTab(chosen);
+    }
+    finTabHydratedRef.current = true;
+  }, [isAdmin]);
+
+  useEffect(() => {
+    if (!finTabHydratedRef.current || typeof window === 'undefined') return;
+    try {
+      window.sessionStorage.setItem('hr_cloud_finance_tab_v1', tab);
+      const url = new URL(window.location.href);
+      if (url.searchParams.get('module') === 'finance') {
+        url.searchParams.set('tab', tab);
+        window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}`);
+      }
+    } catch {
+      // ignorieren
+    }
+  }, [tab]);
   const [year, setYear] = useState<string>(String(currentYear));
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');

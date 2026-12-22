@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { X, Hash, MessageSquarePlus, Users, UserPlus, Check, Search } from 'lucide-react';
-import { ChatCategory } from '@/types';
+import { ChatCategory, UserAvatarEffectConfig } from '@/types';
 import { getInitials, isUserOnline } from '@/lib/format';
 import { DiscordEmoji } from '@/components/chat/DiscordEmoji';
 
@@ -11,6 +11,7 @@ export interface ChatUserItem {
   username: string;
   displayName: string;
   avatarUrl: string | null;
+  avatarEffect?: UserAvatarEffectConfig | null;
   status: string;
   statusMessage: string;
   lastSeenAt?: string | null;

@@ -105,6 +105,7 @@ export async function GET(
               : [],
           displayName: targetUser.profile.displayName || targetUser.username,
           avatarUrl: targetUser.profile.avatarUrl || null,
+          avatarEffect: targetUser.profile.avatarEffect || null,
           role: targetUser.role,
           roleLabel: sysCfg?.label || sysDef?.label || targetUser.role,
           roleColor: sysCfg?.colorHex || sysDef?.colorHex || '#1473e6',

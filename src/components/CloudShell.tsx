@@ -20,7 +20,7 @@ import {
   Eye,
 } from 'lucide-react';
 import { ModuleId, PublicUser, RoleManagerSettings, SystemSummary, UserAbsenceRecord, WorkspaceCustomizationConfig } from '@/types';
-import { formatBytesClient, getInitials, getQuotaPercent } from '@/lib/format';
+import { formatBytesClient, getQuotaPercent } from '@/lib/format';
 import { DashboardView } from '@/components/DashboardView';
 import { FilesModule } from '@/components/modules/FilesModule';
 import { TeamDirectoryModule } from '@/components/modules/TeamDirectoryModule';
@@ -39,6 +39,7 @@ import { UserAbsenceModal } from '@/components/pony/UserAbsenceModal';
 import { ParentApprovalBanner } from '@/components/pony/ParentApprovalBanner';
 import { PwaInstallGuideModal, usePwaInstall } from '@/components/PwaInstallManager';
 import { NotificationBell } from '@/components/NotificationBell';
+import { getStyledNameProps, UserAvatar } from '@/components/UserAvatar';
 import { PushPermissionModal } from '@/components/PushPermissionModal';
 import { applyUserTypography } from '@/lib/fonts';
 import { setActiveSoundPrefs } from '@/lib/sound';
@@ -103,6 +104,12 @@ const MOBILE_MODULE_TITLES: Record<ModuleId, string> = {
 };
 
 const TEXT_SCALE_KEY = 'hr_cloud_large_text_v1';
+const LAST_MODULE_STORAGE_KEY = 'hr_cloud_last_module_v1';
+const VALID_MODULE_IDS: ModuleId[] = [
+  'dashboard', 'pony', 'files', 'team', 'calendar', 'shifts',
+  'finance', 'tasks', 'chat', 'mail', 'profile', 'admin', 'manual', 'plugins', 'horse-skills',
+];
+
 const INSTALL_DISMISSED_KEY = 'hr_cloud_pwa_banner_dismissed_v1';
 
 /** Prueft, ob ein Touch innerhalb eines horizontal scrollbaren Bereichs oder Formularfelds gestartet wurde */
@@ -214,13 +221,31 @@ export function CloudShell({
           setWorkspaceConfig(cfg);
           if (!initialDefaultAppliedRef.current) {
             initialDefaultAppliedRef.current = true;
-            const hasDeepLink =
-              typeof window !== 'undefined' &&
-              new URLSearchParams(window.location.search).has('module');
-            if (!hasDeepLink && cfg.defaultModule) {
+            let hasSavedOrUrlModule = false;
+            if (typeof window !== 'undefined') {
+              const urlMod = new URLSearchParams(window.location.search).get('module') as ModuleId | null;
+              let sessMod: ModuleId | null = null;
+              try {
+                sessMod = window.sessionStorage.getItem(LAST_MODULE_STORAGE_KEY) as ModuleId | null;
+              } catch {
+                sessMod = null;
+              }
+              hasSavedOrUrlModule =
+                Boolean(urlMod && VALID_MODULE_IDS.includes(urlMod)) ||
+                Boolean(sessMod && VALID_MODULE_IDS.includes(sessMod));
+            }
+            if (!hasSavedOrUrlModule && cfg.defaultModule) {
               setActiveModule(cfg.defaultModule);
               if (cfg.defaultModule === 'pony' || cfg.defaultModule === 'dashboard') {
                 setHomeTab(cfg.defaultModule);
+              }
+              try {
+                window.sessionStorage.setItem(LAST_MODULE_STORAGE_KEY, cfg.defaultModule);
+                const url = new URL(window.location.href);
+                url.searchParams.set('module', cfg.defaultModule);
+                window.history.replaceState({ module: cfg.defaultModule }, '', `${url.pathname}${url.search}`);
+              } catch {
+                // ignorieren
               }
             }
           }
@@ -408,17 +433,52 @@ export function CloudShell({
 
   const quotaPct = getQuotaPercent(user.usedBytes, user.quotaBytes);
 
-  const navigateTo = React.useCallback((id: ModuleId, anim?: 'left' | 'right') => {
-    if (id === 'pony') setHomeTab('pony');
-    if (id === 'dashboard') setHomeTab('dashboard');
-    setSwipeDirAnim(anim || null);
-    setActiveModule(id);
-    setMobileMenuOpen(false);
-    setUserMenuOpen(false);
-    if (mainRef.current) {
-      mainRef.current.scrollTo({ top: 0, behavior: 'auto' });
-    }
-  }, []);
+  const syncBrowserRoute = React.useCallback(
+    (id: ModuleId, mode: 'push' | 'replace' = 'push', keepSubParams = false) => {
+      if (typeof window === 'undefined') return;
+      try {
+        window.sessionStorage.setItem(LAST_MODULE_STORAGE_KEY, id);
+      } catch {
+        // ignorieren
+      }
+      try {
+        const url = new URL(window.location.href);
+        const prevMod = url.searchParams.get('module');
+        url.searchParams.set('module', id);
+        if (!keepSubParams && prevMod !== id) {
+          url.searchParams.delete('tab');
+          url.searchParams.delete('channelId');
+          url.searchParams.delete('eventId');
+        }
+        const nextUrl = `${url.pathname}${url.search}`;
+        const curUrl = `${window.location.pathname}${window.location.search}`;
+        if (mode === 'push' && nextUrl !== curUrl) {
+          window.history.pushState({ module: id }, '', nextUrl);
+        } else if (nextUrl !== curUrl) {
+          window.history.replaceState({ module: id }, '', nextUrl);
+        }
+      } catch {
+        // ignorieren
+      }
+    },
+    []
+  );
+
+  const navigateTo = React.useCallback(
+    (id: ModuleId, anim?: 'left' | 'right') => {
+      if (id === 'pony') setHomeTab('pony');
+      if (id === 'dashboard') setHomeTab('dashboard');
+      setSwipeDirAnim(anim || null);
+      setActiveModule(id);
+      setMobileMenuOpen(false);
+      setUserMenuOpen(false);
+      syncBrowserRoute(id, 'push', false);
+      if (mainRef.current) {
+        mainRef.current.scrollTo({ top: 0, behavior: 'auto' });
+      }
+    },
+    [syncBrowserRoute]
+  );
 
   const handleBellNavigate = React.useCallback(
     ({
@@ -437,30 +497,72 @@ export function CloudShell({
     [navigateTo]
   );
 
-  // Deep-Link-Auswertung beim Kaltstart ueber eine Push-Benachrichtigung (/?module=chat&channelId=...)
+  // Aktuelle Seite beim Aktualisieren (F5 / Strg+F5), Deep-Link & Browser-Zurueck beibehalten
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
-    const targetMod = params.get('module') as ModuleId | null;
+    const urlMod = params.get('module') as ModuleId | null;
     const targetEv = params.get('eventId');
     const targetCh = params.get('channelId');
-    if (!targetMod && !targetEv && !targetCh) return;
 
-    const validModules: ModuleId[] = [
-      'dashboard', 'pony', 'files', 'team', 'calendar', 'shifts',
-      'finance', 'tasks', 'chat', 'mail', 'profile', 'admin', 'manual', 'plugins', 'horse-skills',
-    ];
     if (targetEv) setPendingShiftEventId(targetEv);
     if (targetCh) setPendingChatChannelId(targetCh);
-    if (targetMod && validModules.includes(targetMod)) {
-      navigateTo(targetMod);
+
+    let restoredMod: ModuleId | null = null;
+    if (urlMod && VALID_MODULE_IDS.includes(urlMod)) {
+      restoredMod = urlMod;
+    } else {
+      try {
+        const saved = window.sessionStorage.getItem(LAST_MODULE_STORAGE_KEY) as ModuleId | null;
+        if (saved && VALID_MODULE_IDS.includes(saved)) {
+          restoredMod = saved;
+        }
+      } catch {
+        // ignorieren
+      }
     }
-    try {
-      window.history.replaceState({}, '', window.location.pathname);
-    } catch {
-      // ignorieren
+
+    if (restoredMod) {
+      initialDefaultAppliedRef.current = true;
+      if (restoredMod === 'pony' || restoredMod === 'dashboard') {
+        setHomeTab(restoredMod);
+      }
+      setActiveModule(restoredMod);
+      syncBrowserRoute(restoredMod, 'replace', true);
     }
-  }, [navigateTo]);
+
+    const onPopState = () => {
+      const p = new URLSearchParams(window.location.search);
+      const popMod = p.get('module') as ModuleId | null;
+      if (popMod && VALID_MODULE_IDS.includes(popMod)) {
+        if (popMod === 'pony' || popMod === 'dashboard') setHomeTab(popMod);
+        setActiveModule(popMod);
+        try {
+          window.sessionStorage.setItem(LAST_MODULE_STORAGE_KEY, popMod);
+        } catch {
+          // ignorieren
+        }
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [syncBrowserRoute]);
+
+  // Sicherheits-Redirect: Falls ein Benutzer eine fuer seine Rolle gesperrte Seite per URL aufruft
+  useEffect(() => {
+    if (!roleSettings && user.role !== 'admin') return;
+    if (!effPerms.isModuleAllowed(activeModule)) {
+      const fallback: ModuleId = effPerms.isModuleAllowed(workspaceConfig.defaultModule || 'pony')
+        ? workspaceConfig.defaultModule || 'pony'
+        : effPerms.isModuleAllowed('pony')
+        ? 'pony'
+        : effPerms.isModuleAllowed('dashboard')
+        ? 'dashboard'
+        : 'profile';
+      setActiveModule(fallback);
+      syncBrowserRoute(fallback, 'replace', false);
+    }
+  }, [activeModule, effPerms, roleSettings, syncBrowserRoute, user.role, workspaceConfig.defaultModule]);
 
   const baseNavMeta: Array<{
     id: ModuleId;
@@ -803,30 +905,28 @@ export function CloudShell({
                 className="flex items-center gap-1.5 pl-1 pr-1 md:pr-2 py-1 rounded-lg hover:bg-[#B8B8B8] dark:hover:bg-[#333333] transition shrink-0"
                 aria-label="Benutzer-Menue oeffnen"
               >
-                <div className="relative shrink-0">
-                  {user.profile.avatarUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={user.profile.avatarUrl}
-                      alt={user.profile.displayName}
-                      className="h-8 w-8 sm:h-7 sm:w-7 rounded-lg object-cover border border-[#8E8E8E]"
-                    />
-                  ) : (
-                    <div className="h-8 w-8 sm:h-7 sm:w-7 rounded-lg bg-[#2E3238] text-white text-xs font-bold flex items-center justify-center">
-                      {getInitials(user.profile.displayName || user.username)}
-                    </div>
-                  )}
-                  <span
-                    className={`h-2.5 w-2.5 rounded-full absolute -bottom-0.5 -right-0.5 ring-2 ring-[#C8C8C8] dark:ring-[#1C1E22] ${
-                      myActiveAbsence
-                        ? 'bg-rose-600'
-                        : STATUS_COLORS[user.profile.status] || 'bg-emerald-500'
-                    }`}
-                  />
-                </div>
-                <span className="hidden md:inline text-xs font-semibold max-w-[92px] 2xl:max-w-[130px] truncate text-[#1E1E1E] dark:text-[#EEEEEE]">
-                  {user.profile.displayName || user.username}
-                </span>
+                <UserAvatar
+                  avatarUrl={user.profile.avatarUrl}
+                  displayName={user.profile.displayName || user.username}
+                  size="sm"
+                  effect={user.profile.avatarEffect}
+                  showStatusDot
+                  status={user.profile.status || 'online'}
+                  online={user.profile.status !== 'invisible'}
+                  isAbsent={Boolean(myActiveAbsence)}
+                  ringBgClass="ring-[#C8C8C8] dark:ring-[#1C1E22]"
+                />
+                {(() => {
+                  const st = getStyledNameProps(user.profile.avatarEffect);
+                  return (
+                    <span
+                      className={`hidden md:inline text-xs font-semibold max-w-[92px] 2xl:max-w-[130px] truncate text-[#1E1E1E] dark:text-[#EEEEEE] ${st.className}`}
+                      style={st.style}
+                    >
+                      {user.profile.displayName || user.username}
+                    </span>
+                  );
+                })()}
                 <ChevronDown className="h-3.5 w-3.5 text-[#555555] dark:text-[#AAAAAA] hidden md:inline shrink-0" />
               </button>
 
@@ -1197,7 +1297,7 @@ export function CloudShell({
               />
             )}
             {activeModule === 'profile' && (
-              <ProfileModule user={user} lockTheme={effPerms.lockTheme} onUserChange={onUserChange} onRefresh={onRefresh} />
+              <ProfileModule user={user} lockTheme={effPerms.lockTheme} canUseAvatarEffects={hasAdminPanel} onUserChange={onUserChange} onRefresh={onRefresh} />
             )}
             {activeModule === 'admin' && hasAdminPanel && (
               <AdminModule currentUser={user} onRefresh={async () => { window.dispatchEvent(new Event('hr-roles-changed')); await onRefresh(); }} />

@@ -5,8 +5,9 @@ import {
   Mail, Phone, MapPin, Globe, MessageSquare, Crown, RefreshCw,
   Search, XCircle, AlertTriangle, UserMinus, Trash2, Users,
 } from 'lucide-react';
-import { PublicUser, RoleManagerSettings, UserAbsenceRecord, UserRole } from '@/types';
-import { formatRelativeLastSeen, getInitials, isUserOnline } from '@/lib/format';
+import { PublicUser, RoleManagerSettings, UserAbsenceRecord, UserAvatarEffectConfig, UserRole } from '@/types';
+import { formatRelativeLastSeen, isUserOnline } from '@/lib/format';
+import { getStyledNameProps, UserAvatar } from '@/components/UserAvatar';
 import { canManagePonyPlan, getRoleBadgeStyle, getSystemRoleVisual } from '@/lib/roles';
 import { formatYmdShortDe, USER_ABSENCE_REASON_LABELS } from '@/lib/pony';
 import { IconTeam } from '@/components/icons/HRIcons';
@@ -24,6 +25,7 @@ interface TeamMember {
   website: string;
   bio: string;
   avatarUrl: string | null;
+  avatarEffect?: UserAvatarEffectConfig | null;
   status: string;
   statusMessage: string;
   lastSeenAt: string | null;
@@ -340,38 +342,33 @@ export function TeamDirectoryModule({
                   )}
 
                   <div className="flex items-start gap-3">
-                    <div className="relative shrink-0">
-                      {member.avatarUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={member.avatarUrl}
-                          alt={member.displayName}
-                          className={`h-12 w-12 rounded-lg object-cover border ${
-                            isUnavailable ? 'border-rose-500 opacity-85' : 'border-[#9E9E9E]'
-                          }`}
-                        />
-                      ) : (
-                        <div
-                          className={`h-12 w-12 rounded-lg text-white text-sm font-bold flex items-center justify-center ${
-                            isUnavailable ? 'bg-rose-700' : 'bg-[#2E3238]'
-                          }`}
-                        >
-                          {getInitials(member.displayName)}
-                        </div>
-                      )}
-                      <span
-                        className={`h-3 w-3 rounded-full absolute -bottom-1 -right-1 ring-2 ring-[#EDEDED] dark:ring-[#323232] ${dotCls}`}
-                      />
-                    </div>
+                    <UserAvatar
+                      avatarUrl={member.avatarUrl}
+                      displayName={member.displayName}
+                      size="xl"
+                      effect={member.avatarEffect}
+                      showStatusDot
+                      status={member.status || 'online'}
+                      online={online}
+                      isAbsent={isUnavailable}
+                      ringBgClass="ring-[#EDEDED] dark:ring-[#323232]"
+                      fallbackBgClass={isUnavailable ? 'bg-rose-700 text-white' : 'bg-[#2E3238] text-white'}
+                    />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <h3
-                          className={`font-bold text-sm truncate ${
-                            isUnavailable ? 'text-rose-700 dark:text-rose-300' : ''
-                          }`}
-                        >
-                          {member.displayName}
-                        </h3>
+                        {(() => {
+                          const nst = getStyledNameProps(member.avatarEffect);
+                          return (
+                            <h3
+                              className={`font-bold text-sm truncate ${nst.className} ${
+                                isUnavailable ? 'text-rose-700 dark:text-rose-300' : ''
+                              }`}
+                              style={nst.style}
+                            >
+                              {member.displayName}
+                            </h3>
+                          );
+                        })()}
                         <span
                           style={sysVisual.style}
                           className="inline-flex items-center gap-0.5 text-[10px] font-extrabold px-2 py-0.5 rounded-full border shadow-sm"

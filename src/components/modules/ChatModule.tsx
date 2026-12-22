@@ -32,10 +32,11 @@ import {
   VolumeX,
   AlertTriangle,
 } from 'lucide-react';
-import { ChatCategory, ChatChannel, ChatMessage, ChatWarningRecord, CloudNode, PublicUser, RoleManagerSettings, UserRole } from '@/types';
+import { ChatCategory, ChatChannel, ChatMessage, ChatWarningRecord, CloudNode, PublicUser, RoleManagerSettings, UserAvatarEffectConfig, UserRole } from '@/types';
 import { subscribeRealtimeTopics } from '@/lib/realtime-client';
 import { playNotificationSound } from '@/lib/sound';
-import { getInitials, isUserOnline } from '@/lib/format';
+import { isUserOnline } from '@/lib/format';
+import { getStyledNameProps, UserAvatar } from '@/components/UserAvatar';
 import { DEFAULT_SYSTEM_ROLE_STYLES, getRoleBadgeStyle, resolveEffectivePermissions } from '@/lib/roles';
 import { AttachableFile, AttachFileModal } from '@/components/chat/AttachFileModal';
 import { ChatUserItem, NewChannelModal } from '@/components/chat/NewChannelModal';
@@ -63,6 +64,7 @@ interface EnrichedChannel extends ChatChannel {
   displayName: string;
   peerUsername?: string;
   peerAvatarUrl?: string | null;
+  peerAvatarEffect?: UserAvatarEffectConfig | null;
   peerStatus?: string;
   peerStatusMessage?: string;
   peerLastSeenAt?: string | null;
@@ -74,13 +76,6 @@ interface EnrichedChannel extends ChatChannel {
   memberCount?: number;
   memberDetails?: GroupMemberDetail[];
 }
-
-const STATUS_DOT: Record<string, string> = {
-  online: 'bg-emerald-500',
-  away: 'bg-amber-400',
-  dnd: 'bg-rose-500',
-  invisible: 'bg-neutral-500',
-};
 
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '🔥', '🐴', '✅'];
 
@@ -221,9 +216,20 @@ export function ChatModule({ user, roleSettings = null, initialChannelId, onClea
         setChatCaps(json.chatCapabilities);
       }
       if (selectIfEmpty && list.length > 0) {
-        setActiveChannelId((prev) =>
-          prev && list.some((c) => c._id === prev) ? prev : list[0]._id
-        );
+        setActiveChannelId((prev) => {
+          if (prev && list.some((c) => c._id === prev)) return prev;
+          if (typeof window !== 'undefined') {
+            const urlCh = new URLSearchParams(window.location.search).get('channelId');
+            if (urlCh && list.some((c) => c._id === urlCh)) return urlCh;
+            try {
+              const savedCh = window.sessionStorage.getItem('hr_cloud_chat_channel_v1');
+              if (savedCh && list.some((c) => c._id === savedCh)) return savedCh;
+            } catch {
+              // ignorieren
+            }
+          }
+          return list[0]._id;
+        });
       }
     } finally {
       setLoadingChannels(false);
@@ -314,6 +320,20 @@ export function ChatModule({ user, roleSettings = null, initialChannelId, onClea
       onClearInitialChannelId?.();
     }
   }, [initialChannelId, onClearInitialChannelId]);
+
+  useEffect(() => {
+    if (!activeChannelId || typeof window === 'undefined') return;
+    try {
+      window.sessionStorage.setItem('hr_cloud_chat_channel_v1', activeChannelId);
+      const url = new URL(window.location.href);
+      if (url.searchParams.get('module') === 'chat') {
+        url.searchParams.set('channelId', activeChannelId);
+        window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}`);
+      }
+    } catch {
+      // ignorieren
+    }
+  }, [activeChannelId]);
 
   useEffect(() => {
     if (!activeChannelId) return;
@@ -1257,27 +1277,16 @@ export function ChatModule({ user, roleSettings = null, initialChannelId, onClea
                         : 'text-[#242424] dark:text-[#DBDEE1] hover:bg-black/5 dark:hover:bg-white/10'
                     }`}
                   >
-                    <div className="relative shrink-0">
-                      {ch.peerAvatarUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={ch.peerAvatarUrl}
-                          alt={ch.displayName}
-                          className="h-9 w-9 rounded-full object-cover"
-                        />
-                      ) : (
-                        <div className="h-9 w-9 rounded-full bg-[#2E3238] text-white text-xs font-bold flex items-center justify-center">
-                          {getInitials(ch.displayName)}
-                        </div>
-                      )}
-                      <span
-                        className={`h-3 w-3 rounded-full absolute -bottom-0.5 -right-0.5 ring-2 ${
-                          active ? 'ring-[#1473e6]' : 'ring-[#E2E2E2] dark:ring-[#23262C]'
-                        } ${
-                          peerOnline ? STATUS_DOT[ch.peerStatus || 'online'] || 'bg-emerald-500' : 'bg-neutral-500'
-                        }`}
-                      />
-                    </div>
+                    <UserAvatar
+                      avatarUrl={ch.peerAvatarUrl}
+                      displayName={ch.displayName}
+                      size="md"
+                      effect={ch.peerAvatarEffect}
+                      showStatusDot
+                      status={ch.peerStatus || 'online'}
+                      online={peerOnline}
+                      ringBgClass={active ? 'ring-[#1473e6]' : 'ring-[#E2E2E2] dark:ring-[#23262C]'}
+                    />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-1.5">
                         <span className="font-bold text-sm truncate">{ch.displayName}</span>
@@ -1354,6 +1363,7 @@ export function ChatModule({ user, roleSettings = null, initialChannelId, onClea
                       username: member.username,
                       displayName: member.displayName,
                       avatarUrl: member.avatarUrl,
+                      avatarEffect: member.avatarEffect || null,
                       status: member.status,
                       statusMessage: member.statusMessage,
                       lastSeenAt: member.lastSeenAt,
@@ -1363,30 +1373,30 @@ export function ChatModule({ user, roleSettings = null, initialChannelId, onClea
                   className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left hover:bg-black/5 dark:hover:bg-white/10 transition min-h-[44px]"
                   title={`Profil von ${member.displayName} anzeigen`}
                 >
-                  <div className="relative shrink-0">
-                    {member.avatarUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={member.avatarUrl}
-                        alt={member.displayName}
-                        className="h-8 w-8 rounded-full object-cover"
-                      />
-                    ) : (
-                      <div className="h-8 w-8 rounded-full bg-[#363B44] text-white text-[11px] font-bold flex items-center justify-center">
-                        {getInitials(member.displayName)}
-                      </div>
-                    )}
-                    <span
-                      className={`h-2.5 w-2.5 rounded-full absolute -bottom-0.5 -right-0.5 ring-2 ring-[#E2E2E2] dark:ring-[#23262C] ${
-                        online ? STATUS_DOT[member.status] || 'bg-emerald-500' : 'bg-neutral-500'
-                      }`}
-                    />
-                  </div>
+                  <UserAvatar
+                    avatarUrl={member.avatarUrl}
+                    displayName={member.displayName}
+                    size="sm"
+                    effect={member.avatarEffect}
+                    showStatusDot
+                    status={member.status || 'online'}
+                    online={online}
+                    ringBgClass="ring-[#E2E2E2] dark:ring-[#23262C]"
+                    fallbackBgClass="bg-[#363B44] text-white"
+                  />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="text-xs font-bold truncate text-[#1E1E1E] dark:text-[#ECEFF4]">
-                        {member.displayName}
-                      </span>
+                      {(() => {
+                        const mst = getStyledNameProps(member.avatarEffect);
+                        return (
+                          <span
+                            className={`text-xs font-bold truncate text-[#1E1E1E] dark:text-[#ECEFF4] ${mst.className}`}
+                            style={mst.style}
+                          >
+                            {member.displayName}
+                          </span>
+                        );
+                      })()}
                       {member.chatMuted && (
                         <span
                           title="Im Chat stummgeschaltet"
@@ -1495,31 +1505,21 @@ export function ChatModule({ user, roleSettings = null, initialChannelId, onClea
                   className="flex items-center gap-2.5 min-w-0 text-left md:cursor-default"
                 >
                   {activeChannel.isDirect ? (
-                    <div className="relative shrink-0">
-                      {activeChannel.peerAvatarUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={activeChannel.peerAvatarUrl}
-                          alt={activeChannel.displayName}
-                          className="h-9 w-9 rounded-full object-cover"
-                        />
-                      ) : (
-                        <div className="h-9 w-9 rounded-full bg-[#1473e6] text-white text-xs font-extrabold flex items-center justify-center">
-                          {getInitials(activeChannel.displayName)}
-                        </div>
+                    <UserAvatar
+                      avatarUrl={activeChannel.peerAvatarUrl}
+                      displayName={activeChannel.displayName}
+                      size="md"
+                      effect={activeChannel.peerAvatarEffect}
+                      showStatusDot
+                      status={activeChannel.peerStatus || 'online'}
+                      online={isUserOnline(
+                        activeChannel.peerLastSeenAt,
+                        activeChannel.peerStatus || 'online',
+                        Boolean(activeChannel.peerIsLoggedIn)
                       )}
-                      <span
-                        className={`h-2.5 w-2.5 rounded-full absolute -bottom-0.5 -right-0.5 ring-2 ring-[#E8E9EC] dark:ring-[#24272D] ${
-                          isUserOnline(
-                            activeChannel.peerLastSeenAt,
-                            activeChannel.peerStatus || 'online',
-                            Boolean(activeChannel.peerIsLoggedIn)
-                          )
-                            ? STATUS_DOT[activeChannel.peerStatus || 'online'] || 'bg-emerald-500'
-                            : 'bg-neutral-500'
-                        }`}
-                      />
-                    </div>
+                      ringBgClass="ring-[#E8E9EC] dark:ring-[#24272D]"
+                      fallbackBgClass="bg-[#1473e6] text-white"
+                    />
                   ) : isActiveGroup ? (
                     <div className="h-9 w-9 rounded-xl bg-[#1473e6]/15 flex items-center justify-center shrink-0">
                       <DiscordEmoji emoji={activeChannel.groupIcon || '👥'} className="h-6 w-6" />
@@ -1569,6 +1569,7 @@ export function ChatModule({ user, roleSettings = null, initialChannelId, onClea
                           username: activeChannel.peerUsername,
                           displayName: activeChannel.displayName,
                           avatarUrl: activeChannel.peerAvatarUrl,
+                          avatarEffect: activeChannel.peerAvatarEffect || null,
                           status: activeChannel.peerStatus,
                           statusMessage: activeChannel.peerStatusMessage,
                           lastSeenAt: activeChannel.peerLastSeenAt,
@@ -2008,6 +2009,7 @@ export function ChatModule({ user, roleSettings = null, initialChannelId, onClea
                                   username: msg.senderUsername,
                                   displayName: msg.senderDisplayName,
                                   avatarUrl: msg.senderAvatarUrl,
+                                  avatarEffect: msg.senderAvatarEffect || null,
                                   role: msg.senderRole,
                                   roleLabel: msg.senderRoleLabel,
                                   roleColor: msg.senderRoleColor,
@@ -2016,18 +2018,13 @@ export function ChatModule({ user, roleSettings = null, initialChannelId, onClea
                               className="shrink-0 mt-0.5 rounded-full hover:ring-2 hover:ring-[#1473e6] active:scale-95 transition cursor-pointer"
                               title={`Profil von ${msg.senderDisplayName} anzeigen`}
                             >
-                              {msg.senderAvatarUrl ? (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img
-                                  src={msg.senderAvatarUrl}
-                                  alt={msg.senderDisplayName}
-                                  className="h-10 w-10 rounded-full object-cover border border-black/15 dark:border-white/10"
-                                />
-                              ) : (
-                                <div className="h-10 w-10 rounded-full bg-[#1473e6] text-white text-xs font-extrabold flex items-center justify-center">
-                                  {getInitials(msg.senderDisplayName)}
-                                </div>
-                              )}
+                              <UserAvatar
+                                avatarUrl={msg.senderAvatarUrl}
+                                displayName={msg.senderDisplayName}
+                                size="lg"
+                                effect={msg.senderAvatarEffect}
+                                fallbackBgClass="bg-[#1473e6] text-white"
+                              />
                             </button>
                           )}
 
@@ -2044,12 +2041,16 @@ export function ChatModule({ user, roleSettings = null, initialChannelId, onClea
                                       username: msg.senderUsername,
                                       displayName: msg.senderDisplayName,
                                       avatarUrl: msg.senderAvatarUrl,
+                                      avatarEffect: msg.senderAvatarEffect || null,
                                       role: msg.senderRole,
                                       roleLabel: msg.senderRoleLabel,
                                       roleColor: msg.senderRoleColor,
                                     });
                                   }}
+                                  style={getStyledNameProps(msg.senderAvatarEffect).style}
                                   className={`font-extrabold text-[16px] sm:text-[15.5px] hover:underline cursor-pointer text-left ${
+                                    getStyledNameProps(msg.senderAvatarEffect).className
+                                  } ${
                                     isMine
                                       ? 'text-[#1473e6] dark:text-[#7CC4FA]'
                                       : 'text-[#141414] dark:text-white'
