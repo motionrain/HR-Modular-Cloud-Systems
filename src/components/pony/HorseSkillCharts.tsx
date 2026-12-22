@@ -12,19 +12,25 @@ import {
 export interface HorseRadarChartProps {
   primaryName: string;
   primaryColor: string;
+  primaryImageUrl?: string | null;
   primaryCategories: HorseSkillCategoryStat[];
   compareName?: string | null;
   compareColor?: string | null;
+  compareImageUrl?: string | null;
   compareCategories?: HorseSkillCategoryStat[] | null;
+  large?: boolean;
 }
 
 export function HorseRadarChart({
   primaryName,
   primaryColor,
+  primaryImageUrl = null,
   primaryCategories,
   compareName,
   compareColor,
+  compareImageUrl = null,
   compareCategories,
+  large = false,
 }: HorseRadarChartProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
@@ -62,7 +68,7 @@ export function HorseRadarChart({
     <div className="w-full flex flex-col items-center">
       <svg
         viewBox="-38 -10 356 300"
-        className="w-full max-w-[320px] h-auto select-none"
+        className={large ? "w-full max-w-[400px] h-auto select-none" : "w-full max-w-[330px] h-auto select-none"}
         role="img"
         aria-label={`Skill-Radar für ${primaryName}`}
       >
@@ -208,15 +214,45 @@ export function HorseRadarChart({
         })}
       </svg>
 
-      {/* Legende & Hover-Detail */}
-      <div className="w-full mt-1 flex flex-wrap items-center justify-center gap-3 text-[11px]">
+      {/* Legende & Hover-Detail (mit Pferdebildern) */}
+      <div className="w-full mt-1.5 flex flex-wrap items-center justify-center gap-3 text-[11px]">
         <span className="inline-flex items-center gap-1.5 font-bold">
-          <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: pColor }} />
+          {primaryImageUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={primaryImageUrl}
+              alt={primaryName}
+              className="h-5 w-5 rounded-full object-cover border-2 shrink-0"
+              style={{ borderColor: pColor }}
+            />
+          ) : (
+            <span
+              className="h-5 w-5 rounded-full flex items-center justify-center text-[8px] font-black text-white shrink-0"
+              style={{ backgroundColor: pColor }}
+            >
+              {primaryName.slice(0, 1).toUpperCase()}
+            </span>
+          )}
           <span>{primaryName}</span>
         </span>
         {compareName && compareCategories && (
           <span className="inline-flex items-center gap-1.5 font-bold">
-            <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: cColor }} />
+            {compareImageUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={compareImageUrl}
+                alt={compareName}
+                className="h-5 w-5 rounded-full object-cover border-2 shrink-0"
+                style={{ borderColor: cColor }}
+              />
+            ) : (
+              <span
+                className="h-5 w-5 rounded-full flex items-center justify-center text-[8px] font-black text-white shrink-0"
+                style={{ backgroundColor: cColor }}
+              >
+                {compareName.slice(0, 1).toUpperCase()}
+              </span>
+            )}
             <span>{compareName}</span>
           </span>
         )}

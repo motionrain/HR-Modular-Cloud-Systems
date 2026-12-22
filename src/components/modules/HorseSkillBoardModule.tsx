@@ -619,12 +619,17 @@ export function HorseSkillBoardModule({
             </div>
           )}
 
-          {boardTab === 'analyze' && horses.length > 0 && (
+          {(boardTab === 'analyze' || boardTab === 'compare') && horses.length > 0 && (
           <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
             {horses.map((profile) => {
               const { horse } = profile;
               const isSelected = selectedProfile?.horse._id === horse._id;
-              const isCompared = compareProfile?.horse._id === horse._id;
+              const effectiveCompareId =
+                compareProfile?.horse._id ||
+                (boardTab === 'compare'
+                  ? horses.find((h) => h.horse._id !== selectedProfile?.horse._id)?.horse._id || ''
+                  : '');
+              const isCompared = Boolean(effectiveCompareId && effectiveCompareId === horse._id);
               const isUploading = uploadingHorseId === horse._id;
               const topNeed = profile.recommendations.find((r) => r.priority === 'hoch');
 
@@ -1057,9 +1062,11 @@ export function HorseSkillBoardModule({
                       <HorseRadarChart
                         primaryName={selectedProfile.horse.name}
                         primaryColor={selectedProfile.horse.colorHex}
+                        primaryImageUrl={selectedProfile.horse.imageUrl || null}
                         primaryCategories={selectedProfile.categories}
                         compareName={compareProfile?.horse.name || null}
                         compareColor={compareProfile ? '#F472B6' : null}
+                        compareImageUrl={compareProfile?.horse.imageUrl || null}
                         compareCategories={compareProfile?.categories || null}
                       />
 
@@ -1591,137 +1598,298 @@ export function HorseSkillBoardModule({
           {/* ================================================================
               TAB 2: PFERDE VERGLEICHEN (Direkt-Duell & Alle-Pferde-Matrix)
              ================================================================ */}
-          {boardTab === 'compare' && selectedProfile && (
+          {boardTab === 'compare' && selectedProfile && (() => {
+            const horseB =
+              compareProfile ||
+              horses.find((h) => h.horse._id !== selectedProfile.horse._id) ||
+              null;
+
+            return (
             <div className="space-y-3.5">
-              {/* Direkt-Duell Auswahl */}
+              {/* Direkt-Duell mit Pferdefotos & VS-Karten */}
               <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#1B202A] border border-[#BCBCBC] dark:border-[#323A4A] p-4 space-y-4 shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-col gap-3">
                   <div>
                     <h3 className="text-sm font-extrabold text-[#141414] dark:text-white">
                       Direkt-Vergleich (2 Pferde im Radar &amp; Zeitverlauf)
                     </h3>
                     <p className="text-[11px] text-[#666] dark:text-[#9CA3AF]">
-                      Wähle zwei Pferde aus, um Stärken, XP-Verlauf und Trainingsbalance direkt gegenüberzustellen
+                      Wähle zwei Pferde oben in der Übersicht oder über die Duell-Karten aus, um Stärken, XP-Verlauf und Trainingsbalance gegenüberzustellen
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <select
-                      value={selectedProfile.horse._id}
-                      onChange={(e) => setSelectedHorseId(e.target.value)}
-                      className="rounded-lg border-2 border-[#1473e6] bg-white dark:bg-[#141820] px-3 py-1.5 font-bold"
+                  {/* Desktop VS-Foto-Karten (wie auf dem Smartphone, erweitert fuer PC/Laptop) */}
+                  <div className="grid grid-cols-1 lg:grid-cols-[1fr_auto_1fr] gap-3 items-center">
+                    {/* Pferd A */}
+                    <div
+                      className="rounded-2xl bg-white dark:bg-[#141820] border-2 p-3 flex items-center gap-3 shadow-sm"
+                      style={{ borderColor: selectedProfile.horse.colorHex }}
                     >
-                      {horses.map((h) => (
-                        <option key={h.horse._id} value={h.horse._id}>
-                          Pferd A: {h.horse.name} ({h.tierBadgeLabel} • {formatNumberDe(h.allTimeXp)} XP)
-                        </option>
-                      ))}
-                    </select>
+                      <div
+                        className="relative h-14 w-14 rounded-xl overflow-hidden border-2 shrink-0 flex items-center justify-center bg-[#232A38] shadow"
+                        style={{ borderColor: selectedProfile.horse.colorHex }}
+                      >
+                        {selectedProfile.horse.imageUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={selectedProfile.horse.imageUrl}
+                            alt={selectedProfile.horse.name}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <span
+                            className="text-lg font-black text-white w-full h-full flex items-center justify-center"
+                            style={{
+                              background: `linear-gradient(135deg, ${selectedProfile.horse.colorHex}, #1e293b)`,
+                            }}
+                          >
+                            {selectedProfile.horse.name.slice(0, 2).toUpperCase()}
+                          </span>
+                        )}
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => triggerAdminImageUpload(selectedProfile.horse._id)}
+                            disabled={uploadingHorseId === selectedProfile.horse._id}
+                            title={`Bild für ${selectedProfile.horse.name} ändern (nur Admin)`}
+                            className="absolute inset-0 bg-black/55 opacity-0 hover:opacity-100 transition flex items-center justify-center text-white"
+                          >
+                            <Camera className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="text-[9.5px] font-black uppercase px-1.5 py-0.5 rounded text-white leading-none shrink-0"
+                              style={{ backgroundColor: selectedProfile.horse.colorHex }}
+                            >
+                              Pferd A
+                            </span>
+                            <span className="text-sm font-black text-[#141414] dark:text-white truncate">
+                              {selectedProfile.horse.name}
+                            </span>
+                            <span
+                              style={{ backgroundColor: selectedProfile.tierColorHex }}
+                              className="text-[9.5px] font-black px-1.5 py-0.5 rounded text-white leading-none shrink-0"
+                            >
+                              {selectedProfile.tierBadgeLabel}
+                            </span>
+                          </div>
+                          <span className="text-xs font-black text-amber-600 dark:text-amber-300 shrink-0">
+                            {formatNumberDe(selectedProfile.allTimeXp)} XP
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-[#666] dark:text-[#9CA3AF]">
+                          <span>
+                            Rang #{selectedProfile.rankPosition} • {selectedProfile.sessionsCount} Einh. • Balance {selectedProfile.balanceScorePct}%
+                          </span>
+                          <select
+                            value={selectedProfile.horse._id}
+                            onChange={(e) => setSelectedHorseId(e.target.value)}
+                            aria-label="Pferd A auswählen"
+                            className="rounded-lg border border-[#B8B8B8] dark:border-[#3A4356] bg-[#F5F5F5] dark:bg-[#1B212D] px-2 py-1 text-[11px] font-bold text-[#141414] dark:text-white"
+                          >
+                            {horses.map((h) => (
+                              <option key={h.horse._id} value={h.horse._id}>
+                                {h.horse.name} ({h.tierBadgeLabel} • {formatNumberDe(h.allTimeXp)} XP)
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* VS-Tauschbutton */}
                     <button
                       type="button"
                       onClick={handleSwapCompare}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#2E3238] dark:bg-[#273042] hover:bg-[#1473e6] text-white px-2.5 py-1.5 font-black transition"
+                      className="justify-self-center inline-flex items-center justify-center gap-1.5 h-10 px-3.5 rounded-full bg-[#2E3238] dark:bg-[#273042] hover:bg-[#1473e6] text-white text-xs font-black shadow transition"
                       title="Pferd A und Pferd B tauschen"
                     >
                       <ArrowLeftRight className="h-3.5 w-3.5" />
                       <span>VS</span>
                     </button>
-                    <select
-                      value={
-                        compareProfile?.horse._id ||
-                        horses.find((h) => h.horse._id !== selectedProfile.horse._id)?.horse._id ||
-                        ''
-                      }
-                      onChange={(e) => setCompareHorseId(e.target.value)}
-                      className="rounded-lg border-2 border-pink-500 bg-white dark:bg-[#141820] px-3 py-1.5 font-bold"
-                    >
-                      {horses
-                        .filter((h) => h.horse._id !== selectedProfile.horse._id)
-                        .map((h) => (
-                          <option key={h.horse._id} value={h.horse._id}>
-                            Pferd B: {h.horse.name} ({h.tierBadgeLabel} • {formatNumberDe(h.allTimeXp)} XP)
-                          </option>
-                        ))}
-                    </select>
+
+                    {/* Pferd B */}
+                    {horseB ? (
+                      <div className="rounded-2xl bg-white dark:bg-[#141820] border-2 border-pink-500 p-3 flex items-center gap-3 shadow-sm">
+                        <div className="relative h-14 w-14 rounded-xl overflow-hidden border-2 border-pink-500 shrink-0 flex items-center justify-center bg-[#232A38] shadow">
+                          {horseB.horse.imageUrl ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={horseB.horse.imageUrl}
+                              alt={horseB.horse.name}
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <span
+                              className="text-lg font-black text-white w-full h-full flex items-center justify-center"
+                              style={{
+                                background: `linear-gradient(135deg, ${horseB.horse.colorHex}, #831843)`,
+                              }}
+                            >
+                              {horseB.horse.name.slice(0, 2).toUpperCase()}
+                            </span>
+                          )}
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => triggerAdminImageUpload(horseB.horse._id)}
+                              disabled={uploadingHorseId === horseB.horse._id}
+                              title={`Bild für ${horseB.horse.name} ändern (nur Admin)`}
+                              className="absolute inset-0 bg-black/55 opacity-0 hover:opacity-100 transition flex items-center justify-center text-white"
+                            >
+                              <Camera className="h-4 w-4" />
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="text-[9.5px] font-black uppercase px-1.5 py-0.5 rounded bg-pink-600 text-white leading-none shrink-0">
+                                Pferd B
+                              </span>
+                              <span className="text-sm font-black text-[#141414] dark:text-white truncate">
+                                {horseB.horse.name}
+                              </span>
+                              <span
+                                style={{ backgroundColor: horseB.tierColorHex }}
+                                className="text-[9.5px] font-black px-1.5 py-0.5 rounded text-white leading-none shrink-0"
+                              >
+                                {horseB.tierBadgeLabel}
+                              </span>
+                            </div>
+                            <span className="text-xs font-black text-pink-500 shrink-0">
+                              {formatNumberDe(horseB.allTimeXp)} XP
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-[#666] dark:text-[#9CA3AF]">
+                            <span>
+                              Rang #{horseB.rankPosition} • {horseB.sessionsCount} Einh. • Balance {horseB.balanceScorePct}%
+                            </span>
+                            <select
+                              value={horseB.horse._id}
+                              onChange={(e) => setCompareHorseId(e.target.value)}
+                              aria-label="Pferd B auswählen"
+                              className="rounded-lg border border-pink-500/60 bg-[#F5F5F5] dark:bg-[#1B212D] px-2 py-1 text-[11px] font-bold text-[#141414] dark:text-white"
+                            >
+                              {horses
+                                .filter((h) => h.horse._id !== selectedProfile.horse._id)
+                                .map((h) => (
+                                  <option key={h.horse._id} value={h.horse._id}>
+                                    {h.horse.name} ({h.tierBadgeLabel} • {formatNumberDe(h.allTimeXp)} XP)
+                                  </option>
+                                ))}
+                            </select>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="rounded-2xl border-2 border-dashed border-pink-500/40 p-4 text-center text-xs opacity-70">
+                        Kein zweites Pferd zum Vergleichen vorhanden.
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                {(() => {
-                  const horseB =
-                    compareProfile ||
-                    horses.find((h) => h.horse._id !== selectedProfile.horse._id) ||
-                    null;
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center pt-1">
+                  <div className="lg:col-span-5 flex items-center justify-center rounded-2xl bg-white/50 dark:bg-[#141820]/60 border border-[#D4D4D4] dark:border-[#2A3140] p-3">
+                    <HorseRadarChart
+                      primaryName={selectedProfile.horse.name}
+                      primaryColor={selectedProfile.horse.colorHex}
+                      primaryImageUrl={selectedProfile.horse.imageUrl || null}
+                      primaryCategories={selectedProfile.categories}
+                      compareName={horseB?.horse.name || null}
+                      compareColor="#F472B6"
+                      compareImageUrl={horseB?.horse.imageUrl || null}
+                      compareCategories={horseB?.categories || null}
+                      large
+                    />
+                  </div>
 
-                  return (
-                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
-                      <div className="lg:col-span-5">
-                        <HorseRadarChart
-                          primaryName={selectedProfile.horse.name}
-                          primaryColor={selectedProfile.horse.colorHex}
-                          primaryCategories={selectedProfile.categories}
-                          compareName={horseB?.horse.name || null}
-                          compareColor="#F472B6"
-                          compareCategories={horseB?.categories || null}
-                        />
-                      </div>
+                  <div className="lg:col-span-7 space-y-3">
+                    <HorseTrendChart
+                      trend={selectedProfile.trend}
+                      accentColor={selectedProfile.horse.colorHex}
+                      compareTrend={horseB?.trend || null}
+                      compareColor="#F472B6"
+                      primaryName={selectedProfile.horse.name}
+                      compareName={horseB?.horse.name || null}
+                    />
 
-                      <div className="lg:col-span-7 space-y-3">
-                        <HorseTrendChart
-                          trend={selectedProfile.trend}
-                          accentColor={selectedProfile.horse.colorHex}
-                          compareTrend={horseB?.trend || null}
-                          compareColor="#F472B6"
-                          primaryName={selectedProfile.horse.name}
-                          compareName={horseB?.horse.name || null}
-                        />
-
-                        {horseB && (
-                          <div className="space-y-2 pt-2 border-t border-[#CFCFCF] dark:border-[#303746]">
-                            {HORSE_SKILL_CATEGORIES.map((meta, idx) => {
-                              const aCat = selectedProfile.categories[idx];
-                              const bCat = horseB.categories[idx];
-                              const maxBoth = Math.max(1, aCat.totalXp, bCat.totalXp);
-                              return (
-                                <div key={meta.id} className="space-y-1 text-xs">
-                                  <div className="flex justify-between font-bold text-[11px]">
-                                    <span style={{ color: selectedProfile.horse.colorHex }}>
-                                      {selectedProfile.horse.name}: {aCat.totalXp} XP ({aCat.activityCount}x)
-                                    </span>
-                                    <span className="text-[#444] dark:text-[#CBD5E1]">
-                                      {meta.emoji} {meta.title}
-                                    </span>
-                                    <span className="text-pink-500">
-                                      {horseB.horse.name}: {bCat.totalXp} XP ({bCat.activityCount}x)
-                                    </span>
-                                  </div>
-                                  <div className="grid grid-cols-2 gap-1.5">
-                                    <div className="h-2 rounded-full bg-[#D0D0D0] dark:bg-[#282F3E] overflow-hidden flex justify-end">
-                                      <div
-                                        className="h-full rounded-full"
-                                        style={{
-                                          width: `${Math.round((aCat.totalXp / maxBoth) * 100)}%`,
-                                          backgroundColor: selectedProfile.horse.colorHex,
-                                        }}
-                                      />
-                                    </div>
-                                    <div className="h-2 rounded-full bg-[#D0D0D0] dark:bg-[#282F3E] overflow-hidden">
-                                      <div
-                                        className="h-full rounded-full bg-pink-500"
-                                        style={{
-                                          width: `${Math.round((bCat.totalXp / maxBoth) * 100)}%`,
-                                        }}
-                                      />
-                                    </div>
-                                  </div>
+                    {horseB && (
+                      <div className="space-y-2 pt-2 border-t border-[#CFCFCF] dark:border-[#303746]">
+                        {HORSE_SKILL_CATEGORIES.map((meta, idx) => {
+                          const aCat = selectedProfile.categories[idx];
+                          const bCat = horseB.categories[idx];
+                          const maxBoth = Math.max(1, aCat.totalXp, bCat.totalXp);
+                          return (
+                            <div key={meta.id} className="space-y-1 text-xs">
+                              <div className="flex justify-between items-center font-bold text-[11px] gap-2">
+                                <span
+                                  className="inline-flex items-center gap-1.5 truncate"
+                                  style={{ color: selectedProfile.horse.colorHex }}
+                                >
+                                  {selectedProfile.horse.imageUrl && (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img
+                                      src={selectedProfile.horse.imageUrl}
+                                      alt=""
+                                      className="h-4 w-4 rounded-full object-cover border shrink-0"
+                                      style={{ borderColor: selectedProfile.horse.colorHex }}
+                                    />
+                                  )}
+                                  <span className="truncate">
+                                    {selectedProfile.horse.name}: {aCat.totalXp} XP ({aCat.activityCount}x)
+                                  </span>
+                                </span>
+                                <span className="text-[#444] dark:text-[#CBD5E1] shrink-0">
+                                  {meta.emoji} {meta.title}
+                                </span>
+                                <span className="inline-flex items-center gap-1.5 text-pink-500 truncate">
+                                  <span className="truncate">
+                                    {horseB.horse.name}: {bCat.totalXp} XP ({bCat.activityCount}x)
+                                  </span>
+                                  {horseB.horse.imageUrl && (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img
+                                      src={horseB.horse.imageUrl}
+                                      alt=""
+                                      className="h-4 w-4 rounded-full object-cover border border-pink-500 shrink-0"
+                                    />
+                                  )}
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-2 gap-1.5">
+                                <div className="h-2 rounded-full bg-[#D0D0D0] dark:bg-[#282F3E] overflow-hidden flex justify-end">
+                                  <div
+                                    className="h-full rounded-full"
+                                    style={{
+                                      width: `${Math.round((aCat.totalXp / maxBoth) * 100)}%`,
+                                      backgroundColor: selectedProfile.horse.colorHex,
+                                    }}
+                                  />
                                 </div>
-                              );
-                            })}
-                          </div>
-                        )}
+                                <div className="h-2 rounded-full bg-[#D0D0D0] dark:bg-[#282F3E] overflow-hidden">
+                                  <div
+                                    className="h-full rounded-full bg-pink-500"
+                                    style={{
+                                      width: `${Math.round((bCat.totalXp / maxBoth) * 100)}%`,
+                                    }}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
-                    </div>
-                  );
-                })()}
+                    )}
+                  </div>
+                </div>
               </div>
 
               {/* Alle-Pferde Vergleichs-Tabelle */}
@@ -1764,14 +1932,33 @@ export function HorseSkillBoardModule({
                             className="hover:bg-[#E2E2E2] dark:hover:bg-[#232A38] cursor-pointer transition"
                           >
                             <td className="py-2.5 px-3">
-                              <div className="flex items-center gap-2">
-                                <span
-                                  className="h-3 w-3 rounded-full shrink-0"
-                                  style={{ backgroundColor: p.horse.colorHex }}
-                                />
-                                <span className="font-extrabold text-[#141414] dark:text-white">
-                                  {p.horse.name}
-                                </span>
+                              <div className="flex items-center gap-2.5">
+                                <div
+                                  className="h-9 w-9 rounded-xl overflow-hidden border-2 shrink-0 flex items-center justify-center text-xs font-black text-white shadow-sm"
+                                  style={{
+                                    borderColor: p.horse.colorHex,
+                                    backgroundColor: p.horse.colorHex,
+                                  }}
+                                >
+                                  {p.horse.imageUrl ? (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img
+                                      src={p.horse.imageUrl}
+                                      alt={p.horse.name}
+                                      className="h-full w-full object-cover"
+                                    />
+                                  ) : (
+                                    p.horse.name.slice(0, 2).toUpperCase()
+                                  )}
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="font-extrabold text-[#141414] dark:text-white truncate">
+                                    {p.horse.name}
+                                  </div>
+                                  <div className="text-[10px] font-bold opacity-65">
+                                    Rang #{p.rankPosition}
+                                  </div>
+                                </div>
                               </div>
                             </td>
                             <td className="py-2.5 px-2.5 whitespace-nowrap">
@@ -1825,7 +2012,8 @@ export function HorseSkillBoardModule({
                 </div>
               </div>
             </div>
-          )}
+            );
+          })()}
 
           {/* ================================================================
               TAB 3: XP-TABELLE & REGELN (Transparente Schwierigkeits-Gewichtung)
