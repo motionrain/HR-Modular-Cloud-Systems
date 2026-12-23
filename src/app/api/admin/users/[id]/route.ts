@@ -131,19 +131,6 @@ export async function PATCH(
       });
 
       const updated = await users.findOne({ _id: target._id });
-
-    if (!hadAvatarFxBefore && hasAvatarFxAfter && target._id !== currentUser._id) {
-      await createNotifications([
-        {
-          userId: target._id,
-          type: 'system',
-          title: '✨ Style Studio & Profil-Effekte freigeschaltet!',
-          body: 'Deine exklusiven Profilbild-Effekte (Pferde, Einhorn, Flammen, Blitze, Runen-Rad) und animierten Profil-Banner sind ab sofort unter „Mein Profil → Style Studio“ für dich aktiv!',
-          targetModule: 'profile',
-          actorName: currentUser.profile.displayName || currentUser.username,
-        },
-      ]);
-    }
       return NextResponse.json({ user: sanitizeUser(updated!) });
     }
 
@@ -276,6 +263,20 @@ export async function PATCH(
     }
 
     const updated = await users.findOne({ _id: target._id });
+
+    if (!hadAvatarFxBefore && hasAvatarFxAfter && target._id !== currentUser._id) {
+      await createNotifications([
+        {
+          userId: target._id,
+          type: 'system',
+          title: '✨ Style Studio & Profil-Effekte freigeschaltet!',
+          body: 'Deine exklusiven Profilbild-Effekte (Pferde, Einhorn, Flammen, Blitze, Runen-Rad) und animierten Profil-Banner sind ab sofort unter „Mein Profil → Style Studio“ für dich aktiv!',
+          targetModule: 'profile',
+          actorName: currentUser.profile.displayName || currentUser.username,
+        },
+      ]);
+    }
+
     return NextResponse.json({ user: sanitizeUser(updated!) });
   } catch (err) {
     console.error('PATCH /api/admin/users/[id] error:', err);

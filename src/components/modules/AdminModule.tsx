@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Shield, UserPlus, Users, HardDrive, FolderOpen, Search, Edit3, Trash2,
-  Lock, Unlock, RefreshCw, CheckCircle2, AlertCircle, Crown, Activity, Clock, Info, Globe, Save, Archive, Smartphone, Puzzle, Sparkles, Palette, Download, SlidersHorizontal,
+  Lock, Unlock, RefreshCw, CheckCircle2, AlertCircle, Crown, Activity, Clock, Info, Globe, Save, Archive, Smartphone, Puzzle, Sparkles, Palette, Download, SlidersHorizontal, Heart,
 } from 'lucide-react';
 import { ActivityLogRecord, AvatarEffectSupporterSettings, GlobalFolderSettings, PublicUser, RoleManagerSettings, UserRole } from '@/types';
 import {
