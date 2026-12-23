@@ -25,6 +25,7 @@ const permissionsSchema = z.object({
   canUseOffice: z.boolean(),
   canManagePlugins: z.boolean(),
   canEditGlobalFolder: z.boolean().optional().default(false),
+  canUseAvatarEffects: z.boolean().optional().default(false),
 });
 
 const createUserSchema = z.object({

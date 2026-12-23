@@ -473,3 +473,52 @@ html.hr-large-text .opacity-80 {
   color: transparent !important;
   animation: hrNameGradientFlow 3.5s ease infinite;
 }
+
+
+/* ============================================================================
+   Pferde-, Pony- & Einhorn-Avatar-Effekte + Banner-Animationen (v73)
+   ============================================================================ */
+
+@keyframes hrFxUnicornFloat {
+  0%, 100% { transform: translate(-50%, 0px) rotate(-3deg) scale(1); }
+  50% { transform: translate(-50%, -4px) rotate(3deg) scale(1.06); }
+}
+
+@keyframes hrFxWingLeft {
+  0%, 100% { transform: rotate(-6deg) scaleX(1); }
+  50% { transform: rotate(10deg) scaleX(0.92); }
+}
+
+@keyframes hrFxWingRight {
+  0%, 100% { transform: rotate(6deg) scaleX(1); }
+  50% { transform: rotate(-10deg) scaleX(0.92); }
+}
+
+@keyframes hrFxHorseshoeShimmer {
+  0%, 100% { filter: brightness(1); opacity: 0.9; }
+  50% { filter: brightness(1.32); opacity: 1; }
+}
+
+@keyframes hrFxRosetteWave {
+  0%, 100% { transform: rotate(-4deg); }
+  50% { transform: rotate(5deg); }
+}
+
+@keyframes hrBannerFloatSlow {
+  0%, 100% { transform: translateY(0px) rotate(-6deg); opacity: 0.72; }
+  50% { transform: translateY(-9px) rotate(6deg); opacity: 1; }
+}
+
+@keyframes hrBannerFirefly {
+  0%, 100% { transform: translate(0px, 0px) scale(0.75); opacity: 0.25; }
+  35% { transform: translate(12px, -10px) scale(1.25); opacity: 1; }
+  70% { transform: translate(-8px, -18px) scale(0.9); opacity: 0.7; }
+}
+
+.hr-fx-unicorn { animation: hrFxUnicornFloat 2.3s ease-in-out infinite; }
+.hr-fx-wing-left { transform-origin: 100% 55%; animation: hrFxWingLeft 2.1s ease-in-out infinite; }
+.hr-fx-wing-right { transform-origin: 0% 55%; animation: hrFxWingRight 2.1s ease-in-out infinite; }
+.hr-fx-horseshoe { animation: hrFxHorseshoeShimmer 2.5s ease-in-out infinite; }
+.hr-fx-rosette { transform-origin: 50% 10%; animation: hrFxRosetteWave 2.4s ease-in-out infinite; }
+.hr-banner-float { animation: hrBannerFloatSlow 4.2s ease-in-out infinite; }
+.hr-banner-firefly { animation: hrBannerFirefly 3.8s ease-in-out infinite; }

@@ -1308,7 +1308,7 @@ export function CloudShell({
               />
             )}
             {activeModule === 'profile' && (
-              <ProfileModule user={user} lockTheme={effPerms.lockTheme} canUseAvatarEffects={hasAdminPanel} onUserChange={onUserChange} onRefresh={onRefresh} />
+              <ProfileModule user={user} lockTheme={effPerms.lockTheme} canUseAvatarEffects={hasAdminPanel || Boolean(user.permissions?.canUseAvatarEffects)} onUserChange={onUserChange} onRefresh={onRefresh} />
             )}
             {activeModule === 'admin' && hasAdminPanel && (
               <AdminModule currentUser={user} onRefresh={async () => { window.dispatchEvent(new Event('hr-roles-changed')); await onRefresh(); }} />

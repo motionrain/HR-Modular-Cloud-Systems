@@ -810,6 +810,258 @@ export function UserAvatar({
       )}
 
       {/* ================================================================
+          NEU (v73): 6 PFERDE-, PONY- & EINHORN-EFFEKTE
+         ================================================================ */}
+      {fx === 'unicorn_horn' && (
+        <>
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute -inset-[4px] rounded-full hr-fx-spin-med"
+            style={{
+              background: `conic-gradient(from 0deg, ${c1}, #FDE047, #34D399, ${c2}, #C084FC, ${c1})`,
+              boxShadow: `0 0 ${Math.round(14 * glowScale)}px ${c1}BB, 0 0 ${Math.round(20 * glowScale)}px ${c2}88`,
+            }}
+          />
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 64 46"
+            className={`pointer-events-none absolute left-1/2 z-30 hr-fx-unicorn ${
+              size === '2xl'
+                ? 'h-12 w-16 -top-9'
+                : size === 'xl'
+                ? 'h-7 w-10 -top-5'
+                : size === 'lg'
+                ? 'h-6 w-8 -top-4'
+                : 'h-4 w-6 -top-3'
+            }`}
+            style={{ filter: `drop-shadow(0 0 5px ${c1})` }}
+          >
+            <defs>
+              <linearGradient id={`uni_${uid}`} x1="0" y1="1" x2="1" y2="0">
+                <stop offset="0%" stopColor={c1} />
+                <stop offset="50%" stopColor="#FEF08A" />
+                <stop offset="100%" stopColor={c2} />
+              </linearGradient>
+            </defs>
+            <path d="M12 42 L18 22 L26 38 Z" fill="#FFFFFF" stroke={c1} strokeWidth="2" strokeLinejoin="round" />
+            <path d="M16 38 L19 28 L23 37 Z" fill={c1} opacity="0.65" />
+            <path d="M52 42 L46 22 L38 38 Z" fill="#FFFFFF" stroke={c2} strokeWidth="2" strokeLinejoin="round" />
+            <path d="M48 38 L45 28 L41 37 Z" fill={c2} opacity="0.65" />
+            <path d="M32 2 L24 38 L40 38 Z" fill={`url(#uni_${uid})`} stroke="#FFFFFF" strokeWidth="1.6" strokeLinejoin="round" />
+            <path d="M27 28 L38 24 M28.5 20 L36.5 17 M30 12 L34.5 10" stroke="#FFFFFF" strokeWidth="1.4" strokeLinecap="round" opacity="0.9" />
+            <circle cx="32" cy="3" r="2.6" fill="#FFFFFF" />
+          </svg>
+          {!sz.isCompact && (
+            <>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-2 -left-1.5 h-2 w-2 rounded-full hr-fx-sparkle-a z-30"
+                style={{ backgroundColor: '#FEF08A', boxShadow: `0 0 8px ${c1}` }}
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-1 -right-1.5 h-2 w-2 rounded-full hr-fx-sparkle-b z-30"
+                style={{ backgroundColor: '#FFFFFF', boxShadow: `0 0 8px ${c2}` }}
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute bottom-1 -left-2 h-1.5 w-1.5 rounded-full hr-fx-sparkle-b z-30"
+                style={{ backgroundColor: c2, boxShadow: `0 0 8px ${c1}` }}
+              />
+            </>
+          )}
+        </>
+      )}
+
+      {fx === 'golden_horseshoe' && (
+        <>
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute -inset-[3px] rounded-full"
+            style={{
+              boxShadow: `0 0 ${Math.round(13 * glowScale)}px ${c1}BB, inset 0 0 6px ${c2}77`,
+              border: `1.5px solid ${c1}99`,
+            }}
+          />
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 120 120"
+            className="pointer-events-none absolute -inset-[16%] w-[132%] h-[132%] hr-fx-horseshoe z-20 overflow-visible"
+            style={{ filter: `drop-shadow(0 0 ${Math.round(5 * glowScale)}px ${c1})` }}
+          >
+            <defs>
+              <linearGradient id={`hs_${uid}`} x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor={c2} />
+                <stop offset="50%" stopColor={c1} />
+                <stop offset="100%" stopColor={c2} />
+              </linearGradient>
+            </defs>
+            <path
+              d="M 24 22 C 8 42 8 82 28 100 C 46 116 74 116 92 100 C 112 82 112 42 96 22"
+              fill="none"
+              stroke={`url(#hs_${uid})`}
+              strokeWidth="7.5"
+              strokeLinecap="round"
+            />
+            <g fill="#1E1B18" opacity="0.72">
+              <circle cx="17" cy="52" r="1.7" />
+              <circle cx="19" cy="70" r="1.7" />
+              <circle cx="29" cy="90" r="1.7" />
+              <circle cx="91" cy="90" r="1.7" />
+              <circle cx="101" cy="70" r="1.7" />
+              <circle cx="103" cy="52" r="1.7" />
+            </g>
+            <circle cx="24" cy="22" r="3" fill="#FFFFFF" className="hr-fx-sparkle-a" />
+            <circle cx="96" cy="22" r="3" fill={c2} className="hr-fx-sparkle-b" />
+          </svg>
+        </>
+      )}
+
+      {fx === 'pegasus_wings' && (
+        <>
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute -inset-[3px] rounded-full"
+            style={{
+              background: `linear-gradient(135deg, ${c1}, ${c2}, ${c1})`,
+              boxShadow: `0 0 ${Math.round(13 * glowScale)}px ${c1}CC`,
+            }}
+          />
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 60 80"
+            className="pointer-events-none absolute top-1/2 -translate-y-1/2 -left-[46%] w-[56%] h-[88%] z-20 overflow-visible"
+            style={{ filter: `drop-shadow(0 0 5px ${c2})` }}
+          >
+            <g className="hr-fx-wing-left">
+              <path
+                d="M56 44 C42 20 20 8 4 14 C14 26 18 32 10 38 C22 42 26 48 16 54 C30 56 36 60 28 66 C42 64 52 56 56 44 Z"
+                fill={c1}
+                stroke={c2}
+                strokeWidth="2.2"
+                strokeLinejoin="round"
+              />
+              <path d="M52 44 C36 30 22 24 12 24 M50 48 C36 42 24 42 16 44" stroke="#FFFFFF" strokeWidth="1.4" opacity="0.85" fill="none" />
+            </g>
+          </svg>
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 60 80"
+            className="pointer-events-none absolute top-1/2 -translate-y-1/2 -right-[46%] w-[56%] h-[88%] z-20 overflow-visible"
+            style={{ filter: `drop-shadow(0 0 5px ${c2})` }}
+          >
+            <g className="hr-fx-wing-right">
+              <path
+                d="M4 44 C18 20 40 8 56 14 C46 26 42 32 50 38 C38 42 34 48 44 54 C30 56 24 60 32 66 C18 64 8 56 4 44 Z"
+                fill={c1}
+                stroke={c2}
+                strokeWidth="2.2"
+                strokeLinejoin="round"
+              />
+              <path d="M8 44 C24 30 38 24 48 24 M10 48 C24 42 36 42 44 44" stroke="#FFFFFF" strokeWidth="1.4" opacity="0.85" fill="none" />
+            </g>
+          </svg>
+        </>
+      )}
+
+      {fx === 'galloping_hooves' && (
+        <>
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute -inset-[3.5px] rounded-full"
+            style={{
+              border: `2px solid ${c1}`,
+              boxShadow: `0 0 ${Math.round(12 * glowScale)}px ${c1}AA, inset 0 0 6px ${c2}66`,
+            }}
+          />
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 140 140"
+            className="pointer-events-none absolute -inset-[20%] w-[140%] h-[140%] hr-fx-spin-slow z-20 overflow-visible"
+            style={{ filter: `drop-shadow(0 0 3px ${c1})` }}
+          >
+            <circle cx="70" cy="70" r="61" fill="none" stroke={c2} strokeWidth="1.2" strokeDasharray="2 7" opacity="0.7" />
+            {[0, 60, 120, 180, 240, 300].map((deg, idx) => (
+              <g key={deg} transform={`rotate(${deg} 70 70)`}>
+                <path
+                  d="M66 13 C66 6 74 6 74 13"
+                  fill="none"
+                  stroke={idx % 2 === 0 ? c2 : c1}
+                  strokeWidth="3.2"
+                  strokeLinecap="round"
+                />
+                <circle cx="70" cy="14" r="1.4" fill="#FFFFFF" opacity="0.85" />
+              </g>
+            ))}
+          </svg>
+        </>
+      )}
+
+      {fx === 'western_lasso' && (
+        <>
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute -inset-[4px] rounded-full"
+            style={{
+              boxShadow: `0 0 ${Math.round(12 * glowScale)}px ${c1}AA`,
+            }}
+          />
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 130 130"
+            className="pointer-events-none absolute -inset-[16%] w-[132%] h-[132%] hr-fx-spin-med z-20 overflow-visible"
+            style={{ filter: `drop-shadow(0 0 3px ${c1})` }}
+          >
+            <circle cx="65" cy="65" r="56" fill="none" stroke={c1} strokeWidth="4.5" />
+            <circle cx="65" cy="65" r="56" fill="none" stroke={c2} strokeWidth="3" strokeDasharray="5 5" strokeLinecap="round" />
+            <circle cx="65" cy="9" r="5" fill={c1} stroke={c2} strokeWidth="1.8" />
+          </svg>
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            className={`pointer-events-none absolute -top-1.5 -right-1.5 z-30 hr-fx-sparkle-a ${
+              size === '2xl' ? 'h-7 w-7' : size === 'xl' ? 'h-5 w-5' : 'h-3.5 w-3.5'
+            }`}
+            style={{ filter: `drop-shadow(0 0 5px ${c1})` }}
+          >
+            <path
+              d="M12 2 L14.9 8.6 L22 9.3 L16.6 14 L18.2 21 L12 17.3 L5.8 21 L7.4 14 L2 9.3 L9.1 8.6 Z"
+              fill={c2}
+              stroke={c1}
+              strokeWidth="1.4"
+            />
+          </svg>
+        </>
+      )}
+
+      {fx === 'tournament_rosette' && (
+        <>
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute -inset-[4px] rounded-full"
+            style={{
+              background: `conic-gradient(from 0deg, ${c1}, ${c2}, ${c1}, ${c2}, ${c1})`,
+              boxShadow: `0 0 ${Math.round(13 * glowScale)}px ${c1}BB`,
+            }}
+          />
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 130 130"
+            className="pointer-events-none absolute -inset-[16%] w-[132%] h-[132%] z-20 overflow-visible"
+            style={{ filter: `drop-shadow(0 0 4px ${c2})` }}
+          >
+            <circle cx="65" cy="65" r="56" fill="none" stroke={c2} strokeWidth="2.5" strokeDasharray="7 4" />
+            <g className="hr-fx-rosette">
+              <path d="M22 94 L12 122 L24 116 L32 124 L36 98 Z" fill={c1} stroke={c2} strokeWidth="1.4" />
+              <path d="M32 98 L40 124 L47 116 L56 122 L44 92 Z" fill={c1} stroke={c2} strokeWidth="1.4" />
+              <circle cx="32" cy="94" r="10" fill={c1} stroke={c2} strokeWidth="2.4" />
+              <circle cx="32" cy="94" r="4.5" fill={c2} />
+            </g>
+          </svg>
+        </>
+      )}
+
+      {/* ================================================================
           EIGENTLICHES PROFILBILD ODER INITIALEN
          ================================================================ */}
       <div

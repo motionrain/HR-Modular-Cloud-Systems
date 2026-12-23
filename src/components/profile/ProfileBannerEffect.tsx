@@ -80,6 +80,24 @@ const BANNER_STARS: Array<{ left: string; top: string; size: string; dur: string
   { left: '95%', top: '32%', size: '2.5px', dur: '2.5s', delay: '-1.1s' },
 ];
 
+const BANNER_HORSESHOES: Array<{ left: string; top: string; size: string; dur: string; delay: string }> = [
+  { left: '8%', top: '20%', size: '18px', dur: '4.1s', delay: '-0.3s' },
+  { left: '26%', top: '55%', size: '15px', dur: '4.8s', delay: '-1.6s' },
+  { left: '46%', top: '18%', size: '20px', dur: '3.9s', delay: '-0.9s' },
+  { left: '66%', top: '52%', size: '16px', dur: '4.5s', delay: '-2.2s' },
+  { left: '84%', top: '22%', size: '19px', dur: '4.2s', delay: '-1.1s' },
+];
+
+const BANNER_FIREFLIES: Array<{ left: string; top: string; size: string; dur: string; delay: string }> = [
+  { left: '10%', top: '64%', size: '4px', dur: '3.4s', delay: '-0.4s' },
+  { left: '24%', top: '46%', size: '3px', dur: '4.1s', delay: '-1.5s' },
+  { left: '39%', top: '70%', size: '4.5px', dur: '3.7s', delay: '-0.9s' },
+  { left: '54%', top: '52%', size: '3.5px', dur: '4.3s', delay: '-2.1s' },
+  { left: '69%', top: '66%', size: '4px', dur: '3.2s', delay: '-0.7s' },
+  { left: '82%', top: '44%', size: '3.5px', dur: '3.9s', delay: '-1.8s' },
+  { left: '92%', top: '62%', size: '4px', dur: '3.5s', delay: '-1.2s' },
+];
+
 export function ProfileBannerEffect({
   effect,
   accentColor = '#1473e6',
@@ -396,6 +414,130 @@ export function ProfileBannerEffect({
               filter: 'blur(3px)',
             }}
           />
+        </div>
+      )}
+
+      {/* 10. NEU: EINHORN-MAGIE & REGENBOGEN-STERNENSTAUB */}
+      {bfx === 'unicorn_magic' && (
+        <div
+          className="absolute inset-0"
+          style={{
+            background: `linear-gradient(125deg, #2e1065 0%, ${c1}BB 36%, #f472b6AA 58%, ${c2}BB 84%, #1e1b4b 100%)`,
+          }}
+        >
+          <div
+            className="absolute -inset-6 hr-banner-aurora"
+            style={{
+              background: `linear-gradient(100deg, transparent 5%, #f472b699 30%, #fde04799 52%, ${c2}AA 74%, transparent 95%)`,
+              filter: 'blur(18px)',
+            }}
+          />
+          {BANNER_STARS.map((s, idx) => (
+            <span
+              key={`uni_s_${idx}`}
+              className="absolute hr-banner-star font-bold"
+              style={{
+                left: s.left,
+                top: s.top,
+                color: idx % 3 === 0 ? '#FEF08A' : idx % 3 === 1 ? '#FFFFFF' : c2,
+                fontSize: idx % 2 === 0 ? '11px' : '8px',
+                textShadow: `0 0 8px #FFFFFF, 0 0 12px ${c1}`,
+                animationDuration: s.dur,
+                animationDelay: s.delay,
+              }}
+            >
+              ✦
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* 11. NEU: GLÜCKS-HUFEISEN & GOLDFUNKEN */}
+      {bfx === 'golden_horseshoes' && (
+        <div
+          className="absolute inset-0"
+          style={{
+            background: `radial-gradient(ellipse at 70% 25%, ${c1}66 0%, transparent 58%), linear-gradient(135deg, #1a1207 0%, #2c1d0a 55%, #16120c 100%)`,
+          }}
+        >
+          {BANNER_HORSESHOES.map((h, idx) => (
+            <svg
+              key={`hs_b_${idx}`}
+              viewBox="0 0 40 40"
+              className="absolute hr-banner-float"
+              style={{
+                left: h.left,
+                top: h.top,
+                width: h.size,
+                height: h.size,
+                animationDuration: h.dur,
+                animationDelay: h.delay,
+                filter: `drop-shadow(0 0 6px ${c1})`,
+              }}
+            >
+              <path
+                d="M 9 8 C 4 15 4 27 11 33 C 16 37 24 37 29 33 C 36 27 36 15 31 8"
+                fill="none"
+                stroke={idx % 2 === 0 ? c2 : c1}
+                strokeWidth="3.8"
+                strokeLinecap="round"
+              />
+            </svg>
+          ))}
+          {BANNER_FIREFLIES.map((f, idx) => (
+            <span
+              key={`hs_f_${idx}`}
+              className="absolute rounded-full hr-banner-firefly"
+              style={{
+                left: f.left,
+                top: f.top,
+                width: f.size,
+                height: f.size,
+                backgroundColor: idx % 2 === 0 ? '#FEF08A' : c2,
+                boxShadow: `0 0 8px ${c1}`,
+                animationDuration: f.dur,
+                animationDelay: f.delay,
+              }}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* 12. NEU: GALOPP-ABENDROT (SONNENUNTERGANG & KOPPEL-GLÜHWÜRMCHEN) */}
+      {bfx === 'horse_meadow' && (
+        <div
+          className="absolute inset-0"
+          style={{
+            background: `linear-gradient(180deg, #1e1b4b 0%, #7c2d12 46%, ${c1}DD 78%, #14532d 100%)`,
+          }}
+        >
+          <div
+            className="absolute right-10 bottom-4 h-16 w-16 rounded-full opacity-90"
+            style={{
+              background: `radial-gradient(circle, #FEF9C3 0%, ${c2} 45%, ${c1} 80%, transparent 100%)`,
+              boxShadow: `0 0 32px ${c1}`,
+            }}
+          />
+          <svg viewBox="0 0 400 120" className="absolute inset-0 w-full h-full" preserveAspectRatio="none">
+            <path d="M0 95 Q110 74 220 90 T400 84 L400 120 L0 120 Z" fill="#0f291c" opacity="0.88" />
+            <path d="M0 105 L400 105 M0 112 L400 112" stroke="#451a03" strokeWidth="1.5" opacity="0.7" />
+          </svg>
+          {BANNER_FIREFLIES.map((f, idx) => (
+            <span
+              key={`mw_f_${idx}`}
+              className="absolute rounded-full hr-banner-firefly"
+              style={{
+                left: f.left,
+                top: f.top,
+                width: f.size,
+                height: f.size,
+                backgroundColor: '#FEF08A',
+                boxShadow: `0 0 9px ${c2}, 0 0 14px ${c1}`,
+                animationDuration: f.dur,
+                animationDelay: f.delay,
+              }}
+            />
+          ))}
         </div>
       )}
     </div>

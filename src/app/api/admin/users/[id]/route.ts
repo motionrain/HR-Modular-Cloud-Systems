@@ -8,6 +8,7 @@ import { deleteFileFromDisk, gbToBytes, getAvatarDiskPath } from '@/lib/storage'
 import { getRoleLabel } from '@/lib/roles';
 import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 import { recordActivity } from '@/lib/activity';
+import { createNotifications } from '@/lib/notifications';
 import { ADMIN_PERMISSIONS } from '@/types';
 
 const updateUserSchema = z.object({
@@ -31,8 +32,10 @@ const updateUserSchema = z.object({
       canUseOffice: z.boolean(),
       canManagePlugins: z.boolean(),
       canEditGlobalFolder: z.boolean().optional().default(false),
+      canUseAvatarEffects: z.boolean().optional().default(false),
     })
     .optional(),
+  canUseAvatarEffects: z.boolean().optional(),
 });
 
 export async function PATCH(
@@ -95,7 +98,8 @@ export async function PATCH(
         data.isChild !== undefined ||
         data.parentUserIds !== undefined ||
         data.customRoleIds !== undefined ||
-        data.permissions !== undefined;
+        data.permissions !== undefined ||
+        data.canUseAvatarEffects !== undefined;
 
       if (hasForbiddenField || data.active === undefined || !eff.capabilities.canLockUsers) {
         return NextResponse.json(
@@ -127,6 +131,19 @@ export async function PATCH(
       });
 
       const updated = await users.findOne({ _id: target._id });
+
+    if (!hadAvatarFxBefore && hasAvatarFxAfter && target._id !== currentUser._id) {
+      await createNotifications([
+        {
+          userId: target._id,
+          type: 'system',
+          title: '✨ Style Studio & Profil-Effekte freigeschaltet!',
+          body: 'Deine exklusiven Profilbild-Effekte (Pferde, Einhorn, Flammen, Blitze, Runen-Rad) und animierten Profil-Banner sind ab sofort unter „Mein Profil → Style Studio“ für dich aktiv!',
+          targetModule: 'profile',
+          actorName: currentUser.profile.displayName || currentUser.username,
+        },
+      ]);
+    }
       return NextResponse.json({ user: sanitizeUser(updated!) });
     }
 
@@ -171,11 +188,20 @@ export async function PATCH(
       updateFields.quotaBytes = gbToBytes(data.quotaGb);
     }
 
+    const hadAvatarFxBefore = Boolean(target.permissions?.canUseAvatarEffects);
+    let hasAvatarFxAfter = hadAvatarFxBefore;
+
     if (data.permissions) {
-      updateFields.permissions =
+      const nextPerms =
         (data.role || target.role) === 'admin'
           ? { ...ADMIN_PERMISSIONS }
-          : data.permissions;
+          : { ...target.permissions, ...data.permissions };
+      updateFields.permissions = nextPerms;
+      hasAvatarFxAfter = Boolean(nextPerms.canUseAvatarEffects);
+    } else if (typeof data.canUseAvatarEffects === 'boolean') {
+      const nextFx = (data.role || target.role) === 'admin' ? true : data.canUseAvatarEffects;
+      updateFields['permissions.canUseAvatarEffects'] = nextFx;
+      hasAvatarFxAfter = nextFx;
     }
 
     if (data.displayName !== undefined) {

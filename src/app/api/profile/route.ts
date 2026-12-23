@@ -4,6 +4,7 @@ import { getCurrentUser, sanitizeUser } from '@/lib/auth';
 import { getCollections } from '@/lib/db';
 import { getEffectivePermissionsForUser } from '@/lib/role-manager';
 import { hasAnyActiveAvatarEffect, normalizeAvatarEffectConfig } from '@/lib/avatar-effects';
+import { getSupporterSettings } from '@/lib/avatar-supporter-server';
 
 export const dynamic = 'force-dynamic';
 
@@ -43,6 +44,12 @@ const updateProfileSchema = z.object({
         'nordic_compass',
         'sakura_petals',
         'cyber_hex',
+        'unicorn_horn',
+        'golden_horseshoe',
+        'galloping_hooves',
+        'pegasus_wings',
+        'western_lasso',
+        'tournament_rosette',
       ]),
       color: z.string().regex(/^#[0-9a-fA-F]{3,6}$/),
       secondaryColor: z.string().regex(/^#[0-9a-fA-F]{3,6}$/).optional(),
@@ -61,6 +68,9 @@ const updateProfileSchema = z.object({
           'cyber_grid',
           'matrix_pulse',
           'hex_shield',
+          'unicorn_magic',
+          'golden_horseshoes',
+          'horse_meadow',
         ])
         .optional(),
       bannerApplyToCard: z.boolean().optional(),
@@ -98,12 +108,18 @@ export async function GET() {
           avatarUrl: u.profile.avatarUrl || null,
         }));
 
-  const getEff = await getEffectivePermissionsForUser(user);
+  const [getEff, supporterSettings] = await Promise.all([
+    getEffectivePermissionsForUser(user),
+    getSupporterSettings(),
+  ]);
+  const canUseAvatarEffects =
+    getEff.canAccessAdminPanel || Boolean(user.permissions?.canUseAvatarEffects);
   return NextResponse.json(
     {
       user: sanitizeUser(user),
       isChildAccount,
-      canUseAvatarEffects: getEff.canAccessAdminPanel,
+      canUseAvatarEffects,
+      supporterSettings,
       myParents,
       myChildren,
     },
@@ -183,9 +199,11 @@ export async function PATCH(req: NextRequest) {
     }
     if (d.avatarEffect !== undefined) {
       const normalizedFx = d.avatarEffect ? normalizeAvatarEffectConfig(d.avatarEffect) : null;
-      if (normalizedFx && hasAnyActiveAvatarEffect(normalizedFx) && !eff.canAccessAdminPanel) {
+      const allowedAvatarFx =
+        eff.canAccessAdminPanel || Boolean(user.permissions?.canUseAvatarEffects);
+      if (normalizedFx && hasAnyActiveAvatarEffect(normalizedFx) && !allowedAvatarFx) {
         return NextResponse.json(
-          { error: 'Animierte Profil-Effekte und Status-Leuchten sind exklusiv für Benutzer mit Admin-Zugang freigeschaltet.' },
+          { error: 'Animierte Profil-Effekte und Status-Leuchten müssen zuerst für dein Konto freigeschaltet werden.' },
           { status: 403 }
         );
       }

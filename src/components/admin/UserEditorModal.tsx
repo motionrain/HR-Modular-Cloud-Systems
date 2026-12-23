@@ -47,6 +47,7 @@ const PERMISSION_LABELS: Array<{ key: keyof UserPermissions; label: string; desc
   { key: 'canUseOffice', label: 'Craft Office Suite (Word, Grid, Deck)', desc: 'Dokumente direkt im Browser bearbeiten' },
   { key: 'canManagePlugins', label: 'Plugins verwalten', desc: 'Module aktivieren & pruefen' },
   { key: 'canEditGlobalFolder', label: 'Globaler Ordner: Hochladen & Bearbeiten', desc: 'Darf im Globalen Ordner Dateien hochladen, erstellen & aendern (Standard fuer Benutzer: nur Einsehen)' },
+  { key: 'canUseAvatarEffects', label: '✨ Style Studio & Profil-Effekte (VIP)', desc: 'Schaltet alle 22 Avatar-Effekte (Pferde, Einhorn, Runen, Flammen) & 12 Profil-Banner für dieses Konto frei' },
 ];
 
 const QUOTA_PRESETS_GB = [5, 10, 25, 50, 100, 250, 500];

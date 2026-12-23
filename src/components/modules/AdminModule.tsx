@@ -5,7 +5,7 @@ import {
   Shield, UserPlus, Users, HardDrive, FolderOpen, Search, Edit3, Trash2,
   Lock, Unlock, RefreshCw, CheckCircle2, AlertCircle, Crown, Activity, Clock, Info, Globe, Save, Archive, Smartphone, Puzzle, Sparkles, Palette, Download, SlidersHorizontal,
 } from 'lucide-react';
-import { ActivityLogRecord, GlobalFolderSettings, PublicUser, RoleManagerSettings, UserRole } from '@/types';
+import { ActivityLogRecord, AvatarEffectSupporterSettings, GlobalFolderSettings, PublicUser, RoleManagerSettings, UserRole } from '@/types';
 import {
   formatBytesClient, formatRelativeLastSeen, getInitials, getQuotaPercent, isUserOnline,
 } from '@/lib/format';
@@ -100,6 +100,10 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
   const [globalNameInput, setGlobalNameInput] = useState<string>('Globaler Ordner');
   const [savingGlobal, setSavingGlobal] = useState<boolean>(false);
   const [roleSettings, setRoleSettings] = useState<RoleManagerSettings | null>(null);
+  const [supporterCfg, setSupporterCfg] = useState<AvatarEffectSupporterSettings | null>(null);
+  const [supporterOpen, setSupporterOpen] = useState<boolean>(false);
+  const [savingSupporter, setSavingSupporter] = useState<boolean>(false);
+  const [togglingFxUserId, setTogglingFxUserId] = useState<string | null>(null);
 
   const effPerms = resolveEffectivePermissions(currentUser, roleSettings);
   const isFullAdmin = effPerms.isDeveloperAdmin;
@@ -120,11 +124,12 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [rRes, uRes, lRes, gRes] = await Promise.all([
+      const [rRes, uRes, lRes, gRes, sRes] = await Promise.all([
         fetch('/api/admin/roles', { cache: 'no-store' }),
         fetch('/api/admin/users', { cache: 'no-store' }),
         fetch('/api/admin/logs', { cache: 'no-store' }),
         fetch('/api/admin/global-folder', { cache: 'no-store' }),
+        fetch('/api/admin/supporter', { cache: 'no-store' }),
       ]);
       if (uRes.ok) {
         const uJson = await uRes.json();
@@ -149,6 +154,12 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
         const rJson = await rRes.json();
         if (rJson.settings) {
           setRoleSettings(rJson.settings as RoleManagerSettings);
+        }
+      }
+      if (sRes.ok) {
+        const sJson = await sRes.json();
+        if (sJson.settings) {
+          setSupporterCfg(sJson.settings as AvatarEffectSupporterSettings);
         }
       }
     } catch {
@@ -249,6 +260,54 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
       showToast('err', 'Netzwerkfehler beim Speichern.');
     } finally {
       setSavingGlobal(false);
+    }
+  };
+
+  const handleToggleUserAvatarFx = async (target: PublicUser) => {
+    const nextVal = !Boolean(target.permissions?.canUseAvatarEffects);
+    setTogglingFxUserId(target._id);
+    try {
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(target._id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ canUseAvatarEffects: nextVal }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        showToast('err', json.error || 'Effekt-Freischaltung fehlgeschlagen');
+        return;
+      }
+      showToast(
+        'ok',
+        nextVal
+          ? `✨ Style Studio für @${target.username} freigeschaltet (Benutzer wurde benachrichtigt)!`
+          : `Style Studio VIP-Freischaltung für @${target.username} entfernt.`
+      );
+      await loadAll();
+    } finally {
+      setTogglingFxUserId(null);
+    }
+  };
+
+  const handleSaveSupporter = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supporterCfg) return;
+    setSavingSupporter(true);
+    try {
+      const res = await fetch('/api/admin/supporter', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(supporterCfg),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        showToast('err', json.error || 'PayPal-Einstellungen konnten nicht gespeichert werden.');
+        return;
+      }
+      setSupporterCfg(json.settings as AvatarEffectSupporterSettings);
+      showToast('ok', 'PayPal-Unterstützer & Style-Studio Einstellungen gespeichert!');
+    } finally {
+      setSavingSupporter(false);
     }
   };
 
@@ -641,6 +700,137 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
       ) : tab === 'updates' && isFullAdmin ? (
         <SystemUpdatePanel onToast={showToast} />
       ) : tab === 'users' && canSeeUsersTab ? (
+        <div className="space-y-4">
+          {/* PAYPAL-UNTERSTÜTZER & STYLE-STUDIO FREISCHALTUNG (NUR ENTWICKLER-ADMIN) */}
+          {isFullAdmin && supporterCfg && (
+            <div className="rounded-2xl bg-gradient-to-r from-[#232732] via-[#262535] to-[#1E2430] text-white border border-pink-500/40 shadow-sm overflow-hidden">
+              <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-pink-500 to-indigo-600 text-white flex items-center justify-center shrink-0 shadow">
+                    <Heart className="h-4.5 w-4.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs sm:text-sm font-extrabold">
+                        Style Studio VIP &amp; PayPal-Spenden-Freischaltung
+                      </span>
+                      <span
+                        className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${
+                          supporterCfg.enabled
+                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
+                            : 'bg-white/10 text-white/70 border-white/15'
+                        }`}
+                      >
+                        {supporterCfg.enabled ? 'PayPal-Box AKTIV' : 'Nur manuelle Freischaltung'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#B4BECE] truncate">
+                      Schalte beliebige Benutzer unten per 1-Klick-Button „✨ VIP“ frei oder aktiviere deinen PayPal.me-Spendenlink.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSupporterOpen((v) => !v)}
+                  className="rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 px-3 py-1.5 text-xs font-bold shrink-0 transition"
+                >
+                  {supporterOpen ? 'Ausblenden' : 'PayPal-Link einrichten'}
+                </button>
+              </div>
+
+              {supporterOpen && (
+                <form
+                  onSubmit={handleSaveSupporter}
+                  className="px-4 pb-4 pt-3 border-t border-white/15 space-y-3 text-xs"
+                >
+                  <label className="inline-flex items-center gap-2 font-bold text-emerald-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={supporterCfg.enabled}
+                      onChange={(e) =>
+                        setSupporterCfg({ ...supporterCfg, enabled: e.target.checked })
+                      }
+                      className="h-4 w-4 accent-emerald-500"
+                    />
+                    <span>
+                      Tab „Style Studio &amp; Effekte“ inkl. PayPal-Spendenbox für normale Benutzer sichtbar machen
+                    </span>
+                  </label>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-bold text-[#CBD5E1] mb-1">
+                        Dein PayPal.me oder PayPal-Spendenlink (https://...)
+                      </label>
+                      <input
+                        type="url"
+                        value={supporterCfg.paypalUrl}
+                        onChange={(e) =>
+                          setSupporterCfg({ ...supporterCfg, paypalUrl: e.target.value })
+                        }
+                        placeholder="https://paypal.me/deinname"
+                        className="w-full rounded-xl border border-white/20 bg-black/30 px-3 py-2 text-xs text-white placeholder:text-white/40 outline-none focus:border-sky-400"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#CBD5E1] mb-1">
+                        Spenden-Richtwert (optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={supporterCfg.suggestedAmount}
+                        onChange={(e) =>
+                          setSupporterCfg({ ...supporterCfg, suggestedAmount: e.target.value })
+                        }
+                        placeholder="z. B. 5 €"
+                        className="w-full rounded-xl border border-white/20 bg-black/30 px-3 py-2 text-xs text-white placeholder:text-white/40 outline-none focus:border-sky-400"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#CBD5E1] mb-1">
+                      Überschrift der Unterstützer-Box
+                    </label>
+                    <input
+                      type="text"
+                      value={supporterCfg.headline}
+                      onChange={(e) =>
+                        setSupporterCfg({ ...supporterCfg, headline: e.target.value })
+                      }
+                      className="w-full rounded-xl border border-white/20 bg-black/30 px-3 py-2 text-xs text-white outline-none focus:border-sky-400"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#CBD5E1] mb-1">
+                      Hinweistext für Mitglieder
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={supporterCfg.description}
+                      onChange={(e) =>
+                        setSupporterCfg({ ...supporterCfg, description: e.target.value })
+                      }
+                      className="w-full rounded-xl border border-white/20 bg-black/30 px-3 py-2 text-xs text-white outline-none focus:border-sky-400"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="submit"
+                      disabled={savingSupporter}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white px-4 py-2 text-xs font-extrabold shadow-sm transition"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      <span>{savingSupporter ? 'Speichert...' : 'PayPal-Einstellungen speichern'}</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
+
         <div className="rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] shadow-sm overflow-hidden">
           <div className="p-4 border-b border-[#D0D0D0] dark:border-[#444444] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="relative flex-1 max-w-sm">
@@ -783,6 +973,22 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
 
                       {/* Große Touch-Aktionen */}
                       <div className="flex items-center gap-1.5 pt-1">
+                        {canEditThis && u.role !== 'admin' && (
+                          <button
+                            type="button"
+                            disabled={togglingFxUserId === u._id}
+                            onClick={() => void handleToggleUserAvatarFx(u)}
+                            className={`min-h-[40px] inline-flex items-center justify-center gap-1 rounded-xl border text-xs font-bold px-2.5 py-2 transition ${
+                              u.permissions?.canUseAvatarEffects
+                                ? 'bg-pink-600 text-white border-pink-600 shadow-sm'
+                                : 'border-[#B8B8B8] dark:border-[#4E535E] bg-white dark:bg-[#22252B] text-[#333] dark:text-[#DDD]'
+                            }`}
+                            title="Style Studio VIP-Effekte umschalten"
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                            <span>{u.permissions?.canUseAvatarEffects ? 'VIP ✓' : 'VIP'}</span>
+                          </button>
+                        )}
                         {canEditThis && (
                           <button
                             type="button"
@@ -974,6 +1180,28 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
 
                         <td className="py-3.5 px-4">
                           <div className="flex items-center justify-end gap-1">
+                            {canEditThis && u.role !== 'admin' && (
+                              <button
+                                type="button"
+                                disabled={togglingFxUserId === u._id}
+                                onClick={() => void handleToggleUserAvatarFx(u)}
+                                className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-bold border transition ${
+                                  u.permissions?.canUseAvatarEffects
+                                    ? 'bg-pink-500/15 text-pink-700 dark:text-pink-300 border-pink-500/40 hover:bg-pink-500/25'
+                                    : 'bg-transparent text-[#555] dark:text-[#AAA] border-transparent hover:bg-black/8 dark:hover:bg-white/10'
+                                }`}
+                                title={
+                                  u.permissions?.canUseAvatarEffects
+                                    ? 'Style Studio VIP-Effekte für diesen Benutzer sind AKTIV (klicken zum Deaktivieren)'
+                                    : 'Style Studio VIP-Effekte (Pferde, Einhorn, Banner) für diesen Benutzer mit 1 Klick freischalten'
+                                }
+                              >
+                                <Sparkles className="h-3.5 w-3.5" />
+                                <span className="hidden lg:inline">
+                                  {u.permissions?.canUseAvatarEffects ? 'VIP AN' : 'VIP'}
+                                </span>
+                              </button>
+                            )}
                             {canEditThis && (
                               <button
                                 onClick={() => setEditingUser(u)}
@@ -1024,6 +1252,7 @@ export function AdminModule({ currentUser, onRefresh }: AdminModuleProps) {
               </div>
             </>
           )}
+        </div>
         </div>
       ) : (
         /* ONLINE- & AKTIVITAETS-LOG */

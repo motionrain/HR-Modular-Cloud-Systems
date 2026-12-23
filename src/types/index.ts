@@ -28,6 +28,8 @@ export interface UserPermissions {
   canUseOffice: boolean;
   canManagePlugins: boolean;
   canEditGlobalFolder?: boolean;
+  /** Individuelle VIP-/Unterstuetzer-Freischaltung fuer das Style Studio (Avatar-Effekte & Banner) */
+  canUseAvatarEffects?: boolean;
 }
 
 export type UserFontSize = 'normal' | 'large' | 'xlarge';
@@ -49,7 +51,13 @@ export type AvatarEffectType =
   | 'solar_eclipse'
   | 'nordic_compass'
   | 'sakura_petals'
-  | 'cyber_hex';
+  | 'cyber_hex'
+  | 'unicorn_horn'
+  | 'golden_horseshoe'
+  | 'galloping_hooves'
+  | 'pegasus_wings'
+  | 'western_lasso'
+  | 'tournament_rosette';
 
 export type ProfileBannerEffectType =
   | 'none'
@@ -61,7 +69,10 @@ export type ProfileBannerEffectType =
   | 'aurora_waves'
   | 'cyber_grid'
   | 'matrix_pulse'
-  | 'hex_shield';
+  | 'hex_shield'
+  | 'unicorn_magic'
+  | 'golden_horseshoes'
+  | 'horse_meadow';
 
 export type StatusLightEffectType =
   | 'solid'
@@ -86,6 +97,21 @@ export interface UserAvatarEffectConfig {
   bannerEffect?: ProfileBannerEffectType;
   /** Dezenten Effekt-Glow auch auf die gesamte Profilkarte ausdehnen */
   bannerApplyToCard?: boolean;
+}
+
+export interface AvatarEffectSupporterSettings {
+  /** PayPal-Unterstuetzer-Box fuer Benutzer ohne Effekt-Freischaltung anzeigen */
+  enabled: boolean;
+  /** PayPal.me oder PayPal-Spendenlink (z. B. https://paypal.me/deinname) */
+  paypalUrl: string;
+  /** Empfohlener Spendenbetrag (z. B. "5 €") */
+  suggestedAmount: string;
+  /** Ueberschrift der Unterstuetzer-Box */
+  headline: string;
+  /** Kurze Beschreibung fuer interessierte Mitglieder */
+  description: string;
+  updatedAt?: string | null;
+  updatedBy?: string | null;
 }
 export type NotificationSoundPreset = 'chime' | 'pop' | 'melody' | 'bell' | 'stall' | 'mute';
 
@@ -396,6 +422,7 @@ export const DEFAULT_USER_PERMISSIONS: UserPermissions = {
   canUseOffice: true,
   canManagePlugins: false,
   canEditGlobalFolder: false,
+  canUseAvatarEffects: false,
 };
 
 export const ADMIN_PERMISSIONS: UserPermissions = {
@@ -407,6 +434,7 @@ export const ADMIN_PERMISSIONS: UserPermissions = {
   canUseOffice: true,
   canManagePlugins: true,
   canEditGlobalFolder: true,
+  canUseAvatarEffects: true,
 };
 
 export type ActivityAction =

@@ -18,8 +18,11 @@ import {
   Ghost,
   Volume2,
   VolumeX,
+  Sparkles,
+  User as UserIcon,
+  Lock as LockIcon,
 } from 'lucide-react';
-import { NotificationSoundPreset, PublicUser, UserAvatarEffectConfig, UserFontSize, UserStatusType } from '@/types';
+import { AvatarEffectSupporterSettings, NotificationSoundPreset, PublicUser, UserAvatarEffectConfig, UserFontSize, UserStatusType } from '@/types';
 import {
   NOTIFICATION_SOUND_PRESETS,
   playTestSound,
@@ -65,9 +68,13 @@ export function ProfileModule({ user, lockTheme = false, canUseAvatarEffects, on
     normalizeAvatarEffectConfig(user.profile.avatarEffect)
   );
   const [serverCanUseFx, setServerCanUseFx] = useState<boolean>(
-    canUseAvatarEffects ?? canAccessAdminPanel(user.role)
+    canUseAvatarEffects ?? (canAccessAdminPanel(user.role) || Boolean(user.permissions?.canUseAvatarEffects))
   );
+  const [supporterSettings, setSupporterSettings] = useState<AvatarEffectSupporterSettings | null>(null);
+  const [profileTab, setProfileTab] = useState<'general' | 'studio'>('general');
   const [savingFx, setSavingFx] = useState<boolean>(false);
+  const [requestingUnlock, setRequestingUnlock] = useState<boolean>(false);
+  const [unlockRequested, setUnlockRequested] = useState<boolean>(false);
   const [cloudFonts, setCloudFonts] = useState<Array<{ name: string; url: string }>>([]);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(
     user.profile.notificationSoundEnabled !== false
@@ -101,6 +108,8 @@ export function ProfileModule({ user, lockTheme = false, canUseAvatarEffects, on
       const json = await res.json();
       setMyChildren(json.myChildren || []);
       setMyParents(json.myParents || []);
+      if (typeof json.canUseAvatarEffects === 'boolean') setServerCanUseFx(json.canUseAvatarEffects);
+      if (json.supporterSettings) setSupporterSettings(json.supporterSettings as AvatarEffectSupporterSettings);
     } catch {
       // ignore
     }
@@ -119,8 +128,53 @@ export function ProfileModule({ user, lockTheme = false, canUseAvatarEffects, on
     setTimeout(() => setToast(null), 4500);
   };
 
-  const effectiveCanUseAvatarEffects =
-    canUseAvatarEffects !== undefined ? canUseAvatarEffects : serverCanUseFx;
+  const effectiveCanUseAvatarEffects = Boolean(
+    canUseAvatarEffects || serverCanUseFx || user.permissions?.canUseAvatarEffects
+  );
+  const showStyleStudioTab =
+    effectiveCanUseAvatarEffects || Boolean(supporterSettings?.enabled);
+
+  useEffect(() => {
+    try {
+      const saved = window.sessionStorage.getItem('hr_cloud_profile_tab_v1');
+      if (saved === 'studio' || saved === 'general') {
+        setProfileTab(saved);
+      }
+    } catch {
+      // ignorieren
+    }
+  }, []);
+
+  const switchProfileTab = (next: 'general' | 'studio') => {
+    setProfileTab(next);
+    try {
+      window.sessionStorage.setItem('hr_cloud_profile_tab_v1', next);
+    } catch {
+      // ignorieren
+    }
+  };
+
+  const handleRequestUnlock = async (note: string) => {
+    setRequestingUnlock(true);
+    try {
+      const res = await fetch('/api/admin/supporter', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        showToast('err', json.error || 'Anfrage konnte nicht gesendet werden.');
+        return;
+      }
+      setUnlockRequested(true);
+      showToast('ok', json.message || 'Freischaltungs-Anfrage wurde an den Admin gesendet!');
+    } catch {
+      showToast('err', 'Netzwerkfehler beim Senden der Anfrage.');
+    } finally {
+      setRequestingUnlock(false);
+    }
+  };
 
   const handleQuickSaveAvatarEffect = async (nextFx: UserAvatarEffectConfig) => {
     setAvatarEffect(nextFx);
@@ -287,11 +341,11 @@ export function ProfileModule({ user, lockTheme = false, canUseAvatarEffects, on
         <div className="lg:col-span-4 xl:col-span-3 space-y-5">
           <div className="relative rounded-2xl bg-[#EDEDED] dark:bg-[#323232] border border-[#B8B8B8] dark:border-[#4A4A4A] shadow-sm overflow-hidden flex flex-col items-center text-center pb-6">
             {/* Live Profil-Banner oben auf deiner eigenen Karte */}
-            {(effectiveCanUseAvatarEffects ? avatarEffect : user.profile.avatarEffect)?.bannerEffect &&
-              (effectiveCanUseAvatarEffects ? avatarEffect : user.profile.avatarEffect)?.bannerEffect !== 'none' && (
+            {(effectiveCanUseAvatarEffects || profileTab === 'studio' ? avatarEffect : user.profile.avatarEffect)?.bannerEffect &&
+              (effectiveCanUseAvatarEffects || profileTab === 'studio' ? avatarEffect : user.profile.avatarEffect)?.bannerEffect !== 'none' && (
                 <div className="relative w-full h-24 shrink-0 overflow-hidden mb-[-48px]">
                   <ProfileBannerEffect
-                    effect={effectiveCanUseAvatarEffects ? avatarEffect : user.profile.avatarEffect}
+                    effect={effectiveCanUseAvatarEffects || profileTab === 'studio' ? avatarEffect : user.profile.avatarEffect}
                   />
                 </div>
               )}
@@ -300,7 +354,7 @@ export function ProfileModule({ user, lockTheme = false, canUseAvatarEffects, on
                 avatarUrl={user.profile.avatarUrl}
                 displayName={displayName || user.username}
                 size="2xl"
-                effect={effectiveCanUseAvatarEffects ? avatarEffect : user.profile.avatarEffect}
+                effect={effectiveCanUseAvatarEffects || profileTab === 'studio' ? avatarEffect : user.profile.avatarEffect}
                 showStatusDot
                 status={status}
                 online={status !== 'invisible'}
@@ -417,10 +471,42 @@ export function ProfileModule({ user, lockTheme = false, canUseAvatarEffects, on
           </div>
         </div>
 
-        {/* RECHTE SPALTE: Profilformular + Passwortwechsel */}
-        <div className="lg:col-span-8 xl:col-span-9 space-y-5">
-          {/* EXKLUSIVES ADMIN-STYLE STUDIO (fuer alle Konten mit Admin-Zugang) */}
-          {effectiveCanUseAvatarEffects && (
+        {/* RECHTE SPALTE: Tab-Leiste (Profildaten | Style Studio) */}
+        <div className="lg:col-span-8 xl:col-span-9 space-y-4">
+          {showStyleStudioTab && (
+            <div className="inline-flex flex-wrap items-center gap-1.5 rounded-2xl bg-[#E0E0E0] dark:bg-[#242830] border border-[#BDBDBD] dark:border-[#424752] p-1">
+              <button
+                type="button"
+                onClick={() => switchProfileTab('general')}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs sm:text-sm font-extrabold transition ${
+                  profileTab === 'general'
+                    ? 'bg-[#1473e6] text-white shadow-sm'
+                    : 'text-[#333] dark:text-[#CBD5E1] hover:bg-black/5 dark:hover:bg-white/10'
+                }`}
+              >
+                <UserIcon className="h-4 w-4" />
+                <span>Profildaten &amp; Sicherheit</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => switchProfileTab('studio')}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs sm:text-sm font-extrabold transition ${
+                  profileTab === 'studio'
+                    ? 'bg-gradient-to-r from-indigo-600 to-pink-600 text-white shadow-sm'
+                    : 'text-[#333] dark:text-[#CBD5E1] hover:bg-black/5 dark:hover:bg-white/10'
+                }`}
+              >
+                <Sparkles className="h-4 w-4" />
+                <span>Style Studio &amp; Effekte</span>
+                {!effectiveCanUseAvatarEffects && (
+                  <LockIcon className="h-3.5 w-3.5 opacity-80" />
+                )}
+              </button>
+            </div>
+          )}
+
+          {/* TAB 2: STYLE STUDIO & EFFEKTE */}
+          {showStyleStudioTab && profileTab === 'studio' ? (
             <AvatarEffectStudioCard
               avatarUrl={user.profile.avatarUrl}
               displayName={displayName || user.username}
@@ -429,9 +515,14 @@ export function ProfileModule({ user, lockTheme = false, canUseAvatarEffects, on
               onChange={setAvatarEffect}
               onQuickSave={handleQuickSaveAvatarEffect}
               saving={savingFx}
+              unlocked={effectiveCanUseAvatarEffects}
+              supporterSettings={supporterSettings}
+              onRequestUnlock={handleRequestUnlock}
+              requestingUnlock={requestingUnlock}
+              unlockRequested={unlockRequested}
             />
-          )}
-
+          ) : (
+          <>
           {/* Profildaten */}
           <form
             onSubmit={handleSaveProfile}
@@ -923,6 +1014,8 @@ export function ProfileModule({ user, lockTheme = false, canUseAvatarEffects, on
               </button>
             </div>
           </form>
+          </>
+          )}
         </div>
       </div>
     </div>
